@@ -158,6 +158,19 @@ export const FileList: React.FC<FileListProps> = ({
     return () => window.removeEventListener("mousedown", close);
   }, [colMenu]);
 
+  const [showSlowRefreshOverlay, setShowSlowRefreshOverlay] = useState(false);
+
+  useEffect(() => {
+    if (!loading || sortedEntries.length === 0) {
+      setShowSlowRefreshOverlay(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSlowRefreshOverlay(true);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [loading, sortedEntries.length]);
+
   // Column resize, header reorder, & marquee drag-selection handling
   const headerRowRef = useRef<HTMLDivElement>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
@@ -806,45 +819,64 @@ export const FileList: React.FC<FileListProps> = ({
 
   if (error) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2 bg-[var(--bg-surface)]">
+      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2.5 bg-[var(--bg-surface)]">
         <div className="text-[13.5px] font-medium text-[var(--danger)]">
-          Cannot open folder
+          {t.empty.cannotOpen}
         </div>
         <div className="text-[12px] text-[var(--text-secondary)] max-w-md break-all">
           {error}
+        </div>
+        <div className="flex items-center gap-2 mt-1">
+          <button
+            type="button"
+            onClick={() => void refreshPane(paneId)}
+            className="h-7 px-3 rounded-md text-[12px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] text-[var(--text-primary)]"
+          >
+            {t.empty.retry}
+          </button>
+          {currentTab.historyIndex > 0 && (
+            <button
+              type="button"
+              onClick={() => void goBack(paneId)}
+              className="h-7 px-3 rounded-md text-[12px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] text-[var(--text-primary)]"
+            >
+              {t.empty.goBack}
+            </button>
+          )}
         </div>
       </div>
     );
   }
 
   return (
-    <div
-      ref={scrollParentRef}
-      onPointerDown={startMarquee}
-      onClick={() => {
-        if (suppressNextClickRef.current) {
-          suppressNextClickRef.current = false;
-          return;
-        }
-        setActivePane(paneId);
-        setSelection(paneId, [], null, null);
-      }}
-      onDoubleClick={(e) => {
-        if (!doubleClickBlankToGoUp || isRenamingThisPane) return;
-        const target = e.target as HTMLElement | null;
-        if (target?.closest("input, button")) return;
-        const parent = getParentPath(cwd);
-        if (parent) {
-          void navigatePane(paneId, parent, true);
-        }
-      }}
-      onContextMenu={handleBlankContextMenu}
-      className="flex-1 min-h-0 overflow-auto bg-[var(--bg-surface)] relative outline-none"
-    >
+    <div className="flex-1 min-h-0 relative flex flex-col bg-[var(--bg-surface)]">
       <div
-        style={{ minWidth: `${containerMinWidth}px`, width: "100%" }}
-        className="relative min-h-full"
+        ref={scrollParentRef}
+        onPointerDown={startMarquee}
+        onClick={() => {
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            return;
+          }
+          setActivePane(paneId);
+          setSelection(paneId, [], null, null);
+        }}
+        onDoubleClick={(e) => {
+          if (!doubleClickBlankToGoUp || isRenamingThisPane) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("input, button")) return;
+          const parent = getParentPath(cwd);
+          if (parent) {
+            void navigatePane(paneId, parent, true);
+          }
+        }}
+        onContextMenu={handleBlankContextMenu}
+        className="flex-1 min-h-0 overflow-auto relative outline-none"
       >
+        <div
+          style={{ minWidth: `${containerMinWidth}px`, width: "100%" }}
+          className={sortedEntries.length > 0 ? "relative min-h-full" : "relative"}
+        >
         {/* Sticky Column Header */}
         <div
           ref={headerRowRef}
@@ -1200,7 +1232,7 @@ export const FileList: React.FC<FileListProps> = ({
 
       {/* Empty / Loading States */}
       {sortedEntries.length === 0 && (
-        <div className="sticky left-0 flex flex-col items-center justify-center py-16 text-[var(--text-muted)] gap-2.5">
+        <div className="sticky left-0 min-h-[calc(100%-30px)] flex flex-col items-center justify-center py-8 text-[var(--text-muted)] gap-2.5">
           {loading ? (
             <>
               <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
@@ -1239,6 +1271,28 @@ export const FileList: React.FC<FileListProps> = ({
               <Folder className="w-9 h-9 opacity-30" />
               <div className="text-[13px]">{t.empty.folderEmpty}</div>
             </>
+          )}
+        </div>
+      )}
+      </div>
+
+      {showSlowRefreshOverlay && (
+        <div className="absolute inset-x-0 top-[30px] bottom-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-[var(--bg-surface)]/80 backdrop-blur-[1.5px]">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+          <div className="text-[12.5px] text-[var(--text-secondary)]">
+            {t.empty.connecting}
+          </div>
+          {currentTab.historyIndex > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void goBack(paneId);
+              }}
+              className="mt-1 h-7 px-3 rounded-md text-[12px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] text-[var(--text-primary)]"
+            >
+              {t.empty.goBack}
+            </button>
           )}
         </div>
       )}

@@ -785,9 +785,12 @@ export const useAppStore = create<AppState>()(
             paneRuntime: {
               ...s.paneRuntime,
               [pane]: {
-                ...s.paneRuntime[pane],
+                entries: [],
                 loading: false,
                 error: String(err),
+                selectedPaths: [],
+                anchorPath: null,
+                focusedPath: null,
               },
             },
           }));

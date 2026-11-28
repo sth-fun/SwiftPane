@@ -268,6 +268,8 @@ export const en = {
     clearFilter: "Clear Filter",
     connecting: "Connecting to folder...",
     goBack: "Go Back",
+    cannotOpen: "Cannot open folder",
+    retry: "Retry",
   },
 } as const;
 
