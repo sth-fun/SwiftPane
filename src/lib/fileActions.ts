@@ -110,7 +110,13 @@ export async function performPaste(destDir: string): Promise<void> {
   const store = useAppStore.getState();
   try {
     const clip = await api.clipboardGetFiles();
-    if (clip.paths.length === 0) return;
+    if (clip.paths.length === 0) {
+      const virtualCount = await api.clipboardPasteVirtualFiles(destDir);
+      if (virtualCount > 0) {
+        await refreshBothPanes();
+      }
+      return;
+    }
     if (clip.isCut) {
       await api.moveItems(clip.paths, destDir);
       store.remapMovedPaths(clip.paths, destDir);

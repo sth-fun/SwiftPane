@@ -306,6 +306,7 @@ pub fn run() {
             clipboard::clipboard_set_files,
             clipboard::clipboard_get_files,
             clipboard::clipboard_copy_text,
+            clipboard::clipboard_paste_virtual_files,
             recycle_bin::list_recycle_bin,
             recycle_bin::restore_recycle_items,
             recycle_bin::empty_recycle_bin,

@@ -45,6 +45,8 @@ export const api = {
     invoke<void>("clipboard_set_files", { paths, isCut }),
   clipboardGetFiles: () => invoke<ClipboardState>("clipboard_get_files"),
   clipboardCopyText: (text: string) => invoke<void>("clipboard_copy_text", { text }),
+  clipboardPasteVirtualFiles: (destDir: string) =>
+    invoke<number>("clipboard_paste_virtual_files", { destDir }),
 
   listRecycleBin: () => invoke<RecycleBinEntry[]>("list_recycle_bin"),
   restoreRecycleItems: (items: RecycleBinEntry[]) =>

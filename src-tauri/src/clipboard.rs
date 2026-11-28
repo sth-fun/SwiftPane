@@ -1,17 +1,147 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::models::ClipboardState;
 use crate::win_util::{to_wide, wide_to_string};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HANDLE, HGLOBAL, HWND, POINT};
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+use windows::Win32::System::Com::{
+    IDataObject, IStream, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL, TYMED_ISTREAM,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
-    GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
-use windows::Win32::System::Ole::CF_HDROP;
-use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
+use windows::Win32::System::Ole::{
+    OleGetClipboard, OleInitialize, OleUninitialize, ReleaseStgMedium, CF_HDROP,
+};
+use windows::Win32::UI::Shell::{
+    DragQueryFileW, DROPFILES, FD_ATTRIBUTES, FD_FILESIZE, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW,
+    HDROP,
+};
+
+struct OleGuard {
+    should_uninit: bool,
+}
+
+impl OleGuard {
+    fn init() -> Self {
+        let hr = unsafe { OleInitialize(None) };
+        Self {
+            should_uninit: hr.is_ok(),
+        }
+    }
+}
+
+impl Drop for OleGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe {
+                OleUninitialize();
+            }
+        }
+    }
+}
+
+struct StgMediumGuard(STGMEDIUM);
+
+impl Drop for StgMediumGuard {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseStgMedium(&mut self.0);
+        }
+    }
+}
+
+fn sanitize_relative_path(raw: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    for seg in raw.split(['\\', '/']) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." || seg.contains(':') {
+            return Err(format!("Rejected unsafe clipboard path segment: '{}'", raw));
+        }
+        parts.push(seg.to_string());
+    }
+    if parts.is_empty() {
+        return Err("Empty virtual file path in clipboard".to_string());
+    }
+    Ok(parts)
+}
+
+fn unique_copy_path(dest_root: &Path, name: &str, is_dir: bool) -> (String, PathBuf) {
+    let direct = dest_root.join(name);
+    if !direct.exists() {
+        return (name.to_string(), direct);
+    }
+    let (stem, ext) = if is_dir {
+        (name, "")
+    } else if let Some(dot) = name.rfind('.') {
+        if dot > 0 {
+            (&name[..dot], &name[dot..])
+        } else {
+            (name, "")
+        }
+    } else {
+        (name, "")
+    };
+
+    let first_name = format!("{} - Copy{}", stem, ext);
+    let first_path = dest_root.join(&first_name);
+    if !first_path.exists() {
+        return (first_name, first_path);
+    }
+
+    let mut n = 2usize;
+    loop {
+        let cand_name = format!("{} - Copy ({}){}", stem, n, ext);
+        let cand_path = dest_root.join(&cand_name);
+        if !cand_path.exists() {
+            return (cand_name, cand_path);
+        }
+        n += 1;
+    }
+}
+
+unsafe fn write_stream_to_file(stream: &IStream, target: &Path) -> Result<(), String> {
+    let file = File::create(target)
+        .map_err(|e| format!("Failed to create '{}': {}", target.display(), e))?;
+    let mut writer = BufWriter::new(file);
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let mut read_bytes = 0u32;
+        let hr = stream.Read(
+            buf.as_mut_ptr() as *mut c_void,
+            buf.len() as u32,
+            Some(&mut read_bytes),
+        );
+        if hr.is_err() {
+            return Err(format!(
+                "Stream read failed for '{}': 0x{:08X}",
+                target.display(),
+                hr.0
+            ));
+        }
+        if read_bytes == 0 {
+            break;
+        }
+        writer
+            .write_all(&buf[..read_bytes as usize])
+            .map_err(|e| format!("Write failed '{}': {}", target.display(), e))?;
+    }
+    writer
+        .flush()
+        .map_err(|e| format!("Flush failed '{}': {}", target.display(), e))?;
+    Ok(())
+}
 
 #[tauri::command]
 pub fn clipboard_set_files(paths: Vec<String>, is_cut: bool) -> Result<(), String> {
@@ -140,4 +270,171 @@ pub fn clipboard_copy_text(text: String) -> Result<(), String> {
         res.map_err(|e| format!("SetClipboardData text failed: {}", e.message()))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn clipboard_paste_virtual_files(dest_dir: String) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || {
+        std::thread::spawn(move || unsafe {
+            let _ole = OleGuard::init();
+            let clean_dest = normalize_dir_path(&dest_dir);
+            let dest_root = Path::new(&clean_dest);
+            if !dest_root.is_dir() {
+                return Err(format!("Destination directory does not exist: {}", clean_dest));
+            }
+
+            let data_obj: IDataObject = OleGetClipboard()
+                .map_err(|e| format!("OleGetClipboard failed: {}", e.message()))?;
+
+            let fgd_name = to_wide("FileGroupDescriptorW");
+            let fc_name = to_wide("FileContents");
+            let cf_fgdw = RegisterClipboardFormatW(PCWSTR(fgd_name.as_ptr()));
+            let cf_fc = RegisterClipboardFormatW(PCWSTR(fc_name.as_ptr()));
+            if cf_fgdw == 0 || cf_fc == 0 {
+                return Ok(0);
+            }
+
+            let fgd_fmt = FORMATETC {
+                cfFormat: cf_fgdw as u16,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+
+            let fgd_medium = match data_obj.GetData(&fgd_fmt) {
+                Ok(m) => StgMediumGuard(m),
+                Err(_) => return Ok(0),
+            };
+
+            let descriptors: Vec<FILEDESCRIPTORW> = {
+                let hglob = fgd_medium.0.u.hGlobal;
+                let ptr = GlobalLock(hglob) as *const FILEGROUPDESCRIPTORW;
+                if ptr.is_null() {
+                    return Err("GlobalLock failed for FileGroupDescriptorW".to_string());
+                }
+                let count = (*ptr).cItems as usize;
+                let mut items = Vec::with_capacity(count);
+                let base = std::ptr::addr_of!((*ptr).fgd) as *const FILEDESCRIPTORW;
+                for i in 0..count {
+                    items.push(std::ptr::read_unaligned(base.add(i)));
+                }
+                let _ = GlobalUnlock(hglob);
+                items
+            };
+            drop(fgd_medium);
+
+            if descriptors.is_empty() {
+                return Ok(0);
+            }
+
+            let mut root_remap: HashMap<String, String> = HashMap::new();
+            let mut pasted_count = 0usize;
+
+            for (i, desc) in descriptors.iter().enumerate() {
+                let file_name_buf = desc.cFileName;
+                let raw_rel = wide_to_string(&file_name_buf);
+                let parts = sanitize_relative_path(&raw_rel)?;
+                let is_dir = ((desc.dwFlags & FD_ATTRIBUTES.0 as u32) != 0
+                    && (desc.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0)
+                    || raw_rel.ends_with('\\')
+                    || raw_rel.ends_with('/');
+
+                let root_orig = &parts[0];
+                let root_key = root_orig.to_lowercase();
+                let mapped_root = if let Some(existing) = root_remap.get(&root_key) {
+                    existing.clone()
+                } else {
+                    let root_is_dir = parts.len() > 1 || is_dir;
+                    let (chosen_name, _) = unique_copy_path(dest_root, root_orig, root_is_dir);
+                    root_remap.insert(root_key, chosen_name.clone());
+                    chosen_name
+                };
+
+                let mut target_path = dest_root.join(&mapped_root);
+                for seg in &parts[1..] {
+                    target_path.push(seg);
+                }
+
+                if is_dir {
+                    std::fs::create_dir_all(&target_path).map_err(|e| {
+                        format!("Failed to create folder '{}': {}", target_path.display(), e)
+                    })?;
+                    pasted_count += 1;
+                    continue;
+                }
+
+                if let Some(parent) = target_path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        format!("Failed to create parent '{}': {}", parent.display(), e)
+                    })?;
+                }
+
+                let fc_fmt = FORMATETC {
+                    cfFormat: cf_fc as u16,
+                    ptd: std::ptr::null_mut(),
+                    dwAspect: DVASPECT_CONTENT.0,
+                    lindex: i as i32,
+                    tymed: (TYMED_ISTREAM.0 | TYMED_HGLOBAL.0) as u32,
+                };
+
+                let medium = StgMediumGuard(data_obj.GetData(&fc_fmt).map_err(|e| {
+                    format!("GetData FileContents '{}' failed: {}", raw_rel, e.message())
+                })?);
+
+                if medium.0.tymed == TYMED_ISTREAM.0 as u32 {
+                    let stream_opt: &Option<IStream> = &medium.0.u.pstm;
+                    let stream = stream_opt
+                        .as_ref()
+                        .ok_or_else(|| format!("Empty IStream for '{}'", raw_rel))?;
+                    write_stream_to_file(stream, &target_path)?;
+                } else if medium.0.tymed == TYMED_HGLOBAL.0 as u32 {
+                    let hglob = medium.0.u.hGlobal;
+                    let global_len = GlobalSize(hglob);
+                    let ptr = GlobalLock(hglob) as *const u8;
+                    if ptr.is_null() && global_len > 0 {
+                        return Err(format!("GlobalLock failed for FileContents '{}'", raw_rel));
+                    }
+                    let write_len = if (desc.dwFlags & FD_FILESIZE.0 as u32) != 0 {
+                        let declared =
+                            ((desc.nFileSizeHigh as u64) << 32) | (desc.nFileSizeLow as u64);
+                        if declared <= global_len as u64 {
+                            declared as usize
+                        } else {
+                            global_len
+                        }
+                    } else {
+                        global_len
+                    };
+                    let write_res = (|| -> Result<(), String> {
+                        let mut file = File::create(&target_path).map_err(|e| {
+                            format!("Failed to create '{}': {}", target_path.display(), e)
+                        })?;
+                        if write_len > 0 {
+                            let slice = std::slice::from_raw_parts(ptr, write_len);
+                            file.write_all(slice).map_err(|e| {
+                                format!("Write failed '{}': {}", target_path.display(), e)
+                            })?;
+                        }
+                        Ok(())
+                    })();
+                    let _ = GlobalUnlock(hglob);
+                    write_res?;
+                } else {
+                    return Err(format!(
+                        "Unsupported clipboard medium tymed {} for '{}'",
+                        medium.0.tymed, raw_rel
+                    ));
+                }
+
+                pasted_count += 1;
+            }
+
+            Ok(pasted_count)
+        })
+        .join()
+        .map_err(|_| "OLE clipboard STA thread panicked".to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

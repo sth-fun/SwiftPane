@@ -6,8 +6,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, ShellExecuteExW, ShellExecuteW, FILEOPERATION_FLAGS,
-    FOF_ALLOWUNDO, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
+    FileOperation, IFileOperation, ShellExecuteExW, ShellExecuteW, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -73,7 +73,7 @@ pub async fn delete_items(paths: Vec<String>, permanent: bool) -> Result<(), Str
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
                 .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
             let flags = if permanent {
-                FILEOPERATION_FLAGS(0)
+                FOF_NOCONFIRMATION
             } else {
                 FOF_ALLOWUNDO
             };

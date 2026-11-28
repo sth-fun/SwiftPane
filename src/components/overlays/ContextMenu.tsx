@@ -58,6 +58,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [shiftHeld, setShiftHeld] = useState(false);
 
   useLayoutEffect(() => {
     if (!contextMenu || !menuRef.current) return;
@@ -72,15 +73,25 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   useEffect(() => {
     if (!contextMenu) return;
+    setShiftHeld(false);
     const close = () => setContextMenu(null);
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
+      if (e.key === "Shift") setShiftHeld(true);
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Shift") setShiftHeld(false);
+    };
+    const onBlur = () => setShiftHeld(false);
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
     };
   }, [contextMenu, setContextMenu]);
 
@@ -105,19 +116,23 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     label: string;
     shortcut?: string;
     danger?: boolean;
-    onClick: () => void;
+    onClick: (e: React.MouseEvent) => void;
   }> = ({ icon, label, shortcut, danger, onClick }) => (
     <button
       type="button"
       onClick={onClick}
       className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors ${
         danger
-          ? "text-[var(--danger)] hover:bg-[var(--bg-hover)]"
+          ? "text-[var(--danger)] hover:bg-red-500/10"
           : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
       }`}
     >
       <span className="flex items-center gap-2.5 min-w-0">
-        <span className="w-4 h-4 flex items-center justify-center text-[var(--text-secondary)] shrink-0">
+        <span
+          className={`w-4 h-4 flex items-center justify-center shrink-0 ${
+            danger ? "text-[var(--danger)]" : "text-[var(--text-secondary)]"
+          }`}
+        >
           {icon}
         </span>
         <span className="truncate">{label}</span>
@@ -293,17 +308,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           )}
           <MenuItem
             icon={<Trash2 className="w-3.5 h-3.5" />}
-            label={t.contextMenu.delete}
-            shortcut="Del"
-            danger
-            onClick={() => closeAndRun(() => deleteSelectedPaths(paths, false))}
-          />
-          <MenuItem
-            icon={<Trash2 className="w-3.5 h-3.5" />}
-            label={t.contextMenu.deletePermanent}
-            shortcut="Shift+Del"
-            danger
-            onClick={() => closeAndRun(() => onRequestPermanentDelete(paths))}
+            label={shiftHeld ? t.contextMenu.deletePermanent : t.contextMenu.delete}
+            shortcut={shiftHeld ? "Shift+Del" : "Del"}
+            danger={shiftHeld}
+            onClick={(e) => {
+              const permanent = shiftHeld || e.shiftKey;
+              closeAndRun(() =>
+                permanent
+                  ? onRequestPermanentDelete(paths)
+                  : deleteSelectedPaths(paths, false)
+              );
+            }}
           />
         </>
       )}
