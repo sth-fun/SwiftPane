@@ -69,6 +69,7 @@ export function App() {
       if (tab && tab.path.toLowerCase() === path.toLowerCase()) {
         void store.refreshPane(paneId);
       }
+      store.notifyFsChanged(path);
     }).then((fn) => {
       unlisten = fn;
     });
@@ -140,6 +141,7 @@ export function App() {
     try {
       if (mode === "folder") {
         await api.createFolder(tab.path, name);
+        store.notifyFsChanged(tab.path);
       } else {
         await api.createFile(tab.path, name);
       }

@@ -84,6 +84,8 @@ export const FileList: React.FC<FileListProps> = ({
   const renamingPath = useAppStore((s) => s.renamingPath);
   const dragState = useAppStore((s) => s.dragState);
 
+  const remapRenamedPath = useAppStore((s) => s.remapRenamedPath);
+  const notifyFsChanged = useAppStore((s) => s.notifyFsChanged);
   const setActivePane = useAppStore((s) => s.setActivePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const goBack = useAppStore((s) => s.goBack);
@@ -389,6 +391,10 @@ export const FileList: React.FC<FileListProps> = ({
     if (!next || next === entry.name) return;
     try {
       await api.renameItem(entry.path, next);
+      if (entry.isDir) {
+        remapRenamedPath(entry.path, next);
+      }
+      notifyFsChanged(cwd);
       await refreshPane(paneId);
     } catch (err) {
       showToast(String(err), "error");

@@ -48,6 +48,7 @@ export const RecycleBinView: React.FC = () => {
     if (picked.length === 0) return;
     try {
       await api.restoreRecycleItems(picked);
+      useAppStore.getState().notifyFsChanged(null);
       showToast(`Restored ${picked.length} item(s)`);
       await load();
     } catch (e) {

@@ -32,6 +32,7 @@ async function transferDroppedItems(
   const shouldMove = forceMove || (!forceCopy && isSameDrive(validSources[0], destDir));
   if (shouldMove) {
     await api.moveItems(validSources, destDir);
+    useAppStore.getState().remapMovedPaths(validSources, destDir);
   } else {
     await api.copyItems(validSources, destDir);
   }

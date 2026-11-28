@@ -17,7 +17,7 @@ import {
   touchFolderPref,
   upsertFolderSort,
 } from "../lib/folderPrefs";
-import { getTabTitle } from "../lib/format";
+import { getParentPath, getTabTitle } from "../lib/format";
 import { DEFAULT_TOOLBAR_ITEMS } from "../lib/toolbarActions";
 import { api } from "../lib/tauri";
 import {
@@ -60,6 +60,98 @@ function makeTab(
     filter: "",
     sortField,
     sortDirection,
+  };
+}
+
+function joinChildPath(parent: string, name: string): string {
+  if (!parent) return name;
+  return parent.endsWith("\\") || parent.endsWith("/")
+    ? `${parent}${name}`
+    : `${parent}\\${name}`;
+}
+
+function replacePathPrefix(
+  rawPath: string,
+  oldKey: string,
+  newBasePath: string
+): string | null {
+  const key = normalizeFolderKey(rawPath);
+  if (!key) return null;
+  if (key === oldKey) return newBasePath;
+  const prefix = oldKey.endsWith("\\") ? oldKey : `${oldKey}\\`;
+  if (!key.startsWith(prefix)) return null;
+  const normRaw = rawPath.trim().replace(/\//g, "\\");
+  const rest = normRaw.slice(prefix.length).replace(/\\+$/, "");
+  return rest ? joinChildPath(newBasePath, rest) : newBasePath;
+}
+
+function remapPathRecords(
+  recentPaths: string[],
+  customPinned: PinnedCustomItem[],
+  folderPrefs: Record<string, FolderViewPrefs>,
+  mappings: Array<{ oldKey: string; newPath: string; renamedTitle?: string }>
+): {
+  recentPaths: string[];
+  customPinned: PinnedCustomItem[];
+  folderPrefs: Record<string, FolderViewPrefs>;
+} {
+  const nextRecent: string[] = [];
+  const seenRecent = new Set<string>();
+  for (const rp of recentPaths) {
+    let updated = rp;
+    for (const m of mappings) {
+      const candidate = replacePathPrefix(rp, m.oldKey, m.newPath);
+      if (candidate !== null) {
+        updated = candidate;
+        break;
+      }
+    }
+    const k = normalizeFolderKey(updated);
+    if (k && !seenRecent.has(k)) {
+      seenRecent.add(k);
+      nextRecent.push(updated);
+    }
+  }
+
+  const nextCustom: PinnedCustomItem[] = [];
+  const seenCustom = new Set<string>();
+  for (const cp of customPinned) {
+    let updatedPath = cp.path;
+    let updatedName = cp.name;
+    for (const m of mappings) {
+      const candidate = replacePathPrefix(cp.path, m.oldKey, m.newPath);
+      if (candidate !== null) {
+        updatedPath = candidate;
+        if (m.renamedTitle && normalizeFolderKey(cp.path) === m.oldKey) {
+          updatedName = m.renamedTitle;
+        }
+        break;
+      }
+    }
+    const k = normalizeFolderKey(updatedPath);
+    if (k && !seenCustom.has(k)) {
+      seenCustom.add(k);
+      nextCustom.push({ ...cp, name: updatedName, path: updatedPath });
+    }
+  }
+
+  const nextPrefs: Record<string, FolderViewPrefs> = {};
+  for (const [prefKey, prefVal] of Object.entries(folderPrefs)) {
+    let mappedKey = prefKey;
+    for (const m of mappings) {
+      const candidate = replacePathPrefix(prefKey, m.oldKey, m.newPath);
+      if (candidate !== null) {
+        mappedKey = normalizeFolderKey(candidate) || prefKey;
+        break;
+      }
+    }
+    nextPrefs[mappedKey] = prefVal;
+  }
+
+  return {
+    recentPaths: nextRecent,
+    customPinned: nextCustom,
+    folderPrefs: nextPrefs,
   };
 }
 
@@ -161,6 +253,8 @@ interface AppState {
   renamingPath: { paneId: PaneId; path: string } | null;
   dragState: DragOperationState | null;
   toastMessage: { id: number; text: string; kind: "info" | "error" } | null;
+  fsRevision: number;
+  lastFsChangedPath: string | null;
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
@@ -221,6 +315,10 @@ interface AppState {
   setRenamingPath: (val: { paneId: PaneId; path: string } | null) => void;
   setDragState: (state: DragOperationState | null) => void;
   showToast: (text: string, kind?: "info" | "error") => void;
+  notifyFsChanged: (changedPath?: string | null) => void;
+  pruneDeletedPaths: (deletedPaths: string[]) => void;
+  remapMovedPaths: (sources: string[], destDir: string) => void;
+  remapRenamedPath: (oldPath: string, newName: string) => void;
 }
 
 const initialLeftTab = makeTab(VIRTUAL_HOME);
@@ -279,6 +377,8 @@ export const useAppStore = create<AppState>()(
       renamingPath: null,
       dragState: null,
       toastMessage: null,
+      fsRevision: 0,
+      lastFsChangedPath: null,
 
       setTheme: (theme) => set({ theme }),
       setDensity: (density) => set({ density }),
@@ -910,6 +1010,72 @@ export const useAppStore = create<AppState>()(
             set({ toastMessage: null });
           }
         }, 3000);
+      },
+      notifyFsChanged: (changedPath = null) =>
+        set((s) => ({
+          fsRevision: s.fsRevision + 1,
+          lastFsChangedPath: changedPath
+            ? normalizeFolderKey(changedPath) || null
+            : null,
+        })),
+      pruneDeletedPaths: (deletedPaths) => {
+        const delPrefixes = deletedPaths
+          .map((p) => normalizeFolderKey(p))
+          .filter(Boolean)
+          .map((k) => ({
+            exact: k,
+            prefix: k.endsWith("\\") ? k : `${k}\\`,
+          }));
+        if (delPrefixes.length === 0) return;
+        const isDeleted = (p: string): boolean => {
+          const k = normalizeFolderKey(p);
+          if (!k) return false;
+          return delPrefixes.some(
+            (d) => k === d.exact || k.startsWith(d.prefix)
+          );
+        };
+        set((s) => ({
+          recentPaths: s.recentPaths.filter((rp) => !isDeleted(rp)),
+          customPinned: s.customPinned.filter((cp) => !isDeleted(cp.path)),
+          folderPrefs: Object.fromEntries(
+            Object.entries(s.folderPrefs).filter(([k]) => !isDeleted(k))
+          ),
+        }));
+      },
+      remapMovedPaths: (sources, destDir) => {
+        const mappings = sources
+          .map((src) => {
+            const oldKey = normalizeFolderKey(src);
+            const name = getTabTitle(src);
+            if (!oldKey || !name) return null;
+            return {
+              oldKey,
+              newPath: joinChildPath(destDir, name),
+            };
+          })
+          .filter(
+            (m): m is { oldKey: string; newPath: string } => m !== null
+          );
+        if (mappings.length === 0) return;
+        set((s) =>
+          remapPathRecords(
+            s.recentPaths,
+            s.customPinned,
+            s.folderPrefs,
+            mappings
+          )
+        );
+      },
+      remapRenamedPath: (oldPath, newName) => {
+        const oldKey = normalizeFolderKey(oldPath);
+        const parent = getParentPath(oldPath);
+        if (!oldKey || !parent || !newName) return;
+        const newPath = joinChildPath(parent, newName);
+        set((s) =>
+          remapPathRecords(s.recentPaths, s.customPinned, s.folderPrefs, [
+            { oldKey, newPath, renamedTitle: newName },
+          ])
+        );
       },
     }),
     {

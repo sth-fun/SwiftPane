@@ -74,6 +74,7 @@ export const Pane: React.FC<PaneProps> = ({
   const setActivePane = useAppStore((s) => s.setActivePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const refreshPane = useAppStore((s) => s.refreshPane);
+  const notifyFsChanged = useAppStore((s) => s.notifyFsChanged);
   const goBack = useAppStore((s) => s.goBack);
   const goForward = useAppStore((s) => s.goForward);
   const openNewTab = useAppStore((s) => s.openNewTab);
@@ -260,7 +261,10 @@ export const Pane: React.FC<PaneProps> = ({
           <button
             type="button"
             title={t.toolbar.refresh}
-            onClick={() => void refreshPane(paneId)}
+            onClick={() => {
+              notifyFsChanged(currentTab.path);
+              void refreshPane(paneId);
+            }}
             className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <RefreshCw

@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getDictionary } from "../../i18n";
-import { findKnownFolderByPath, isPathPinned } from "../../lib/folderPrefs";
+import { findKnownFolderByPath, isPathPinned, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
@@ -47,29 +47,81 @@ const TreeBranch: React.FC<TreeBranchProps> = ({
 }) => {
   const showHidden = useAppStore((s) => s.showHidden);
   const knownFolders = useAppStore((s) => s.knownFolders);
+  const fsRevision = useAppStore((s) => s.fsRevision);
+  const lastFsChangedPath = useAppStore((s) => s.lastFsChangedPath);
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [children, setChildren] = useState<FileEntry[] | null>(null);
+  const staleRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const lastAppliedRevRef = useRef(fsRevision);
+  const lastShowHiddenRef = useRef(showHidden);
 
   const isSelected = activePath.toLowerCase() === path.toLowerCase();
+
+  const fetchChildren = useCallback(
+    async (showLoadingSpinner: boolean) => {
+      const seq = ++fetchSeqRef.current;
+      if (showLoadingSpinner) setLoading(true);
+      try {
+        const dirs = await api.listSubfolders(path, showHidden);
+        if (fetchSeqRef.current === seq) {
+          setChildren(dirs);
+        }
+      } catch {
+        if (fetchSeqRef.current === seq) {
+          setChildren([]);
+        }
+      } finally {
+        if (showLoadingSpinner && fetchSeqRef.current === seq) {
+          setLoading(false);
+        }
+      }
+    },
+    [path, showHidden]
+  );
+
+  useEffect(() => {
+    const revChanged = fsRevision !== lastAppliedRevRef.current;
+    const hiddenChanged = showHidden !== lastShowHiddenRef.current;
+    if (!revChanged && !hiddenChanged) return;
+
+    lastAppliedRevRef.current = fsRevision;
+    lastShowHiddenRef.current = showHidden;
+
+    const matchesChange =
+      hiddenChanged ||
+      lastFsChangedPath === null ||
+      lastFsChangedPath === normalizeFolderKey(path);
+
+    if (!matchesChange) return;
+
+    if (expanded) {
+      staleRef.current = false;
+      void fetchChildren(false);
+    } else if (children !== null) {
+      staleRef.current = true;
+    }
+  }, [
+    fsRevision,
+    lastFsChangedPath,
+    showHidden,
+    expanded,
+    path,
+    children,
+    fetchChildren,
+  ]);
 
   const toggleExpand = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const next = !expanded;
     setExpanded(next);
-    if (next && children === null && !loading) {
-      setLoading(true);
-      try {
-        const dirs = await api.listSubfolders(path, showHidden);
-        setChildren(dirs);
-      } catch {
-        setChildren([]);
-      } finally {
-        setLoading(false);
-      }
+    if (next && (children === null || staleRef.current) && !loading) {
+      staleRef.current = false;
+      await fetchChildren(children === null);
     }
   };
 

@@ -99,6 +99,7 @@ export function isSameDrive(srcPath: string, destDir: string): boolean {
 
 export async function refreshBothPanes(): Promise<void> {
   const store = useAppStore.getState();
+  store.notifyFsChanged(null);
   await Promise.all([store.refreshPane("left"), store.refreshPane("right")]);
 }
 
@@ -112,6 +113,7 @@ export async function performPaste(destDir: string): Promise<void> {
     if (clip.paths.length === 0) return;
     if (clip.isCut) {
       await api.moveItems(clip.paths, destDir);
+      store.remapMovedPaths(clip.paths, destDir);
     } else {
       await api.copyItems(clip.paths, destDir);
     }
@@ -144,6 +146,7 @@ export async function transferToOtherPane(
   try {
     if (mode === "move") {
       await api.moveItems(selected, targetTab.path);
+      store.remapMovedPaths(selected, targetTab.path);
     } else {
       await api.copyItems(selected, targetTab.path);
     }
@@ -161,6 +164,7 @@ export async function deleteSelectedPaths(
   const store = useAppStore.getState();
   try {
     await api.deleteItems(paths, permanent);
+    store.pruneDeletedPaths(paths);
     await refreshBothPanes();
   } catch (err) {
     store.showToast(String(err), "error");
