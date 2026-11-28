@@ -6,15 +6,9 @@ import { useAppStore } from "../../stores/useAppStore";
 import { VIRTUAL_RECYCLE_BIN, type PaneId } from "../../types";
 import {
   CustomPinFolderIcon,
-  DesktopFluentIcon,
-  DocumentsFluentIcon,
-  DownloadsFluentIcon,
   DriveFluentIcon,
-  FolderFluentIcon,
-  MusicFluentIcon,
-  PicturesFluentIcon,
+  KnownFolderFluentIcon,
   RecycleBinFluentIcon,
-  VideosFluentIcon,
 } from "../icons/FluentIcons";
 
 interface HomeViewProps {
@@ -25,6 +19,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
   const knownFolders = useAppStore((s) => s.knownFolders);
+  const hiddenKnownIds = useAppStore((s) => s.hiddenKnownIds);
   const customPinned = useAppStore((s) => s.customPinned);
   const drives = useAppStore((s) => s.drives);
   const recentEnabled = useAppStore((s) => s.recentEnabled);
@@ -32,25 +27,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
   const recentPaths = useAppStore((s) => s.recentPaths);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
-
-  const iconForKnown = (id: string) => {
-    switch (id) {
-      case "desktop":
-        return <DesktopFluentIcon className="w-7 h-7" />;
-      case "downloads":
-        return <DownloadsFluentIcon className="w-7 h-7" />;
-      case "documents":
-        return <DocumentsFluentIcon className="w-7 h-7" />;
-      case "pictures":
-        return <PicturesFluentIcon className="w-7 h-7" />;
-      case "music":
-        return <MusicFluentIcon className="w-7 h-7" />;
-      case "videos":
-        return <VideosFluentIcon className="w-7 h-7" />;
-      default:
-        return <FolderFluentIcon className="w-7 h-7" />;
-    }
-  };
 
   const openPath = (path: string) => {
     void navigatePane(paneId, path, true);
@@ -69,28 +45,30 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
           {t.home.pinnedSection}
         </h2>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2.5">
-          {knownFolders.map((kf) => (
-            <button
-              key={kf.id}
-              type="button"
-              onClick={() => openPath(kf.path)}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  void openNewTab(paneId, kf.path, true);
-                }
-              }}
-              className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition-colors"
-            >
-              {iconForKnown(kf.id)}
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                  {kf.name}
+          {knownFolders
+            .filter((kf) => !hiddenKnownIds.includes(kf.id))
+            .map((kf) => (
+              <button
+                key={kf.id}
+                type="button"
+                onClick={() => openPath(kf.path)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    void openNewTab(paneId, kf.path, true);
+                  }
+                }}
+                className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition-colors"
+              >
+                <KnownFolderFluentIcon id={kf.id} className="w-7 h-7 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                    {kf.name}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">{kf.path}</div>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)] truncate">{kf.path}</div>
-              </div>
-            </button>
-          ))}
+              </button>
+            ))}
 
           {customPinned.map((cp) => (
             <button

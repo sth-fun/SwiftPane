@@ -24,6 +24,7 @@ import {
   performPaste,
   refreshBothPanes,
 } from "../../lib/fileActions";
+import { isPathPinned } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 
@@ -43,6 +44,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const contextMenu = useAppStore((s) => s.contextMenu);
   const setContextMenu = useAppStore((s) => s.setContextMenu);
+  const knownFolders = useAppStore((s) => s.knownFolders);
+  const hiddenKnownIds = useAppStore((s) => s.hiddenKnownIds);
   const customPinned = useAppStore((s) => s.customPinned);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
@@ -87,9 +90,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const single = entries.length === 1 ? entries[0] : null;
   const paths = entries.map((e) => e.path);
   const targetPaths = paths.length > 0 ? paths : [cwd];
-  const isPinned =
+  const isPinned = Boolean(
     single?.isDir &&
-    customPinned.some((p) => p.path.toLowerCase() === single.path.toLowerCase());
+      isPathPinned(single.path, knownFolders, hiddenKnownIds, customPinned)
+  );
 
   const closeAndRun = (fn: () => void | Promise<void>) => {
     setContextMenu(null);

@@ -195,3 +195,25 @@ export const RecentFluentIcon: React.FC<IconProps> = ({ className = "w-4 h-4" })
     />
   </svg>
 );
+
+export const KnownFolderFluentIcon: React.FC<{
+  id: string;
+  className?: string;
+}> = ({ id, className = "w-4 h-4" }) => {
+  switch (id) {
+    case "desktop":
+      return <DesktopFluentIcon className={className} />;
+    case "downloads":
+      return <DownloadsFluentIcon className={className} />;
+    case "documents":
+      return <DocumentsFluentIcon className={className} />;
+    case "pictures":
+      return <PicturesFluentIcon className={className} />;
+    case "music":
+      return <MusicFluentIcon className={className} />;
+    case "videos":
+      return <VideosFluentIcon className={className} />;
+    default:
+      return <FolderFluentIcon className={className} />;
+  }
+};

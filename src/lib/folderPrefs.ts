@@ -3,6 +3,8 @@ import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
   type FolderViewPrefs,
+  type KnownFolderInfo,
+  type PinnedCustomItem,
   type SortDirection,
   type SortField,
 } from "../types";
@@ -180,4 +182,28 @@ export function sanitizeFolderPrefs(
     }
   }
   return pruneFolderPrefs(out);
+}
+
+export function findKnownFolderByPath(
+  path: string,
+  knownFolders: KnownFolderInfo[]
+): KnownFolderInfo | undefined {
+  const key = normalizeFolderKey(path);
+  if (!key) return undefined;
+  return knownFolders.find((kf) => normalizeFolderKey(kf.path) === key);
+}
+
+export function isPathPinned(
+  path: string,
+  knownFolders: KnownFolderInfo[],
+  hiddenKnownIds: string[],
+  customPinned: PinnedCustomItem[]
+): boolean {
+  const key = normalizeFolderKey(path);
+  if (!key) return false;
+  const inKnown = knownFolders.some(
+    (kf) => !hiddenKnownIds.includes(kf.id) && normalizeFolderKey(kf.path) === key
+  );
+  if (inKnown) return true;
+  return customPinned.some((cp) => normalizeFolderKey(cp.path) === key);
 }

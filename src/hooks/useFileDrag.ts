@@ -64,10 +64,15 @@ export function useFileDrag() {
         const store = useAppStore.getState();
 
         if (els.some((el) => el.getAttribute("data-drop-pinned") === "true")) {
+          let added = 0;
           for (const p of paths) {
-            store.pinFolder(getTabTitle(p), p);
+            if (store.pinFolder(getTabTitle(p), p)) {
+              added++;
+            }
           }
-          store.showToast(`Pinned ${paths.length} item(s)`);
+          store.showToast(
+            added > 0 ? `Pinned ${added} item(s)` : "Already pinned"
+          );
           return;
         }
 
@@ -207,10 +212,15 @@ export function useFileDrag() {
       if (currentDrag.handedOffToOs) return;
 
       if (currentDrag.hoverPinSection) {
+        let added = 0;
         for (const p of currentDrag.paths) {
-          store.pinFolder(getTabTitle(p), p);
+          if (store.pinFolder(getTabTitle(p), p)) {
+            added++;
+          }
         }
-        store.showToast(`Pinned ${currentDrag.paths.length} item(s)`);
+        store.showToast(
+          added > 0 ? `Pinned ${added} item(s)` : "Already pinned"
+        );
         return;
       }
 

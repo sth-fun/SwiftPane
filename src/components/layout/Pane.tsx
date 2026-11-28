@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
+import { findKnownFolderByPath } from "../../lib/folderPrefs";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
 import { useAppStore } from "../../stores/useAppStore";
@@ -21,7 +22,12 @@ import {
   type PaneId,
 } from "../../types";
 import { FileList } from "../views/FileList";
-import { FolderFluentIcon, HomeFluentIcon, RecycleBinFluentIcon } from "../icons/FluentIcons";
+import {
+  FolderFluentIcon,
+  HomeFluentIcon,
+  KnownFolderFluentIcon,
+  RecycleBinFluentIcon,
+} from "../icons/FluentIcons";
 import { PaneToolbar } from "./PaneToolbar";
 import { HomeView } from "../views/HomeView";
 import { RecycleBinView } from "../views/RecycleBinView";
@@ -59,6 +65,7 @@ export const Pane: React.FC<PaneProps> = ({
   const activePane = useAppStore((s) => s.activePane);
   const foldersFirst = useAppStore((s) => s.foldersFirst);
   const toolbarEnabled = useAppStore((s) => s.toolbarEnabled);
+  const knownFolders = useAppStore((s) => s.knownFolders);
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
@@ -153,6 +160,8 @@ export const Pane: React.FC<PaneProps> = ({
     if (path === VIRTUAL_HOME) return <HomeFluentIcon className="w-3.5 h-3.5 shrink-0" />;
     if (path === VIRTUAL_RECYCLE_BIN)
       return <RecycleBinFluentIcon className="w-3.5 h-3.5 shrink-0" />;
+    const kf = findKnownFolderByPath(path, knownFolders);
+    if (kf) return <KnownFolderFluentIcon id={kf.id} className="w-3.5 h-3.5 shrink-0" />;
     return <FolderFluentIcon className="w-3.5 h-3.5 shrink-0" />;
   };
 

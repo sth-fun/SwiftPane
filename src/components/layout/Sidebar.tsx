@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getDictionary } from "../../i18n";
+import { findKnownFolderByPath, isPathPinned } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
@@ -11,20 +12,15 @@ import {
 } from "../../types";
 import {
   CustomPinFolderIcon,
-  DesktopFluentIcon,
-  DocumentsFluentIcon,
-  DownloadsFluentIcon,
   DriveFluentIcon,
   DrivesGroupFluentIcon,
   FolderFluentIcon,
   HomeFluentIcon,
-  MusicFluentIcon,
+  KnownFolderFluentIcon,
   NetworkFluentIcon,
-  PicturesFluentIcon,
   PinFluentIcon,
   RecentFluentIcon,
   RecycleBinFluentIcon,
-  VideosFluentIcon,
   WslFluentIcon,
 } from "../icons/FluentIcons";
 
@@ -50,6 +46,7 @@ const TreeBranch: React.FC<TreeBranchProps> = ({
   onRightClick,
 }) => {
   const showHidden = useAppStore((s) => s.showHidden);
+  const knownFolders = useAppStore((s) => s.knownFolders);
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
@@ -124,19 +121,28 @@ const TreeBranch: React.FC<TreeBranchProps> = ({
               {t.sidebar.loading}
             </div>
           ) : children && children.length > 0 ? (
-            children.map((sub) => (
-              <TreeBranch
-                key={sub.path}
-                path={sub.path}
-                label={sub.name}
-                depth={depth + 1}
-                icon={<FolderFluentIcon className="w-4 h-4" />}
-                activePath={activePath}
-                onSelect={onSelect}
-                onMiddleClick={onMiddleClick}
-                onRightClick={onRightClick}
-              />
-            ))
+            children.map((sub) => {
+              const kf = findKnownFolderByPath(sub.path, knownFolders);
+              return (
+                <TreeBranch
+                  key={sub.path}
+                  path={sub.path}
+                  label={sub.name}
+                  depth={depth + 1}
+                  icon={
+                    kf ? (
+                      <KnownFolderFluentIcon id={kf.id} className="w-4 h-4" />
+                    ) : (
+                      <FolderFluentIcon className="w-4 h-4" />
+                    )
+                  }
+                  activePath={activePath}
+                  onSelect={onSelect}
+                  onMiddleClick={onMiddleClick}
+                  onRightClick={onRightClick}
+                />
+              );
+            })
           ) : (
             <div
               style={{ paddingLeft: `${30 + depth * 14}px` }}
@@ -213,6 +219,7 @@ export const Sidebar: React.FC = () => {
   const wslDistros = useAppStore((s) => s.wslDistros);
   const networkEntries = useAppStore((s) => s.networkEntries);
   const customPinned = useAppStore((s) => s.customPinned);
+  const hiddenKnownIds = useAppStore((s) => s.hiddenKnownIds);
   const recentEnabled = useAppStore((s) => s.recentEnabled);
   const recentLimit = useAppStore((s) => s.recentLimit);
   const recentPaths = useAppStore((s) => s.recentPaths);
@@ -234,7 +241,6 @@ export const Sidebar: React.FC = () => {
     x: number;
     y: number;
     path: string;
-    isCustom: boolean;
     source: "pin" | "drive" | "recent";
   } | null>(null);
 
@@ -248,25 +254,6 @@ export const Sidebar: React.FC = () => {
 
   const openInNewTabActive = (path: string) => {
     void openNewTab(activePane, path, true);
-  };
-
-  const knownIcon = (id: string) => {
-    switch (id) {
-      case "desktop":
-        return <DesktopFluentIcon className="w-[17px] h-[17px]" />;
-      case "downloads":
-        return <DownloadsFluentIcon className="w-[17px] h-[17px]" />;
-      case "documents":
-        return <DocumentsFluentIcon className="w-[17px] h-[17px]" />;
-      case "pictures":
-        return <PicturesFluentIcon className="w-[17px] h-[17px]" />;
-      case "music":
-        return <MusicFluentIcon className="w-[17px] h-[17px]" />;
-      case "videos":
-        return <VideosFluentIcon className="w-[17px] h-[17px]" />;
-      default:
-        return <FolderFluentIcon className="w-[17px] h-[17px]" />;
-    }
   };
 
   const knownLabel = (id: string, fallback: string) => {
@@ -329,20 +316,22 @@ export const Sidebar: React.FC = () => {
 
         {pinnedOpen && (
           <div className="mt-0.5 space-y-0.5">
-            {knownFolders.map((kf) => (
-              <SidebarRow
-                key={kf.id}
-                label={knownLabel(kf.id, kf.name)}
-                icon={knownIcon(kf.id)}
-                active={activePath.toLowerCase() === kf.path.toLowerCase()}
-                onClick={() => navigateActive(kf.path)}
-                onMiddleClick={() => openInNewTabActive(kf.path)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, isCustom: false, source: "pin" });
-                }}
-              />
-            ))}
+            {knownFolders
+              .filter((kf) => !hiddenKnownIds.includes(kf.id))
+              .map((kf) => (
+                <SidebarRow
+                  key={kf.id}
+                  label={knownLabel(kf.id, kf.name)}
+                  icon={<KnownFolderFluentIcon id={kf.id} className="w-[17px] h-[17px]" />}
+                  active={activePath.toLowerCase() === kf.path.toLowerCase()}
+                  onClick={() => navigateActive(kf.path)}
+                  onMiddleClick={() => openInNewTabActive(kf.path)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, source: "pin" });
+                  }}
+                />
+              ))}
 
             {customPinned.map((cp) => (
               <SidebarRow
@@ -354,7 +343,7 @@ export const Sidebar: React.FC = () => {
                 onMiddleClick={() => openInNewTabActive(cp.path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, isCustom: true, source: "pin" });
+                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, source: "pin" });
                 }}
               />
             ))}
@@ -400,7 +389,7 @@ export const Sidebar: React.FC = () => {
                   onMiddleClick={openInNewTabActive}
                   onRightClick={(e, path) => {
                     e.preventDefault();
-                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, isCustom: false, source: "drive" });
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, source: "drive" });
                   }}
                 />
               ))}
@@ -502,27 +491,35 @@ export const Sidebar: React.FC = () => {
           {recentOpen && (
             <div className="mt-0.5 space-y-0.5">
               {recentPaths.length > 0 ? (
-                recentPaths.slice(0, recentLimit).map((rp) => (
-                  <SidebarRow
-                    key={rp}
-                    label={getTabTitle(rp)}
-                    title={rp}
-                    icon={<FolderFluentIcon className="w-[17px] h-[17px]" />}
-                    active={activePath.toLowerCase() === rp.toLowerCase()}
-                    onClick={() => navigateActive(rp)}
-                    onMiddleClick={() => openInNewTabActive(rp)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setPinContextMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        path: rp,
-                        isCustom: false,
-                        source: "recent",
-                      });
-                    }}
-                  />
-                ))
+                recentPaths.slice(0, recentLimit).map((rp) => {
+                  const kf = findKnownFolderByPath(rp, knownFolders);
+                  return (
+                    <SidebarRow
+                      key={rp}
+                      label={getTabTitle(rp)}
+                      title={rp}
+                      icon={
+                        kf ? (
+                          <KnownFolderFluentIcon id={kf.id} className="w-[17px] h-[17px]" />
+                        ) : (
+                          <FolderFluentIcon className="w-[17px] h-[17px]" />
+                        )
+                      }
+                      active={activePath.toLowerCase() === rp.toLowerCase()}
+                      onClick={() => navigateActive(rp)}
+                      onMiddleClick={() => openInNewTabActive(rp)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setPinContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          path: rp,
+                          source: "recent",
+                        });
+                      }}
+                    />
+                  );
+                })
               ) : (
                 <div className="pl-9 py-1 text-[11.5px] text-[var(--text-muted)]">
                   {t.sidebar.noRecent}
@@ -534,82 +531,94 @@ export const Sidebar: React.FC = () => {
       )}
 
       {/* Small sidebar context menu */}
-      {pinContextMenu && (
-        <div
-          style={{ left: pinContextMenu.x, top: pinContextMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 min-w-[175px] py-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] text-[12.5px]"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const other = activePane === "left" ? "right" : "left";
-              useAppStore.getState().setIsDualPane(true);
-              void navigatePane(other, pinContextMenu.path, true);
-              setPinContextMenu(null);
-            }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+      {pinContextMenu && (() => {
+        const menuIsPinned =
+          pinContextMenu.source === "pin" ||
+          isPathPinned(
+            pinContextMenu.path,
+            knownFolders,
+            hiddenKnownIds,
+            customPinned
+          );
+        return (
+          <div
+            style={{ left: pinContextMenu.x, top: pinContextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-50 min-w-[175px] py-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] text-[12.5px]"
           >
-            {t.sidebar.openOtherPane}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              openInNewTabActive(pinContextMenu.path);
-              setPinContextMenu(null);
-            }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
-          >
-            {t.sidebar.openNewTab}
-          </button>
-          {pinContextMenu.source === "recent" && (
-            <>
+            <button
+              type="button"
+              onClick={() => {
+                const other = activePane === "left" ? "right" : "left";
+                useAppStore.getState().setIsDualPane(true);
+                void navigatePane(other, pinContextMenu.path, true);
+                setPinContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+            >
+              {t.sidebar.openOtherPane}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                openInNewTabActive(pinContextMenu.path);
+                setPinContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+            >
+              {t.sidebar.openNewTab}
+            </button>
+            {pinContextMenu.source === "recent" && (
+              <>
+                {!menuIsPinned && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pinFolder(getTabTitle(pinContextMenu.path), pinContextMenu.path);
+                      setPinContextMenu(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+                  >
+                    {t.sidebar.pinFolder}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeRecentPath(pinContextMenu.path);
+                    setPinContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+                >
+                  {t.sidebar.removeRecent}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearRecentPaths();
+                    setPinContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"
+                >
+                  {t.sidebar.clearRecent}
+                </button>
+              </>
+            )}
+            {menuIsPinned && (
               <button
                 type="button"
                 onClick={() => {
-                  pinFolder(getTabTitle(pinContextMenu.path), pinContextMenu.path);
-                  setPinContextMenu(null);
-                }}
-                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
-              >
-                {t.sidebar.pinFolder}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  removeRecentPath(pinContextMenu.path);
-                  setPinContextMenu(null);
-                }}
-                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
-              >
-                {t.sidebar.removeRecent}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearRecentPaths();
+                  unpinFolder(pinContextMenu.path);
                   setPinContextMenu(null);
                 }}
                 className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"
               >
-                {t.sidebar.clearRecent}
+                {t.sidebar.unpin}
               </button>
-            </>
-          )}
-          {pinContextMenu.isCustom && (
-            <button
-              type="button"
-              onClick={() => {
-                unpinFolder(pinContextMenu.path);
-                setPinContextMenu(null);
-              }}
-              className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"
-            >
-              {t.sidebar.unpin}
-            </button>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
     </aside>
   );
 };

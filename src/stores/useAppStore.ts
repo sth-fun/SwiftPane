@@ -9,6 +9,7 @@ import {
 } from "../lib/columns";
 import {
   clearFolderSortEntry,
+  findKnownFolderByPath,
   isVirtualPath,
   normalizeFolderKey,
   resolveFolderSort,
@@ -138,6 +139,7 @@ interface AppState {
   defaultSortDirection: SortDirection;
   folderPrefs: Record<string, FolderViewPrefs>;
   customPinned: PinnedCustomItem[];
+  hiddenKnownIds: string[];
   recentEnabled: boolean;
   recentLimit: number;
   recentPaths: string[];
@@ -208,7 +210,7 @@ interface AppState {
     focusedPath?: string | null,
     anchorPath?: string | null
   ) => void;
-  pinFolder: (name: string, path: string) => void;
+  pinFolder: (name: string, path: string) => boolean;
   unpinFolder: (path: string) => void;
   setRecentEnabled: (enabled: boolean) => void;
   setRecentLimit: (limit: number) => void;
@@ -247,6 +249,7 @@ export const useAppStore = create<AppState>()(
       defaultSortDirection: "asc",
       folderPrefs: {},
       customPinned: [],
+      hiddenKnownIds: [],
       recentEnabled: true,
       recentLimit: 10,
       recentPaths: [],
@@ -445,7 +448,24 @@ export const useAppStore = create<AppState>()(
 
       loadSystemSidebar: async () => {
         // Load fast registry/known folders independently from drive & network probing so slow disks never block sidebar rendering
-        void api.getKnownFolders().then((knownFolders) => set({ knownFolders })).catch(() => {});
+        void api
+          .getKnownFolders()
+          .then((knownFolders) =>
+            set((s) => {
+              const visibleKnownKeys = new Set(
+                knownFolders
+                  .filter((kf) => !s.hiddenKnownIds.includes(kf.id))
+                  .map((kf) => normalizeFolderKey(kf.path))
+              );
+              const filteredCustom = s.customPinned.filter(
+                (cp) => !visibleKnownKeys.has(normalizeFolderKey(cp.path))
+              );
+              return filteredCustom.length === s.customPinned.length
+                ? { knownFolders }
+                : { knownFolders, customPinned: filteredCustom };
+            })
+          )
+          .catch(() => {});
         void api.getWslDistros().then((wslDistros) => set({ wslDistros })).catch(() => {});
         void api.getDrives().then((drives) => set({ drives })).catch(() => {});
         void api.getNetworkLocations().then((networkEntries) => set({ networkEntries })).catch(() => {});
@@ -823,26 +843,60 @@ export const useAppStore = create<AppState>()(
           },
         })),
 
-      pinFolder: (name, path) =>
-        set((s) => {
-          const exists = s.customPinned.some(
-            (p) => p.path.toLowerCase() === path.toLowerCase()
-          );
-          if (exists) return s;
-          return {
-            customPinned: [
-              ...s.customPinned,
-              { id: `pin-${Date.now()}`, name, path },
-            ],
-          };
-        }),
+      pinFolder: (name, path) => {
+        const state = get();
+        const key = normalizeFolderKey(path);
+        if (!key) return false;
 
-      unpinFolder: (path) =>
+        const known = findKnownFolderByPath(path, state.knownFolders);
+        if (known) {
+          if (state.hiddenKnownIds.includes(known.id)) {
+            set((s) => ({
+              hiddenKnownIds: s.hiddenKnownIds.filter((id) => id !== known.id),
+              customPinned: s.customPinned.filter(
+                (cp) => normalizeFolderKey(cp.path) !== key
+              ),
+            }));
+            return true;
+          }
+          return false;
+        }
+
+        const exists = state.customPinned.some(
+          (p) => normalizeFolderKey(p.path) === key
+        );
+        if (exists) return false;
         set((s) => ({
-          customPinned: s.customPinned.filter(
-            (p) => p.path.toLowerCase() !== path.toLowerCase()
-          ),
-        })),
+          customPinned: [
+            ...s.customPinned,
+            {
+              id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name,
+              path,
+            },
+          ],
+        }));
+        return true;
+      },
+
+      unpinFolder: (path) => {
+        const key = normalizeFolderKey(path);
+        if (!key) return;
+        set((s) => {
+          const known = findKnownFolderByPath(path, s.knownFolders);
+          const nextHidden =
+            known && !s.hiddenKnownIds.includes(known.id)
+              ? [...s.hiddenKnownIds, known.id]
+              : s.hiddenKnownIds;
+          const nextCustom = s.customPinned.filter(
+            (p) => normalizeFolderKey(p.path) !== key
+          );
+          return {
+            hiddenKnownIds: nextHidden,
+            customPinned: nextCustom,
+          };
+        });
+      },
 
       setPreviewTarget: (previewTarget) => set({ previewTarget }),
       setContextMenu: (contextMenu) => set({ contextMenu }),
@@ -881,6 +935,7 @@ export const useAppStore = create<AppState>()(
         defaultSortDirection: state.defaultSortDirection,
         folderPrefs: state.folderPrefs,
         customPinned: state.customPinned,
+        hiddenKnownIds: state.hiddenKnownIds,
         recentEnabled: state.recentEnabled,
         recentLimit: state.recentLimit,
         recentPaths: state.recentPaths,
@@ -902,9 +957,15 @@ export const useAppStore = create<AppState>()(
           persisted.defaultSortDirection === "desc"
             ? persisted.defaultSortDirection
             : currentState.defaultSortDirection;
+        const hiddenKnownIds = Array.isArray(persisted.hiddenKnownIds)
+          ? persisted.hiddenKnownIds.filter(
+              (id): id is string => typeof id === "string"
+            )
+          : [];
         return {
           ...currentState,
           ...persisted,
+          hiddenKnownIds,
           visibleColumns: sanitizeVisibleColumns(
             persisted.visibleColumns ?? currentState.visibleColumns
           ),

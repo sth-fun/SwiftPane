@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { ALL_COLUMNS, COLUMN_MAP } from "../../lib/columns";
-import { hasCustomFolderSort } from "../../lib/folderPrefs";
+import { hasCustomFolderSort, normalizeFolderKey } from "../../lib/folderPrefs";
 import {
   formatAttributes,
   formatBytes,
@@ -23,6 +23,7 @@ import { sortAndFilterEntries } from "../../lib/fileActions";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId, SortField } from "../../types";
+import { KnownFolderFluentIcon } from "../icons/FluentIcons";
 
 interface FileListProps {
   paneId: PaneId;
@@ -62,10 +63,19 @@ export const FileList: React.FC<FileListProps> = ({
   const resetColumnWidths = useAppStore((s) => s.resetColumnWidths);
   const reorderColumn = useAppStore((s) => s.reorderColumn);
   const toggleColumn = useAppStore((s) => s.toggleColumn);
+  const knownFolders = useAppStore((s) => s.knownFolders);
   const rememberFolderSort = useAppStore((s) => s.rememberFolderSort);
   const folderPrefs = useAppStore((s) => s.folderPrefs);
   const resetFolderSort = useAppStore((s) => s.resetFolderSort);
   const setDefaultSort = useAppStore((s) => s.setDefaultSort);
+
+  const knownFolderMap = useMemo(
+    () =>
+      new Map(
+        knownFolders.map((kf) => [normalizeFolderKey(kf.path), kf.id])
+      ),
+    [knownFolders]
+  );
 
   const activePane = useAppStore((s) => s.activePane);
   const tabs = useAppStore((s) => s.tabs);
@@ -990,18 +1000,29 @@ export const FileList: React.FC<FileListProps> = ({
                 >
                   {visibleColumns.map((col) => {
                     switch (col) {
-                      case "name":
+                      case "name": {
+                        const knownId = entry.isDir
+                          ? knownFolderMap.get(normalizeFolderKey(entry.path))
+                          : undefined;
+                        const entryIcon = knownId ? (
+                          <KnownFolderFluentIcon
+                            id={knownId}
+                            className="w-4 h-4 shrink-0 pointer-events-none"
+                          />
+                        ) : (
+                          <img
+                            src={iconUrl(entry.path, 20, entry.isDir)}
+                            alt=""
+                            loading="lazy"
+                            draggable={false}
+                            className="w-4 h-4 shrink-0 pointer-events-none"
+                          />
+                        );
                         return (
                           <div key={col} className="flex items-center gap-2 min-w-0 pr-2">
                             {isRenaming ? (
                               <>
-                                <img
-                                  src={iconUrl(entry.path, 20, entry.isDir)}
-                                  alt=""
-                                  loading="lazy"
-                                  draggable={false}
-                                  className="w-4 h-4 shrink-0 pointer-events-none"
-                                />
+                                {entryIcon}
                                 <input
                                   ref={renameInputRef}
                                   type="text"
@@ -1025,13 +1046,7 @@ export const FileList: React.FC<FileListProps> = ({
                                 data-file-hit="true"
                                 className="inline-flex items-center gap-2 min-w-0 max-w-full"
                               >
-                                <img
-                                  src={iconUrl(entry.path, 20, entry.isDir)}
-                                  alt=""
-                                  loading="lazy"
-                                  draggable={false}
-                                  className="w-4 h-4 shrink-0 pointer-events-none"
-                                />
+                                {entryIcon}
                                 <span className="truncate text-[var(--text-primary)]">
                                   {entry.name}
                                 </span>
@@ -1039,6 +1054,7 @@ export const FileList: React.FC<FileListProps> = ({
                             )}
                           </div>
                         );
+                      }
                       case "created":
                         return (
                           <div
