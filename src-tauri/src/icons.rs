@@ -17,7 +17,9 @@ use windows::Win32::UI::Shell::{
     SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK,
     SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, DrawIconEx, GetIconInfo, DI_NORMAL, HICON, ICONINFO,
+};
 
 struct ShellLimiter {
     count: Mutex<usize>,
@@ -237,7 +239,115 @@ fn bgra_to_rgba(buf: &mut [u8]) {
     }
 }
 
-fn hicon_to_png(hicon: HICON, size: i32) -> Option<Vec<u8>> {
+struct HbmpGuard(HBITMAP);
+
+impl Drop for HbmpGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(self.0);
+            }
+        }
+    }
+}
+
+fn bitmap_dimensions(hbmp: HBITMAP) -> Option<(i32, i32)> {
+    unsafe {
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            hbmp,
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut BITMAP as *mut c_void),
+        ) == 0
+        {
+            return None;
+        }
+        let w = bm.bmWidth;
+        let h = bm.bmHeight.abs();
+        if w <= 0 || h <= 0 {
+            None
+        } else {
+            Some((w, h))
+        }
+    }
+}
+
+fn read_bitmap_bgra(hbmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        let lines = GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            h as u32,
+            Some(bgra.as_mut_ptr() as *mut c_void),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(hdc);
+        if lines == 0 {
+            None
+        } else {
+            Some(bgra)
+        }
+    }
+}
+
+fn hicon_color_to_png(icon_info: &ICONINFO) -> Option<Vec<u8>> {
+    if icon_info.hbmColor.is_invalid() {
+        return None;
+    }
+    let (w, h) = bitmap_dimensions(icon_info.hbmColor)?;
+    let mut bgra = read_bitmap_bgra(icon_info.hbmColor, w, h)?;
+
+    let has_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    if !has_alpha {
+        let mask_bgra = (!icon_info.hbmMask.is_invalid())
+            .then(|| read_bitmap_bgra(icon_info.hbmMask, w, h))
+            .flatten();
+        if let Some(mask) = mask_bgra {
+            for (px, m) in bgra
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(mask.as_chunks::<4>().0.iter())
+            {
+                if m[0] == 0 {
+                    px[3] = 255;
+                } else {
+                    *px = [0, 0, 0, 0];
+                }
+            }
+        } else {
+            for px in bgra.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+        }
+    }
+
+    bgra_to_rgba(&mut bgra);
+    encode_rgba_png(w as u32, h as u32, &bgra)
+}
+
+fn draw_icon_fallback(hicon: HICON, size: i32) -> Option<Vec<u8>> {
     unsafe {
         let hdc_mem = CreateCompatibleDC(None);
         if hdc_mem.is_invalid() {
@@ -281,6 +391,18 @@ fn hicon_to_png(hicon: HICON, size: i32) -> Option<Vec<u8>> {
     }
 }
 
+fn hicon_to_png(hicon: HICON, size: i32) -> Option<Vec<u8>> {
+    let mut icon_info = ICONINFO::default();
+    if unsafe { GetIconInfo(hicon, &mut icon_info) }.is_ok() {
+        let _color_guard = HbmpGuard(icon_info.hbmColor);
+        let _mask_guard = HbmpGuard(icon_info.hbmMask);
+        if let Some(png) = hicon_color_to_png(&icon_info) {
+            return Some(png);
+        }
+    }
+    draw_icon_fallback(hicon, size)
+}
+
 fn render_attr_icon_sync(name_or_ext: &str, is_dir: bool, size: i32) -> Option<Vec<u8>> {
     let _com = ComGuard::init_sta();
     unsafe {
@@ -309,58 +431,10 @@ fn render_attr_icon_sync(name_or_ext: &str, is_dir: bool, size: i32) -> Option<V
 }
 
 fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
-    unsafe {
-        let mut bm = BITMAP::default();
-        if GetObjectW(
-            hbmp,
-            std::mem::size_of::<BITMAP>() as i32,
-            Some(&mut bm as *mut BITMAP as *mut c_void),
-        ) == 0
-        {
-            return None;
-        }
-        let w = bm.bmWidth;
-        let h = bm.bmHeight.abs();
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-
-        let hdc = CreateCompatibleDC(None);
-        if hdc.is_invalid() {
-            return None;
-        }
-
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let mut bgra = vec![0u8; (w * h * 4) as usize];
-        let lines = GetDIBits(
-            hdc,
-            hbmp,
-            0,
-            h as u32,
-            Some(bgra.as_mut_ptr() as *mut c_void),
-            &mut bmi,
-            DIB_RGB_COLORS,
-        );
-        let _ = DeleteDC(hdc);
-        if lines == 0 {
-            return None;
-        }
-
-        bgra_to_rgba(&mut bgra);
-        encode_rgba_png(w as u32, h as u32, &bgra)
-    }
+    let (w, h) = bitmap_dimensions(hbmp)?;
+    let mut bgra = read_bitmap_bgra(hbmp, w, h)?;
+    bgra_to_rgba(&mut bgra);
+    encode_rgba_png(w as u32, h as u32, &bgra)
 }
 
 fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Option<Vec<u8>> {
@@ -379,15 +453,19 @@ fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Optio
             .GetImage(SIZE { cx: size, cy: size }, flags)
             .ok()?;
 
-        struct HbmpGuard(HBITMAP);
-        impl Drop for HbmpGuard {
-            fn drop(&mut self) {
-                unsafe {
-                    let _ = DeleteObject(self.0);
-                }
-            }
-        }
         let _guard = HbmpGuard(hbmp);
         hbitmap_to_png(hbmp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_attr_icon_sync;
+
+    #[test]
+    fn unknown_extension_renders_valid_png() {
+        let bytes = render_attr_icon_sync("file.unknown_ext_test_12345", false, 20)
+            .expect("expected icon PNG bytes for unknown extension");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

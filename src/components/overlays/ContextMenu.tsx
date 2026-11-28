@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  AppWindow,
   ClipboardCopy,
   ClipboardPaste,
   Columns2,
@@ -178,12 +179,27 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             }
           />
           {!single.isDir && (
-            <MenuItem
-              icon={<Eye className="w-3.5 h-3.5" />}
-              label={t.contextMenu.quickPreview}
-              shortcut="Space"
-              onClick={() => closeAndRun(() => setPreviewTarget({ paneId, entry: single }))}
-            />
+            <>
+              <MenuItem
+                icon={<AppWindow className="w-3.5 h-3.5" />}
+                label={t.contextMenu.openWith}
+                onClick={() =>
+                  closeAndRun(() => {
+                    void api
+                      .openWith(single.path)
+                      .catch((e) => showToast(String(e), "error"));
+                  })
+                }
+              />
+              <MenuItem
+                icon={<Eye className="w-3.5 h-3.5" />}
+                label={t.contextMenu.quickPreview}
+                shortcut="Space"
+                onClick={() =>
+                  closeAndRun(() => setPreviewTarget({ paneId, entry: single }))
+                }
+              />
+            </>
           )}
           {single.isDir && (
             <>

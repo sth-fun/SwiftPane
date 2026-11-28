@@ -1053,6 +1053,7 @@ export const FileList: React.FC<FileListProps> = ({
                             alt=""
                             loading="lazy"
                             draggable={false}
+                            style={{ filter: "var(--file-icon-filter)" }}
                             className="w-4 h-4 shrink-0 pointer-events-none"
                           />
                         );

@@ -39,6 +39,7 @@ export const api = {
     invoke<string>("create_file", { parent, name }),
 
   openItem: (path: string) => invoke<void>("open_item", { path }),
+  openWith: (path: string) => invoke<void>("open_with", { path }),
   getAvailableTerminals: () => invoke<TerminalProfile[]>("get_available_terminals"),
   openInTerminal: (dir: string, profile?: string) =>
     invoke<void>("open_in_terminal", { dir, profile }),

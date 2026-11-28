@@ -4,12 +4,13 @@ use serde::Serialize;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::core::{HRESULT, PCWSTR};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, ShellExecuteExW, ShellExecuteW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
+    FileOperation, IFileOperation, SHOpenWithDialog, ShellExecuteExW, ShellExecuteW,
+    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT,
+    OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -170,6 +171,44 @@ pub async fn open_item(path: String) -> Result<(), String> {
             );
             if (res.0 as isize) <= 32 {
                 return Err(format!("Failed to open '{}'", path));
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_with(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        run_sta(move || unsafe {
+            let verb = to_wide("openas");
+            let target = to_wide(&path);
+            let mut exec_info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+                hwnd: HWND::default(),
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(target.as_ptr()),
+                lpParameters: PCWSTR::null(),
+                lpDirectory: PCWSTR::null(),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            if ShellExecuteExW(&mut exec_info).is_ok() {
+                return Ok(());
+            }
+
+            let info = OPENASINFO {
+                pcszFile: PCWSTR(target.as_ptr()),
+                pcszClass: PCWSTR::null(),
+                oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC,
+            };
+            if let Err(e) = SHOpenWithDialog(HWND::default(), &info) {
+                if e.code() != HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Err(format!("Failed to open '{}': {}", path, e.message()));
+                }
             }
             Ok(())
         })
