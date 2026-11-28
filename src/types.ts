@@ -1,0 +1,132 @@
+export type PaneId = "left" | "right";
+export type ThemeMode = "system" | "light" | "dark";
+export type DensityMode = "comfortable" | "compact";
+export type LocaleCode = "en";
+export type SortField = "name" | "created" | "modified" | "file_type" | "size";
+export type SortDirection = "asc" | "desc";
+export type ColumnKey = "name" | "created" | "modified" | "file_type" | "size";
+
+export const VIRTUAL_HOME = "swiftpane://home";
+export const VIRTUAL_RECYCLE_BIN = "swiftpane://recycle-bin";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isHidden: boolean;
+  isSystem: boolean;
+  size: number;
+  createdMs: number;
+  modifiedMs: number;
+  extension: string;
+  fileType: string;
+}
+
+export interface DirectoryListing {
+  path: string;
+  entries: FileEntry[];
+  totalCount: number;
+  totalSize: number;
+}
+
+export interface DriveInfo {
+  letter: string;
+  path: string;
+  label: string;
+  displayName: string;
+  isSystem: boolean;
+  driveType: string;
+  totalBytes: number;
+  freeBytes: number;
+}
+
+export interface KnownFolderInfo {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface WslDistro {
+  name: string;
+  path: string;
+}
+
+export interface NetworkEntry {
+  name: string;
+  path: string;
+  kind: string;
+}
+
+export interface RecycleBinEntry {
+  name: string;
+  originalPath: string;
+  recyclePath: string;
+  deletedMs: number;
+  size: number;
+  isDir: boolean;
+}
+
+export interface ClipboardState {
+  paths: string[];
+  isCut: boolean;
+}
+
+export type PreviewData =
+  | {
+      kind: "image";
+      url: string;
+      size: number;
+      fileType: string;
+    }
+  | {
+      kind: "text";
+      content: string;
+      encoding: string;
+      language: string;
+      truncated: boolean;
+      totalBytes: number;
+      isMarkdown: boolean;
+      isJson: boolean;
+    }
+  | {
+      kind: "binary";
+      size: number;
+      createdMs: number;
+      modifiedMs: number;
+      fileType: string;
+    };
+
+export interface PinnedCustomItem {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface TabState {
+  id: string;
+  path: string;
+  title: string;
+  history: string[];
+  historyIndex: number;
+  filter: string;
+  sortField: SortField;
+  sortDirection: SortDirection;
+}
+
+export interface PaneRuntime {
+  entries: FileEntry[];
+  loading: boolean;
+  error: string | null;
+  selectedPaths: string[];
+  anchorPath: string | null;
+  focusedPath: string | null;
+}
+
+export interface ContextMenuTarget {
+  x: number;
+  y: number;
+  paneId: PaneId;
+  cwd: string;
+  entries: FileEntry[];
+  isBlankArea: boolean;
+}

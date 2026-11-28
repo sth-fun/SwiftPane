@@ -1,0 +1,66 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ClipboardState,
+  DirectoryListing,
+  DriveInfo,
+  FileEntry,
+  KnownFolderInfo,
+  NetworkEntry,
+  PaneId,
+  PreviewData,
+  RecycleBinEntry,
+  WslDistro,
+} from "../types";
+
+export const api = {
+  getKnownFolders: () => invoke<KnownFolderInfo[]>("get_known_folders"),
+  getDrives: () => invoke<DriveInfo[]>("get_drives"),
+  getWslDistros: () => invoke<WslDistro[]>("get_wsl_distros"),
+  getNetworkLocations: () => invoke<NetworkEntry[]>("get_network_locations"),
+  resolveEnvPath: (input: string) => invoke<string>("resolve_env_path", { input }),
+
+  scanDirectory: (path: string, showHidden: boolean) =>
+    invoke<DirectoryListing>("scan_directory", { path, showHidden }),
+  listSubfolders: (path: string, showHidden: boolean) =>
+    invoke<FileEntry[]>("list_subfolders", { path, showHidden }),
+
+  copyItems: (sources: string[], destDir: string) =>
+    invoke<void>("copy_items", { sources, destDir }),
+  moveItems: (sources: string[], destDir: string) =>
+    invoke<void>("move_items", { sources, destDir }),
+  deleteItems: (paths: string[], permanent: boolean) =>
+    invoke<void>("delete_items", { paths, permanent }),
+  renameItem: (path: string, newName: string) =>
+    invoke<void>("rename_item", { path, newName }),
+  createFolder: (parent: string, name: string) =>
+    invoke<string>("create_folder", { parent, name }),
+  createFile: (parent: string, name: string) =>
+    invoke<string>("create_file", { parent, name }),
+
+  openItem: (path: string) => invoke<void>("open_item", { path }),
+  openInTerminal: (dir: string) => invoke<void>("open_in_terminal", { dir }),
+  showProperties: (path: string) => invoke<void>("show_properties", { path }),
+
+  clipboardSetFiles: (paths: string[], isCut: boolean) =>
+    invoke<void>("clipboard_set_files", { paths, isCut }),
+  clipboardGetFiles: () => invoke<ClipboardState>("clipboard_get_files"),
+  clipboardCopyText: (text: string) => invoke<void>("clipboard_copy_text", { text }),
+
+  listRecycleBin: () => invoke<RecycleBinEntry[]>("list_recycle_bin"),
+  restoreRecycleItems: (items: RecycleBinEntry[]) =>
+    invoke<void>("restore_recycle_items", { items }),
+  emptyRecycleBin: () => invoke<void>("empty_recycle_bin"),
+
+  showNativeContextMenu: (paths: string[], x: number, y: number) =>
+    invoke<void>("show_native_context_menu", { paths, x, y }),
+
+  getFilePreview: (path: string) => invoke<PreviewData>("get_file_preview", { path }),
+  watchDirectory: (paneId: PaneId, path: string) =>
+    invoke<void>("watch_directory", { paneId, path }),
+
+  setMinimizeToTray: (enabled: boolean) =>
+    invoke<void>("set_minimize_to_tray", { enabled }),
+  setGlobalShortcut: (shortcut: string) =>
+    invoke<void>("set_global_shortcut", { shortcut }),
+  quitApp: () => invoke<void>("quit_app"),
+};

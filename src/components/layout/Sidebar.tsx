@@ -1,0 +1,519 @@
+import React, { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { getDictionary } from "../../i18n";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../stores/useAppStore";
+import {
+  VIRTUAL_HOME,
+  VIRTUAL_RECYCLE_BIN,
+  type FileEntry,
+} from "../../types";
+import {
+  CustomPinFolderIcon,
+  DesktopFluentIcon,
+  DocumentsFluentIcon,
+  DownloadsFluentIcon,
+  DriveFluentIcon,
+  DrivesGroupFluentIcon,
+  FolderFluentIcon,
+  HomeFluentIcon,
+  MusicFluentIcon,
+  NetworkFluentIcon,
+  PicturesFluentIcon,
+  PinFluentIcon,
+  RecycleBinFluentIcon,
+  VideosFluentIcon,
+  WslFluentIcon,
+} from "../icons/FluentIcons";
+
+interface TreeBranchProps {
+  path: string;
+  label: string;
+  depth: number;
+  icon: React.ReactNode;
+  activePath: string;
+  onSelect: (path: string) => void;
+  onMiddleClick: (path: string) => void;
+  onRightClick?: (e: React.MouseEvent, path: string) => void;
+}
+
+const TreeBranch: React.FC<TreeBranchProps> = ({
+  path,
+  label,
+  depth,
+  icon,
+  activePath,
+  onSelect,
+  onMiddleClick,
+  onRightClick,
+}) => {
+  const showHidden = useAppStore((s) => s.showHidden);
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [children, setChildren] = useState<FileEntry[] | null>(null);
+
+  const isSelected = activePath.toLowerCase() === path.toLowerCase();
+
+  const toggleExpand = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !expanded;
+    setExpanded(next);
+    if (next && children === null && !loading) {
+      setLoading(true);
+      try {
+        const dirs = await api.listSubfolders(path, showHidden);
+        setChildren(dirs);
+      } catch {
+        setChildren([]);
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
+  return (
+    <div>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelect(path)}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            onMiddleClick(path);
+          }
+        }}
+        onContextMenu={(e) => onRightClick?.(e, path)}
+        style={{ paddingLeft: `${8 + depth * 14}px` }}
+        className={`relative group flex items-center gap-1.5 h-[30px] pr-2 rounded-[6px] cursor-pointer text-[13px] transition-colors ${
+          isSelected
+            ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
+            : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        }`}
+      >
+        {isSelected && (
+          <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)]" />
+        )}
+        <button
+          type="button"
+          onClick={(e) => void toggleExpand(e)}
+          className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-[var(--bg-active)] text-[var(--text-muted)]"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3 h-3" />
+          ) : (
+            <ChevronRight className="w-3 h-3" />
+          )}
+        </button>
+        <span className="shrink-0 flex items-center justify-center">{icon}</span>
+        <span className="truncate">{label}</span>
+      </div>
+
+      {expanded && (
+        <div className="mt-0.5 space-y-0.5">
+          {loading ? (
+            <div
+              style={{ paddingLeft: `${30 + depth * 14}px` }}
+              className="text-[11.5px] text-[var(--text-muted)] py-1"
+            >
+              {t.sidebar.loading}
+            </div>
+          ) : children && children.length > 0 ? (
+            children.map((sub) => (
+              <TreeBranch
+                key={sub.path}
+                path={sub.path}
+                label={sub.name}
+                depth={depth + 1}
+                icon={<FolderFluentIcon className="w-4 h-4" />}
+                activePath={activePath}
+                onSelect={onSelect}
+                onMiddleClick={onMiddleClick}
+                onRightClick={onRightClick}
+              />
+            ))
+          ) : (
+            <div
+              style={{ paddingLeft: `${30 + depth * 14}px` }}
+              className="text-[11.5px] text-[var(--text-muted)] py-1"
+            >
+              {t.sidebar.emptyFolder}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface SidebarRowProps {
+  label: string;
+  icon: React.ReactNode;
+  active: boolean;
+  indent?: boolean;
+  onClick: () => void;
+  onMiddleClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
+}
+
+const SidebarRow: React.FC<SidebarRowProps> = ({
+  label,
+  icon,
+  active,
+  indent = true,
+  onClick,
+  onMiddleClick,
+  onContextMenu,
+}) => (
+  <div
+    role="button"
+    tabIndex={0}
+    onClick={onClick}
+    onAuxClick={(e) => {
+      if (e.button === 1 && onMiddleClick) {
+        e.preventDefault();
+        onMiddleClick();
+      }
+    }}
+    onContextMenu={onContextMenu}
+    className={`relative flex items-center gap-2.5 h-[31px] pr-2.5 rounded-[6px] cursor-pointer text-[13px] transition-colors ${
+      indent ? "pl-8" : "pl-3"
+    } ${
+      active
+        ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
+        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+    }`}
+  >
+    {active && (
+      <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)]" />
+    )}
+    <span className="shrink-0 flex items-center justify-center">{icon}</span>
+    <span className="truncate">{label}</span>
+  </div>
+);
+
+export const Sidebar: React.FC = () => {
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+
+  const sidebarWidth = useAppStore((s) => s.sidebarWidth);
+  const activePane = useAppStore((s) => s.activePane);
+  const tabs = useAppStore((s) => s.tabs);
+  const activeTabId = useAppStore((s) => s.activeTabId);
+  const knownFolders = useAppStore((s) => s.knownFolders);
+  const drives = useAppStore((s) => s.drives);
+  const wslDistros = useAppStore((s) => s.wslDistros);
+  const networkEntries = useAppStore((s) => s.networkEntries);
+  const customPinned = useAppStore((s) => s.customPinned);
+  const dragState = useAppStore((s) => s.dragState);
+
+  const navigatePane = useAppStore((s) => s.navigatePane);
+  const openNewTab = useAppStore((s) => s.openNewTab);
+  const unpinFolder = useAppStore((s) => s.unpinFolder);
+
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [drivesOpen, setDrivesOpen] = useState(true);
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const [wslOpen, setWslOpen] = useState(false);
+  const [pinContextMenu, setPinContextMenu] = useState<{
+    x: number;
+    y: number;
+    path: string;
+    isCustom: boolean;
+  } | null>(null);
+
+  const currentTab =
+    tabs[activePane].find((tb) => tb.id === activeTabId[activePane]) ?? tabs[activePane][0];
+  const activePath = currentTab?.path ?? VIRTUAL_HOME;
+
+  const navigateActive = (path: string) => {
+    void navigatePane(activePane, path, true);
+  };
+
+  const openInNewTabActive = (path: string) => {
+    void openNewTab(activePane, path, true);
+  };
+
+  const knownIcon = (id: string) => {
+    switch (id) {
+      case "desktop":
+        return <DesktopFluentIcon className="w-[17px] h-[17px]" />;
+      case "downloads":
+        return <DownloadsFluentIcon className="w-[17px] h-[17px]" />;
+      case "documents":
+        return <DocumentsFluentIcon className="w-[17px] h-[17px]" />;
+      case "pictures":
+        return <PicturesFluentIcon className="w-[17px] h-[17px]" />;
+      case "music":
+        return <MusicFluentIcon className="w-[17px] h-[17px]" />;
+      case "videos":
+        return <VideosFluentIcon className="w-[17px] h-[17px]" />;
+      default:
+        return <FolderFluentIcon className="w-[17px] h-[17px]" />;
+    }
+  };
+
+  const knownLabel = (id: string, fallback: string) => {
+    switch (id) {
+      case "desktop":
+        return t.sidebar.desktop;
+      case "downloads":
+        return t.sidebar.downloads;
+      case "documents":
+        return t.sidebar.documents;
+      case "pictures":
+        return t.sidebar.pictures;
+      case "music":
+        return t.sidebar.music;
+      case "videos":
+        return t.sidebar.videos;
+      default:
+        return fallback;
+    }
+  };
+
+  const isHoverPinDrop = Boolean(dragState?.active && dragState.hoverPinSection);
+
+  return (
+    <aside
+      style={{ width: `${sidebarWidth}px` }}
+      onClick={() => setPinContextMenu(null)}
+      className="shrink-0 h-full bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] overflow-y-auto px-2 py-2.5 flex flex-col gap-2 select-none"
+    >
+      {/* Home */}
+      <div>
+        <SidebarRow
+          label={t.sidebar.home}
+          icon={<HomeFluentIcon className="w-[17px] h-[17px]" />}
+          active={activePath === VIRTUAL_HOME}
+          indent={false}
+          onClick={() => navigateActive(VIRTUAL_HOME)}
+          onMiddleClick={() => openInNewTabActive(VIRTUAL_HOME)}
+        />
+      </div>
+
+      {/* Pinned Section */}
+      <div
+        data-drop-pinned="true"
+        className={`rounded-lg transition-colors ${
+          isHoverPinDrop ? "ring-2 ring-[var(--accent)] bg-[var(--accent-soft)]" : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setPinnedOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
+        >
+          <span className="w-4 h-4 flex items-center justify-center text-[var(--text-muted)]">
+            {pinnedOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </span>
+          <PinFluentIcon className="w-[17px] h-[17px]" />
+          <span>{t.sidebar.pinned}</span>
+        </button>
+
+        {pinnedOpen && (
+          <div className="mt-0.5 space-y-0.5">
+            {knownFolders.map((kf) => (
+              <SidebarRow
+                key={kf.id}
+                label={knownLabel(kf.id, kf.name)}
+                icon={knownIcon(kf.id)}
+                active={activePath.toLowerCase() === kf.path.toLowerCase()}
+                onClick={() => navigateActive(kf.path)}
+                onMiddleClick={() => openInNewTabActive(kf.path)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, isCustom: false });
+                }}
+              />
+            ))}
+
+            {customPinned.map((cp) => (
+              <SidebarRow
+                key={cp.id}
+                label={cp.name}
+                icon={<CustomPinFolderIcon className="w-[17px] h-[17px]" />}
+                active={activePath.toLowerCase() === cp.path.toLowerCase()}
+                onClick={() => navigateActive(cp.path)}
+                onMiddleClick={() => openInNewTabActive(cp.path)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, isCustom: true });
+                }}
+              />
+            ))}
+
+            <SidebarRow
+              label={t.sidebar.recycleBin}
+              icon={<RecycleBinFluentIcon className="w-[17px] h-[17px]" />}
+              active={activePath === VIRTUAL_RECYCLE_BIN}
+              onClick={() => navigateActive(VIRTUAL_RECYCLE_BIN)}
+              onMiddleClick={() => openInNewTabActive(VIRTUAL_RECYCLE_BIN)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Drives Section */}
+      <div>
+        <button
+          type="button"
+          onClick={() => setDrivesOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
+        >
+          <span className="w-4 h-4 flex items-center justify-center text-[var(--text-muted)]">
+            {drivesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </span>
+          <DrivesGroupFluentIcon className="w-[17px] h-[17px]" />
+          <span>{t.sidebar.drives}</span>
+        </button>
+
+        {drivesOpen && (
+          <div className="mt-0.5 space-y-0.5">
+            {drives
+              .filter((d) => d.driveType !== "network")
+              .map((drive) => (
+                <TreeBranch
+                  key={drive.path}
+                  path={drive.path}
+                  label={drive.displayName}
+                  depth={1}
+                  icon={<DriveFluentIcon className="w-[17px] h-[17px]" isSystem={drive.isSystem} />}
+                  activePath={activePath}
+                  onSelect={navigateActive}
+                  onMiddleClick={openInNewTabActive}
+                  onRightClick={(e, path) => {
+                    e.preventDefault();
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, isCustom: false });
+                  }}
+                />
+              ))}
+          </div>
+        )}
+      </div>
+
+      {/* Network Section */}
+      <div>
+        <button
+          type="button"
+          onClick={() => setNetworkOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
+        >
+          <span className="w-4 h-4 flex items-center justify-center text-[var(--text-muted)]">
+            {networkOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </span>
+          <NetworkFluentIcon className="w-[17px] h-[17px]" />
+          <span>{t.sidebar.network}</span>
+        </button>
+
+        {networkOpen && (
+          <div className="mt-0.5 space-y-0.5">
+            {networkEntries.length > 0 ? (
+              networkEntries.map((net) => (
+                <TreeBranch
+                  key={net.path}
+                  path={net.path}
+                  label={net.name}
+                  depth={1}
+                  icon={<DriveFluentIcon className="w-[17px] h-[17px]" />}
+                  activePath={activePath}
+                  onSelect={navigateActive}
+                  onMiddleClick={openInNewTabActive}
+                />
+              ))
+            ) : (
+              <div className="pl-9 py-1 text-[11.5px] text-[var(--text-muted)]">
+                {t.sidebar.noNetwork}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* WSL Section */}
+      <div>
+        <button
+          type="button"
+          onClick={() => setWslOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
+        >
+          <span className="w-4 h-4 flex items-center justify-center text-[var(--text-muted)]">
+            {wslOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </span>
+          <WslFluentIcon className="w-[17px] h-[17px]" />
+          <span>{t.sidebar.wsl}</span>
+        </button>
+
+        {wslOpen && (
+          <div className="mt-0.5 space-y-0.5">
+            {wslDistros.length > 0 ? (
+              wslDistros.map((distro) => (
+                <TreeBranch
+                  key={distro.path}
+                  path={distro.path}
+                  label={distro.name}
+                  depth={1}
+                  icon={<WslFluentIcon className="w-[16px] h-[16px]" />}
+                  activePath={activePath}
+                  onSelect={navigateActive}
+                  onMiddleClick={openInNewTabActive}
+                />
+              ))
+            ) : (
+              <div className="pl-9 py-1 text-[11.5px] text-[var(--text-muted)]">
+                {t.sidebar.noWsl}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Small sidebar context menu */}
+      {pinContextMenu && (
+        <div
+          style={{ left: pinContextMenu.x, top: pinContextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 min-w-[175px] py-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] text-[12.5px]"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const other = activePane === "left" ? "right" : "left";
+              useAppStore.getState().setIsDualPane(true);
+              void navigatePane(other, pinContextMenu.path, true);
+              setPinContextMenu(null);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+          >
+            {t.sidebar.openOtherPane}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              openInNewTabActive(pinContextMenu.path);
+              setPinContextMenu(null);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+          >
+            {t.sidebar.openNewTab}
+          </button>
+          {pinContextMenu.isCustom && (
+            <button
+              type="button"
+              onClick={() => {
+                unpinFolder(pinContextMenu.path);
+                setPinContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"
+            >
+              {t.sidebar.unpin}
+            </button>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+};

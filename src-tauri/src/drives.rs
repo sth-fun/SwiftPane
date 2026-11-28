@@ -1,0 +1,356 @@
+use crate::models::{DriveInfo, KnownFolderInfo, NetworkEntry, WslDistro};
+use crate::win_util::{to_wide, utf16_bytes_to_string, wide_to_string};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::sync::mpsc;
+use std::time::Duration;
+use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, MAX_PATH};
+use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
+};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+    KEY_READ, REG_SZ, REG_VALUE_TYPE,
+};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_REMOTE: u32 = 4;
+const DRIVE_CDROM: u32 = 5;
+const DRIVE_RAMDISK: u32 = 6;
+
+const DRIVE_PROBE_TIMEOUT_MS: u64 = 700;
+
+unsafe fn known_folder(id: &GUID) -> Option<String> {
+    let pwstr: PWSTR = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+    let mut len = 0usize;
+    while *pwstr.0.add(len) != 0 {
+        len += 1;
+    }
+    let slice = std::slice::from_raw_parts(pwstr.0, len);
+    let path = OsString::from_wide(slice).to_string_lossy().into_owned();
+    CoTaskMemFree(Some(pwstr.0 as *const _));
+    Some(path)
+}
+
+pub fn get_known_folders_sync() -> Vec<KnownFolderInfo> {
+    let defs: [(&str, &str, &GUID); 6] = [
+        ("desktop", "Desktop", &FOLDERID_Desktop),
+        ("downloads", "Downloads", &FOLDERID_Downloads),
+        ("documents", "Documents", &FOLDERID_Documents),
+        ("pictures", "Pictures", &FOLDERID_Pictures),
+        ("music", "Music", &FOLDERID_Music),
+        ("videos", "Videos", &FOLDERID_Videos),
+    ];
+
+    let mut result = Vec::with_capacity(defs.len());
+    unsafe {
+        for (id, name, guid) in defs {
+            if let Some(path) = known_folder(guid) {
+                result.push(KnownFolderInfo {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    path,
+                });
+            }
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn get_known_folders() -> Vec<KnownFolderInfo> {
+    tokio::task::spawn_blocking(get_known_folders_sync)
+        .await
+        .unwrap_or_default()
+}
+
+fn probe_single_drive(drive_path: String, sys_drive: String) -> DriveInfo {
+    let wide = to_wide(&drive_path);
+    let dtype_raw = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
+    let drive_type = match dtype_raw {
+        x if x == DRIVE_FIXED => "fixed",
+        x if x == DRIVE_REMOVABLE => "removable",
+        x if x == DRIVE_REMOTE => "network",
+        x if x == DRIVE_CDROM => "cdrom",
+        x if x == DRIVE_RAMDISK => "ramdisk",
+        _ => "unknown",
+    };
+
+    let letter = drive_path
+        .chars()
+        .next()
+        .unwrap_or('C')
+        .to_ascii_uppercase()
+        .to_string();
+    let drive_tag = format!("{}:", letter);
+    let is_system = drive_tag == sys_drive;
+
+    let fallback_label = match dtype_raw {
+        x if x == DRIVE_REMOVABLE => "Removable Disk",
+        x if x == DRIVE_REMOTE => "Network Drive",
+        x if x == DRIVE_CDROM => "CD/DVD Drive",
+        _ if is_system => "System",
+        _ => "Local Disk",
+    };
+
+    // Probe volume label and free space in a bounded worker so sleeping HDDs or offline shares never stall
+    let (tx, rx) = mpsc::channel::<(String, u64, u64)>();
+    let path_for_thread = drive_path.clone();
+    std::thread::spawn(move || {
+        let wide_inner = to_wide(&path_for_thread);
+        let mut vol_buf = vec![0u16; MAX_PATH as usize + 1];
+        let mut label = String::new();
+        if unsafe {
+            GetVolumeInformationW(
+                PCWSTR(wide_inner.as_ptr()),
+                Some(&mut vol_buf),
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .is_ok()
+        {
+            label = wide_to_string(&vol_buf);
+        }
+
+        let mut free_avail: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut free_bytes: u64 = 0;
+        if dtype_raw != DRIVE_CDROM {
+            let _ = unsafe {
+                GetDiskFreeSpaceExW(
+                    PCWSTR(wide_inner.as_ptr()),
+                    Some(&mut free_avail),
+                    Some(&mut total_bytes),
+                    Some(&mut free_bytes),
+                )
+            };
+        }
+        let _ = tx.send((label, total_bytes, free_bytes));
+    });
+
+    let (label, total_bytes, free_bytes) = rx
+        .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
+        .unwrap_or_else(|_| (String::new(), 0, 0));
+
+    let effective_label = if label.is_empty() {
+        fallback_label.to_string()
+    } else {
+        label
+    };
+    let display_name = format!("{} ({}:)", effective_label, letter);
+
+    DriveInfo {
+        letter,
+        path: drive_path,
+        label: effective_label,
+        display_name,
+        is_system,
+        drive_type: drive_type.to_string(),
+        total_bytes,
+        free_bytes,
+    }
+}
+
+pub fn get_drives_sync() -> Vec<DriveInfo> {
+    let sys_drive = std::env::var("SystemDrive")
+        .unwrap_or_else(|_| "C:".to_string())
+        .to_uppercase();
+
+    let mut buf = vec![0u16; 512];
+    let len = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) } as usize;
+    if len == 0 {
+        return Vec::new();
+    }
+
+    let mut raw_paths = Vec::new();
+    let mut start = 0usize;
+    while start < len {
+        let mut end = start;
+        while end < len && buf[end] != 0 {
+            end += 1;
+        }
+        if end == start {
+            break;
+        }
+        let drive_path = OsString::from_wide(&buf[start..end])
+            .to_string_lossy()
+            .into_owned();
+        raw_paths.push(drive_path);
+        start = end + 1;
+    }
+
+    // Probe all drives concurrently so worst-case timeout is ~700ms total rather than N * 700ms
+    let handles: Vec<_> = raw_paths
+        .into_iter()
+        .map(|p| {
+            let sys = sys_drive.clone();
+            std::thread::spawn(move || probe_single_drive(p, sys))
+        })
+        .collect();
+
+    handles
+        .into_iter()
+        .filter_map(|h| h.join().ok())
+        .collect()
+}
+
+#[tauri::command]
+pub async fn get_drives() -> Vec<DriveInfo> {
+    tokio::task::spawn_blocking(get_drives_sync)
+        .await
+        .unwrap_or_default()
+}
+
+pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
+    let mut distros = Vec::new();
+    let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss");
+    let mut hkey = HKEY::default();
+
+    let open_res =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey) };
+    if open_res != ERROR_SUCCESS {
+        return distros;
+    }
+
+    let mut index = 0u32;
+    let val_name = to_wide("DistributionName");
+    loop {
+        let mut name_buf = vec![0u16; 256];
+        let mut name_len = name_buf.len() as u32;
+        let enum_res = unsafe {
+            RegEnumKeyExW(
+                hkey,
+                index,
+                PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        if enum_res != ERROR_SUCCESS {
+            break;
+        }
+        index += 1;
+
+        let mut child_key = HKEY::default();
+        if unsafe { RegOpenKeyExW(hkey, PCWSTR(name_buf.as_ptr()), 0, KEY_READ, &mut child_key) }
+            == ERROR_SUCCESS
+        {
+            let mut val_type = REG_VALUE_TYPE::default();
+            let mut data_buf = vec![0u8; 512];
+            let mut data_len = data_buf.len() as u32;
+            let q_res = unsafe {
+                RegQueryValueExW(
+                    child_key,
+                    PCWSTR(val_name.as_ptr()),
+                    None,
+                    Some(&mut val_type),
+                    Some(data_buf.as_mut_ptr()),
+                    Some(&mut data_len),
+                )
+            };
+            unsafe {
+                let _ = RegCloseKey(child_key);
+            }
+            if q_res == ERROR_SUCCESS && val_type == REG_SZ && data_len >= 2 {
+                let distro_name = utf16_bytes_to_string(&data_buf[..data_len as usize]);
+                if !distro_name.is_empty() {
+                    distros.push(WslDistro {
+                        path: format!("\\\\wsl.localhost\\{}", distro_name),
+                        name: distro_name,
+                    });
+                }
+            }
+        }
+    }
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    distros
+}
+
+#[tauri::command]
+pub async fn get_wsl_distros() -> Vec<WslDistro> {
+    tokio::task::spawn_blocking(get_wsl_distros_sync)
+        .await
+        .unwrap_or_default()
+}
+
+pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
+    let mut entries = Vec::new();
+    for drive in get_drives_sync() {
+        if drive.drive_type == "network" {
+            let letter = drive.letter.clone();
+            let fallback_path = drive.path.clone();
+            let (tx, rx) = mpsc::channel::<String>();
+            std::thread::spawn(move || {
+                let local = to_wide(&format!("{}:", letter));
+                let mut remote_buf = vec![0u16; 1024];
+                let mut remote_len = remote_buf.len() as u32;
+                let res = unsafe {
+                    WNetGetConnectionW(
+                        PCWSTR(local.as_ptr()),
+                        PWSTR(remote_buf.as_mut_ptr()),
+                        &mut remote_len,
+                    )
+                };
+                let unc = if res == ERROR_SUCCESS {
+                    wide_to_string(&remote_buf)
+                } else {
+                    fallback_path
+                };
+                let _ = tx.send(unc);
+            });
+            let unc = rx
+                .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
+                .unwrap_or_else(|_| drive.path.clone());
+            entries.push(NetworkEntry {
+                name: format!("{} ({}:)", unc, drive.letter),
+                path: drive.path,
+                kind: "mapped".to_string(),
+            });
+        }
+    }
+    entries
+}
+
+#[tauri::command]
+pub async fn get_network_locations() -> Vec<NetworkEntry> {
+    tokio::task::spawn_blocking(get_network_locations_sync)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn resolve_env_path(input: String) -> String {
+    tokio::task::spawn_blocking(move || {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let wide_in = to_wide(trimmed);
+        let mut out = vec![0u16; 4096];
+        let len = unsafe { ExpandEnvironmentStringsW(PCWSTR(wide_in.as_ptr()), Some(&mut out)) };
+        if len == 0 || len as usize > out.len() {
+            return trimmed.to_string();
+        }
+        wide_to_string(&out)
+    })
+    .await
+    .unwrap_or_default()
+}

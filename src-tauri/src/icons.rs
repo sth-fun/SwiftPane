@@ -1,0 +1,393 @@
+use crate::fs_scan::normalize_dir_path;
+use crate::win_util::{to_wide, ComGuard};
+use lru::LruCache;
+use std::ffi::c_void;
+use std::num::NonZeroUsize;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW,
+    SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+};
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHFILEINFOW,
+    SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK,
+    SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
+
+struct ShellLimiter {
+    count: Mutex<usize>,
+    cv: Condvar,
+    max: usize,
+}
+
+impl ShellLimiter {
+    fn new(max: usize) -> Self {
+        Self {
+            count: Mutex::new(0),
+            cv: Condvar::new(),
+            max,
+        }
+    }
+
+    fn acquire(&self) -> ShellPermit<'_> {
+        let mut g = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        while *g >= self.max {
+            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        *g += 1;
+        ShellPermit { limiter: self }
+    }
+}
+
+struct ShellPermit<'a> {
+    limiter: &'a ShellLimiter,
+}
+
+impl Drop for ShellPermit<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.limiter.count.lock() {
+            *g = g.saturating_sub(1);
+            self.limiter.cv.notify_one();
+        }
+    }
+}
+
+pub struct IconCache {
+    icons: Mutex<LruCache<String, Vec<u8>>>,
+    thumbs: Mutex<LruCache<String, Vec<u8>>>,
+    attr_lock: Mutex<()>,
+    limiter: ShellLimiter,
+}
+
+impl IconCache {
+    pub fn global() -> &'static Arc<IconCache> {
+        static CACHE: OnceLock<Arc<IconCache>> = OnceLock::new();
+        CACHE.get_or_init(|| {
+            Arc::new(IconCache {
+                icons: Mutex::new(LruCache::new(NonZeroUsize::new(800).unwrap())),
+                thumbs: Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap())),
+                attr_lock: Mutex::new(()),
+                limiter: ShellLimiter::new(4),
+            })
+        })
+    }
+
+    pub fn get_icon_png(
+        &self,
+        path: &str,
+        size: i32,
+        is_dir_hint: Option<bool>,
+        ext_hint: Option<&str>,
+    ) -> Option<Vec<u8>> {
+        let clamped = size.clamp(16, 256);
+
+        let (key, use_attr_dir, attr_ext, norm_for_shell) = if is_dir_hint == Some(true) {
+            (format!("__dir__|{}", clamped), true, None, None)
+        } else if let Some(eh) = ext_hint {
+            let clean_ext = eh.trim().to_ascii_lowercase();
+            (
+                format!("__ext__:{}|{}", clean_ext, clamped),
+                false,
+                Some(clean_ext),
+                None,
+            )
+        } else {
+            let norm = normalize_dir_path(path);
+            let is_unc = norm.starts_with("\\\\");
+            let ext = Path::new(&norm)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+
+            let has_unique_icon = !is_unc
+                && matches!(ext.as_str(), "exe" | "ico" | "lnk" | "cur" | "ani" | "url" | "scr");
+
+            if has_unique_icon {
+                (
+                    format!("{}|{}", norm.to_lowercase(), clamped),
+                    false,
+                    Some(ext),
+                    Some(norm),
+                )
+            } else {
+                (
+                    format!("__ext__:{}|{}", ext, clamped),
+                    false,
+                    Some(ext),
+                    None,
+                )
+            }
+        };
+
+        if let Ok(mut guard) = self.icons.lock() {
+            if let Some(cached) = guard.get(&key) {
+                return Some(cached.clone());
+            }
+        }
+
+        if let Some(norm) = norm_for_shell {
+            let _permit = self.limiter.acquire();
+            let norm_clone = norm.clone();
+            let png_bytes = std::thread::spawn(move || {
+                render_shell_image_sync(&norm_clone, clamped, false)
+            })
+            .join()
+            .ok()
+            .flatten()
+            .or_else(|| {
+                let _g = self.attr_lock.lock().ok();
+                let ext = attr_ext.as_deref().unwrap_or("");
+                let fake_name = if ext.is_empty() {
+                    "file".to_string()
+                } else {
+                    format!("file.{}", ext)
+                };
+                std::thread::spawn(move || render_attr_icon_sync(&fake_name, false, clamped))
+                    .join()
+                    .ok()
+                    .flatten()
+            })?;
+
+            if let Ok(mut guard) = self.icons.lock() {
+                guard.put(key, png_bytes.clone());
+            }
+            return Some(png_bytes);
+        }
+
+        let _attr_guard = self.attr_lock.lock().ok();
+        if let Ok(mut guard) = self.icons.lock() {
+            if let Some(cached) = guard.get(&key) {
+                return Some(cached.clone());
+            }
+        }
+
+        let png_bytes = if use_attr_dir {
+            std::thread::spawn(move || render_attr_icon_sync("folder", true, clamped))
+                .join()
+                .ok()
+                .flatten()
+        } else {
+            let ext = attr_ext.unwrap_or_default();
+            let fake_name = if ext.is_empty() {
+                "file".to_string()
+            } else {
+                format!("file.{}", ext)
+            };
+            std::thread::spawn(move || render_attr_icon_sync(&fake_name, false, clamped))
+                .join()
+                .ok()
+                .flatten()
+        }?;
+
+        if let Ok(mut guard) = self.icons.lock() {
+            guard.put(key, png_bytes.clone());
+        }
+        Some(png_bytes)
+    }
+
+    pub fn get_thumb_png(&self, path: &str, size: i32) -> Option<Vec<u8>> {
+        let clamped = size.clamp(32, 512);
+        let norm = normalize_dir_path(path);
+        let key = format!("{}|{}", norm.to_lowercase(), clamped);
+
+        if let Ok(mut guard) = self.thumbs.lock() {
+            if let Some(cached) = guard.get(&key) {
+                return Some(cached.clone());
+            }
+        }
+
+        let _permit = self.limiter.acquire();
+        let norm_clone = norm.clone();
+        let png_bytes = std::thread::spawn(move || {
+            render_shell_image_sync(&norm_clone, clamped, true)
+                .or_else(|| render_shell_image_sync(&norm_clone, clamped, false))
+        })
+        .join()
+        .ok()
+        .flatten()?;
+
+        if let Ok(mut guard) = self.thumbs.lock() {
+            guard.put(key, png_bytes.clone());
+        }
+        Some(png_bytes)
+    }
+}
+
+fn encode_rgba_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(rgba).ok()?;
+    }
+    Some(out)
+}
+
+fn bgra_to_rgba(buf: &mut [u8]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+}
+
+fn hicon_to_png(hicon: HICON, size: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let hdc_mem = CreateCompatibleDC(None);
+        if hdc_mem.is_invalid() {
+            return None;
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let hbmp = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        if hbmp.is_invalid() || bits.is_null() {
+            let _ = DeleteDC(hdc_mem);
+            return None;
+        }
+
+        let old = SelectObject(hdc_mem, hbmp);
+        let len = (size * size * 4) as usize;
+        std::ptr::write_bytes(bits as *mut u8, 0, len);
+
+        let _ = DrawIconEx(hdc_mem, 0, 0, hicon, size, size, 0, None, DI_NORMAL);
+
+        let mut rgba = std::slice::from_raw_parts(bits as *const u8, len).to_vec();
+        bgra_to_rgba(&mut rgba);
+
+        SelectObject(hdc_mem, old);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(hdc_mem);
+
+        encode_rgba_png(size as u32, size as u32, &rgba)
+    }
+}
+
+fn render_attr_icon_sync(name_or_ext: &str, is_dir: bool, size: i32) -> Option<Vec<u8>> {
+    let _com = ComGuard::init_sta();
+    unsafe {
+        let wide = to_wide(name_or_ext);
+        let mut shfi = SHFILEINFOW::default();
+        let attrs = if is_dir {
+            FILE_ATTRIBUTE_DIRECTORY
+        } else {
+            FILE_ATTRIBUTE_NORMAL
+        };
+        let size_flag = if size <= 16 { SHGFI_SMALLICON } else { SHGFI_LARGEICON };
+        let res = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            attrs,
+            Some(&mut shfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | size_flag,
+        );
+        if res == 0 || shfi.hIcon.is_invalid() {
+            return None;
+        }
+        let png = hicon_to_png(shfi.hIcon, size);
+        let _ = DestroyIcon(shfi.hIcon);
+        png
+    }
+}
+
+fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
+    unsafe {
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            hbmp,
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut BITMAP as *mut c_void),
+        ) == 0
+        {
+            return None;
+        }
+        let w = bm.bmWidth;
+        let h = bm.bmHeight.abs();
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        let lines = GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            h as u32,
+            Some(bgra.as_mut_ptr() as *mut c_void),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(hdc);
+        if lines == 0 {
+            return None;
+        }
+
+        bgra_to_rgba(&mut bgra);
+        encode_rgba_png(w as u32, h as u32, &bgra)
+    }
+}
+
+fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Option<Vec<u8>> {
+    let _com = ComGuard::init_sta();
+    unsafe {
+        let wide = to_wide(path);
+        let item: IShellItem =
+            SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+        let factory: IShellItemImageFactory = item.cast().ok()?;
+        let flags = if thumbnail_only {
+            SIIGBF_THUMBNAILONLY | SIIGBF_RESIZETOFIT
+        } else {
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK
+        };
+        let hbmp = factory
+            .GetImage(SIZE { cx: size, cy: size }, flags)
+            .ok()?;
+
+        struct HbmpGuard(HBITMAP);
+        impl Drop for HbmpGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = DeleteObject(self.0);
+                }
+            }
+        }
+        let _guard = HbmpGuard(hbmp);
+        hbitmap_to_png(hbmp)
+    }
+}

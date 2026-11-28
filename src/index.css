@@ -1,0 +1,193 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-app: #f3f3f3;
+    --bg-surface: #ffffff;
+    --bg-surface-subtle: #f9f9fb;
+    --bg-sidebar: #f3f3f3;
+    --bg-hover: rgba(0, 0, 0, 0.042);
+    --bg-active: rgba(0, 0, 0, 0.065);
+    --bg-selected: rgba(0, 103, 192, 0.10);
+    --bg-selected-hover: rgba(0, 103, 192, 0.15);
+    --bg-pill-active: #ffffff;
+    --bg-menu: rgba(252, 252, 253, 0.96);
+    --bg-modal: rgba(255, 255, 255, 0.97);
+
+    --text-primary: #1a1a1a;
+    --text-secondary: #5c5c5c;
+    --text-muted: #8a8a8a;
+
+    --border-subtle: rgba(0, 0, 0, 0.075);
+    --border-strong: rgba(0, 0, 0, 0.14);
+    --accent: #0067c0;
+    --accent-hover: #005fb8;
+    --accent-soft: rgba(0, 103, 192, 0.12);
+    --danger: #c42b1c;
+    --warning: #9d5d00;
+    --success: #0f7b0f;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.055);
+    --shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.07);
+    --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  }
+
+  .dark {
+    --bg-app: #1c1c1e;
+    --bg-surface: #252527;
+    --bg-surface-subtle: #202022;
+    --bg-sidebar: #1c1c1e;
+    --bg-hover: rgba(255, 255, 255, 0.055);
+    --bg-active: rgba(255, 255, 255, 0.085);
+    --bg-selected: rgba(96, 205, 255, 0.15);
+    --bg-selected-hover: rgba(96, 205, 255, 0.21);
+    --bg-pill-active: rgba(255, 255, 255, 0.08);
+    --bg-menu: rgba(40, 40, 44, 0.96);
+    --bg-modal: rgba(34, 34, 38, 0.97);
+
+    --text-primary: #f3f3f3;
+    --text-secondary: #b5b5ba;
+    --text-muted: #7f7f86;
+
+    --border-subtle: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --accent: #60cdff;
+    --accent-hover: #74d4ff;
+    --accent-soft: rgba(96, 205, 255, 0.14);
+    --danger: #ff7b72;
+    --warning: #f2c94c;
+    --success: #6ccb5f;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-font {
+  font-family: "Cascadia Code", "Consolas", "Microsoft YaHei Mono", "Noto Sans Mono CJK SC", ui-monospace, monospace;
+}
+
+/* Subtle Win11-style custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.48);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Markdown preview typography */
+.md-preview h1,
+.md-preview h2,
+.md-preview h3 {
+  font-weight: 600;
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+  line-height: 1.3;
+}
+.md-preview h1 {
+  font-size: 1.45em;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 0.25em;
+}
+.md-preview h2 {
+  font-size: 1.2em;
+}
+.md-preview h3 {
+  font-size: 1.05em;
+}
+.md-preview p {
+  margin: 0.55em 0;
+}
+.md-preview ul,
+.md-preview ol {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+.md-preview li {
+  margin: 0.2em 0;
+}
+.md-preview code {
+  font-family: "Cascadia Code", "Consolas", "Microsoft YaHei UI", monospace;
+  font-size: 0.9em;
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: var(--bg-active);
+}
+.md-preview pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  margin: 0.7em 0;
+}
+.md-preview pre code {
+  padding: 0;
+  background: transparent;
+}
+.md-preview blockquote {
+  margin: 0.6em 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+}
+.md-preview a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.md-preview table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.7em 0;
+}
+.md-preview th,
+.md-preview td {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  text-align: left;
+}
+.md-preview th {
+  background: var(--bg-surface-subtle);
+}

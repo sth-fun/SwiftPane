@@ -1,0 +1,201 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { RotateCcw, Trash2, RefreshCw } from "lucide-react";
+import { getDictionary } from "../../i18n";
+import { formatBytes, formatDateTime, iconUrl } from "../../lib/format";
+import { api } from "../../lib/tauri";
+import { useAppStore } from "../../stores/useAppStore";
+import type { RecycleBinEntry } from "../../types";
+import { RecycleBinFluentIcon } from "../icons/FluentIcons";
+
+export const RecycleBinView: React.FC = () => {
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const [items, setItems] = useState<RecycleBinEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [confirmEmptyOpen, setConfirmEmptyOpen] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await api.listRecycleBin();
+      setItems(list);
+      setSelected([]);
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggleSelect = (recyclePath: string, multi: boolean) => {
+    setSelected((prev) => {
+      if (!multi) return [recyclePath];
+      return prev.includes(recyclePath)
+        ? prev.filter((p) => p !== recyclePath)
+        : [...prev, recyclePath];
+    });
+  };
+
+  const handleRestore = async () => {
+    const picked = items.filter((i) => selected.includes(i.recyclePath));
+    if (picked.length === 0) return;
+    try {
+      await api.restoreRecycleItems(picked);
+      showToast(`Restored ${picked.length} item(s)`);
+      await load();
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+
+  const handleEmpty = async () => {
+    setConfirmEmptyOpen(false);
+    try {
+      await api.emptyRecycleBin();
+      showToast("Recycle Bin emptied");
+      await load();
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-surface)]">
+      {/* Action Header */}
+      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <RecycleBinFluentIcon className="w-5 h-5" />
+          <span className="font-semibold text-[13.5px]">{t.recycleBin.title}</span>
+          <span className="text-[12px] text-[var(--text-muted)] tabular-nums">
+            ({items.length} {t.recycleBin.itemsCount})
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={selected.length === 0}
+            onClick={() => void handleRestore()}
+            className="h-7 px-2.5 rounded-md text-[12px] font-medium flex items-center gap-1.5 bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] disabled:opacity-40 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{t.recycleBin.restoreSelected}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={items.length === 0}
+            onClick={() => setConfirmEmptyOpen(true)}
+            className="h-7 px-2.5 rounded-md text-[12px] font-medium flex items-center gap-1.5 text-[var(--danger)] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] disabled:opacity-40 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{t.recycleBin.emptyAll}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      {items.length === 0 && !loading ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-[var(--text-muted)] gap-2">
+          <RecycleBinFluentIcon className="w-12 h-12 opacity-75" />
+          <div className="text-[14px] font-medium text-[var(--text-secondary)]">
+            {t.recycleBin.emptyTitle}
+          </div>
+          <div className="text-[12px]">{t.recycleBin.emptyDesc}</div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-auto">
+          <div className="sticky top-0 z-10 grid grid-cols-[1.5fr_2fr_148px_90px] px-3 h-7 items-center text-[11.5px] font-medium text-[var(--text-secondary)] bg-[var(--bg-surface-subtle)] border-b border-[var(--border-subtle)]">
+            <div>{t.recycleBin.colName}</div>
+            <div>{t.recycleBin.colOriginal}</div>
+            <div>{t.recycleBin.colDeleted}</div>
+            <div className="text-right">{t.recycleBin.colSize}</div>
+          </div>
+
+          <div className="divide-y divide-[var(--border-subtle)]/40">
+            {items.map((item) => {
+              const isSelected = selected.includes(item.recyclePath);
+              return (
+                <div
+                  key={item.recyclePath}
+                  onClick={(e) => toggleSelect(item.recyclePath, e.ctrlKey || e.metaKey)}
+                  className={`grid grid-cols-[1.5fr_2fr_148px_90px] px-3 h-8 items-center text-[12.5px] cursor-pointer transition-colors ${
+                    isSelected ? "bg-[var(--bg-selected)]" : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0 pr-2">
+                    <img
+                      src={iconUrl(item.recyclePath, 20, item.isDir)}
+                      alt=""
+                      className="w-4 h-4 shrink-0"
+                      loading="lazy"
+                    />
+                    <span className="truncate text-[var(--text-primary)]">{item.name}</span>
+                  </div>
+                  <div className="truncate text-[var(--text-secondary)] pr-2">
+                    {item.originalPath}
+                  </div>
+                  <div className="text-[var(--text-secondary)] tabular-nums">
+                    {formatDateTime(item.deletedMs)}
+                  </div>
+                  <div className="text-right text-[var(--text-secondary)] tabular-nums">
+                    {item.isDir ? "—" : formatBytes(item.size)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmEmptyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+          onClick={() => setConfirmEmptyOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[380px] rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] p-5 space-y-4"
+          >
+            <div className="text-[15px] font-semibold text-[var(--text-primary)]">
+              {t.recycleBin.emptyAll}
+            </div>
+            <p className="text-[13px] text-[var(--text-secondary)]">{t.recycleBin.confirmEmpty}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmEmptyOpen(false)}
+                className="h-8 px-3.5 rounded-md text-[12.5px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"
+              >
+                {t.dialogs.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleEmpty()}
+                className="h-8 px-3.5 rounded-md text-[12.5px] font-medium bg-[var(--danger)] text-white hover:opacity-90"
+              >
+                {t.dialogs.confirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,20 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local cargo mirror config (copy .cargo/config.toml.example if needed)
+.cargo/config.toml
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+!.vscode/extensions.json

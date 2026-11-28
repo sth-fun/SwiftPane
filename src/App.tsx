@@ -1,0 +1,263 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { Pane } from "./components/layout/Pane";
+import { Sidebar } from "./components/layout/Sidebar";
+import { TitleBar } from "./components/layout/TitleBar";
+import { ConfirmDialog } from "./components/overlays/ConfirmDialog";
+import { ContextMenu } from "./components/overlays/ContextMenu";
+import { InputDialog } from "./components/overlays/InputDialog";
+import { QuickPreview } from "./components/overlays/QuickPreview";
+import { SettingsModal } from "./components/overlays/SettingsModal";
+import { useFileDrag } from "./hooks/useFileDrag";
+import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { getDictionary } from "./i18n";
+import { deleteSelectedPaths, sortAndFilterEntries } from "./lib/fileActions";
+import { api } from "./lib/tauri";
+import { useAppStore } from "./stores/useAppStore";
+import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId } from "./types";
+
+export function App() {
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+
+  const theme = useAppStore((s) => s.theme);
+  const isDualPane = useAppStore((s) => s.isDualPane);
+  const splitRatio = useAppStore((s) => s.splitRatio);
+  const setSplitRatio = useAppStore((s) => s.setSplitRatio);
+  const minimizeToTray = useAppStore((s) => s.minimizeToTray);
+  const globalShortcut = useAppStore((s) => s.globalShortcut);
+  const loadSystemSidebar = useAppStore((s) => s.loadSystemSidebar);
+  const dragState = useAppStore((s) => s.dragState);
+  const toastMessage = useAppStore((s) => s.toastMessage);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
+  const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
+  const [focusAddressSignal, setFocusAddressSignal] = useState(0);
+  const [focusFilterSignal, setFocusFilterSignal] = useState(0);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Sync light/dark theme class on <html>
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", dark);
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [theme]);
+
+  // Initial system sidebar load & sync backend settings
+  useEffect(() => {
+    void loadSystemSidebar();
+    void api.setMinimizeToTray(minimizeToTray);
+    if (globalShortcut) {
+      void api.setGlobalShortcut(globalShortcut).catch(() => {});
+    }
+  }, []);
+
+  // Listen to backend ReadDirectoryChangesW fs:changed events
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<{ paneId: PaneId; path: string }>("fs:changed", (event) => {
+      const store = useAppStore.getState();
+      const { paneId, path } = event.payload;
+      const tab = store.getActiveTab(paneId);
+      if (tab && tab.path.toLowerCase() === path.toLowerCase()) {
+        void store.refreshPane(paneId);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const { handleStartPointerDrag } = useFileDrag();
+
+  const onFocusAddress = useCallback(() => setFocusAddressSignal((n) => n + 1), []);
+  const onFocusFilter = useCallback(() => setFocusFilterSignal((n) => n + 1), []);
+  const onOpenNewFolder = useCallback(() => setNewItemDialog("folder"), []);
+  const onRequestPermanentDelete = useCallback(
+    (paths: string[]) => setPermDeletePaths(paths),
+    []
+  );
+
+  useKeyboardShortcuts({
+    modalOpen: settingsOpen || newItemDialog !== null || permDeletePaths !== null,
+    onFocusAddress,
+    onFocusFilter,
+    onOpenNewFolder,
+    onRequestPermanentDelete,
+  });
+
+  const startSplitResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      setSplitRatio((ev.clientX - rect.left) / rect.width);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const stepPreviewEntry = useCallback((delta: -1 | 1) => {
+    const store = useAppStore.getState();
+    const target = store.previewTarget;
+    if (!target) return;
+    const tab = store.getActiveTab(target.paneId);
+    const list = sortAndFilterEntries(
+      store.paneRuntime[target.paneId].entries,
+      tab.filter,
+      tab.sortField,
+      tab.sortDirection,
+      store.foldersFirst
+    ).filter((e) => !e.isDir);
+    if (list.length === 0) return;
+    const idx = list.findIndex((e) => e.path === target.entry.path);
+    const nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+    const nextEntry = list[nextIdx];
+    store.setPreviewTarget({ paneId: target.paneId, entry: nextEntry });
+    store.setSelection(target.paneId, [nextEntry.path], nextEntry.path, nextEntry.path);
+  }, []);
+
+  const handleCreateItem = async (name: string) => {
+    const mode = newItemDialog;
+    setNewItemDialog(null);
+    const store = useAppStore.getState();
+    const tab = store.getActiveTab(store.activePane);
+    if (!tab || tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) return;
+    try {
+      if (mode === "folder") {
+        await api.createFolder(tab.path, name);
+      } else {
+        await api.createFile(tab.path, name);
+      }
+      await store.refreshPane(store.activePane);
+    } catch (err) {
+      store.showToast(String(err), "error");
+    }
+  };
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
+      <TitleBar onOpenSettings={() => setSettingsOpen(true)} />
+
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <Sidebar />
+
+        <div ref={containerRef} className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+          <div
+            style={{ width: isDualPane ? `${splitRatio * 100}%` : "100%" }}
+            className="flex min-w-0 min-h-0"
+          >
+            <Pane
+              paneId="left"
+              onStartPointerDrag={handleStartPointerDrag}
+              onRequestNewFolder={() => setNewItemDialog("folder")}
+              focusAddressSignal={focusAddressSignal}
+              focusFilterSignal={focusFilterSignal}
+            />
+          </div>
+
+          {isDualPane && (
+            <>
+              <div
+                onMouseDown={startSplitResize}
+                className="w-[5px] shrink-0 cursor-col-resize bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-x border-[var(--border-subtle)] transition-colors"
+              />
+              <div
+                style={{ width: `${(1 - splitRatio) * 100}%` }}
+                className="flex min-w-0 min-h-0"
+              >
+                <Pane
+                  paneId="right"
+                  onStartPointerDrag={handleStartPointerDrag}
+                  onRequestNewFolder={() => setNewItemDialog("folder")}
+                  focusAddressSignal={focusAddressSignal}
+                  focusFilterSignal={focusFilterSignal}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <ContextMenu
+        onRequestNewFolder={() => setNewItemDialog("folder")}
+        onRequestNewFile={() => setNewItemDialog("file")}
+        onRequestPermanentDelete={onRequestPermanentDelete}
+      />
+
+      <QuickPreview onStepEntry={stepPreviewEntry} />
+
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <InputDialog
+        open={newItemDialog !== null}
+        title={
+          newItemDialog === "folder" ? t.dialogs.newFolderTitle : t.dialogs.newFileTitle
+        }
+        placeholder={
+          newItemDialog === "folder"
+            ? t.dialogs.newFolderPlaceholder
+            : t.dialogs.newFilePlaceholder
+        }
+        initialValue={newItemDialog === "folder" ? "New Folder" : "untitled.txt"}
+        confirmLabel={t.dialogs.create}
+        cancelLabel={t.dialogs.cancel}
+        onConfirm={(val) => void handleCreateItem(val)}
+        onClose={() => setNewItemDialog(null)}
+      />
+
+      <ConfirmDialog
+        open={permDeletePaths !== null}
+        title={t.dialogs.confirmDeleteTitle}
+        message={`${t.dialogs.confirmDeleteMsg} (${permDeletePaths?.length ?? 0})`}
+        confirmLabel={t.dialogs.confirm}
+        cancelLabel={t.dialogs.cancel}
+        onConfirm={() => {
+          const targets = permDeletePaths ?? [];
+          setPermDeletePaths(null);
+          void deleteSelectedPaths(targets, true);
+        }}
+        onClose={() => setPermDeletePaths(null)}
+      />
+
+      {dragState?.active && !dragState.handedOffToOs && (
+        <div
+          style={{ left: dragState.x + 14, top: dragState.y + 14 }}
+          className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium shadow-lg"
+        >
+          {dragState.hoverPinSection
+            ? `Pin ${dragState.paths.length} item(s)`
+            : `${dragState.paths.length} item(s)`}
+        </div>
+      )}
+
+      {toastMessage && (
+        <div
+          className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-[12.5px] font-medium shadow-[var(--shadow-menu)] ${
+            toastMessage.kind === "error"
+              ? "bg-[var(--danger)] text-white"
+              : "bg-[var(--bg-menu)] text-[var(--text-primary)]"
+          }`}
+        >
+          {toastMessage.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

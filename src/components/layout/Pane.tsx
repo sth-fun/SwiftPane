@@ -1,0 +1,402 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronRight,
+  FolderPlus,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { getDictionary } from "../../i18n";
+import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
+import { sortAndFilterEntries } from "../../lib/fileActions";
+import { useAppStore } from "../../stores/useAppStore";
+import {
+  VIRTUAL_HOME,
+  VIRTUAL_RECYCLE_BIN,
+  type FileEntry,
+  type PaneId,
+} from "../../types";
+import { FileList } from "../views/FileList";
+import { FolderFluentIcon, HomeFluentIcon, RecycleBinFluentIcon } from "../icons/FluentIcons";
+import { HomeView } from "../views/HomeView";
+import { RecycleBinView } from "../views/RecycleBinView";
+
+interface PaneProps {
+  paneId: PaneId;
+  onStartPointerDrag: (
+    e: React.PointerEvent,
+    entry: FileEntry,
+    selectedPaths: string[]
+  ) => void;
+  onRequestNewFolder: () => void;
+  focusAddressSignal: number;
+  focusFilterSignal: number;
+}
+
+export const Pane: React.FC<PaneProps> = ({
+  paneId,
+  onStartPointerDrag,
+  onRequestNewFolder,
+  focusAddressSignal,
+  focusFilterSignal,
+}) => {
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+
+  const activePane = useAppStore((s) => s.activePane);
+  const foldersFirst = useAppStore((s) => s.foldersFirst);
+  const tabs = useAppStore((s) => s.tabs[paneId]);
+  const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
+  const runtime = useAppStore((s) => s.paneRuntime[paneId]);
+  const dragState = useAppStore((s) => s.dragState);
+
+  const setActivePane = useAppStore((s) => s.setActivePane);
+  const navigatePane = useAppStore((s) => s.navigatePane);
+  const refreshPane = useAppStore((s) => s.refreshPane);
+  const goBack = useAppStore((s) => s.goBack);
+  const goForward = useAppStore((s) => s.goForward);
+  const openNewTab = useAppStore((s) => s.openNewTab);
+  const closeTab = useAppStore((s) => s.closeTab);
+  const switchTab = useAppStore((s) => s.switchTab);
+  const setTabFilter = useAppStore((s) => s.setTabFilter);
+
+  const currentTab = tabs.find((tb) => tb.id === activeTabId) ?? tabs[0];
+  const isFocused = activePane === paneId;
+  const isVirtual =
+    currentTab.path === VIRTUAL_HOME || currentTab.path === VIRTUAL_RECYCLE_BIN;
+
+  const [editingPath, setEditingPath] = useState(false);
+  const [pathDraft, setPathDraft] = useState(currentTab.path);
+  const addressInputRef = useRef<HTMLInputElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setPathDraft(currentTab.path);
+    setEditingPath(false);
+  }, [currentTab.path]);
+
+  useEffect(() => {
+    if (focusAddressSignal > 0 && isFocused) {
+      setPathDraft(currentTab.path);
+      setEditingPath(true);
+      window.setTimeout(() => {
+        addressInputRef.current?.focus();
+        addressInputRef.current?.select();
+      }, 15);
+    }
+  }, [focusAddressSignal, isFocused, currentTab.path]);
+
+  useEffect(() => {
+    if (focusFilterSignal > 0 && isFocused && !isVirtual) {
+      filterInputRef.current?.focus();
+      filterInputRef.current?.select();
+    }
+  }, [focusFilterSignal, isFocused, isVirtual]);
+
+  const filteredEntries = useMemo(
+    () =>
+      sortAndFilterEntries(
+        runtime.entries,
+        currentTab.filter,
+        currentTab.sortField,
+        currentTab.sortDirection,
+        foldersFirst
+      ),
+    [
+      runtime.entries,
+      currentTab.filter,
+      currentTab.sortField,
+      currentTab.sortDirection,
+      foldersFirst,
+    ]
+  );
+
+  const selectedBytes = useMemo(() => {
+    if (runtime.selectedPaths.length === 0) return 0;
+    const set = new Set(runtime.selectedPaths);
+    return runtime.entries.reduce(
+      (acc, e) => (set.has(e.path) && !e.isDir ? acc + e.size : acc),
+      0
+    );
+  }, [runtime.entries, runtime.selectedPaths]);
+
+  const segments = useMemo(
+    () => getBreadcrumbSegments(currentTab.path),
+    [currentTab.path]
+  );
+
+  const parentPath = getParentPath(currentTab.path);
+  const canBack = currentTab.historyIndex > 0;
+  const canForward = currentTab.historyIndex < currentTab.history.length - 1;
+
+  const isPaneDropTarget =
+    dragState?.active &&
+    dragState.hoverPane === paneId &&
+    !dragState.hoverTargetPath &&
+    !isVirtual;
+
+  const tabIcon = (path: string) => {
+    if (path === VIRTUAL_HOME) return <HomeFluentIcon className="w-3.5 h-3.5 shrink-0" />;
+    if (path === VIRTUAL_RECYCLE_BIN)
+      return <RecycleBinFluentIcon className="w-3.5 h-3.5 shrink-0" />;
+    return <FolderFluentIcon className="w-3.5 h-3.5 shrink-0" />;
+  };
+
+  return (
+    <section
+      data-drop-pane={paneId}
+      onMouseDown={() => setActivePane(paneId)}
+      className={`flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-surface)] relative ${
+        isPaneDropTarget ? "ring-2 ring-inset ring-[var(--accent)]" : ""
+      }`}
+    >
+      {/* Active Pane Indicator Line */}
+      <div
+        className={`h-[2px] w-full shrink-0 transition-colors ${
+          isFocused ? "bg-[var(--accent)]" : "bg-transparent"
+        }`}
+      />
+
+      {/* Tab Strip */}
+      <div className="h-[34px] px-2 flex items-center gap-1 bg-[var(--bg-app)] border-b border-[var(--border-subtle)] overflow-x-auto shrink-0">
+        {tabs.map((tab) => {
+          const active = tab.id === currentTab.id;
+          return (
+            <div
+              key={tab.id}
+              onClick={() => void switchTab(paneId, tab.id)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  closeTab(paneId, tab.id);
+                }
+              }}
+              className={`group flex items-center gap-1.5 h-[26px] max-w-[175px] min-w-[90px] px-2.5 rounded-t-[6px] rounded-b-[4px] text-[12px] cursor-pointer transition-colors shrink-0 ${
+                active
+                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium shadow-[var(--shadow-card)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {tabIcon(tab.path)}
+              <span className="truncate flex-1">{tab.title}</span>
+              <button
+                type="button"
+                title={t.toolbar.closeTab}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(paneId, tab.id);
+                }}
+                className="w-4 h-4 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-opacity"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          title={t.toolbar.newTab}
+          onClick={() => void openNewTab(paneId)}
+          className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Navigation & Address Bar */}
+      <div className="h-[38px] px-2 flex items-center gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={!canBack}
+            title={t.toolbar.back}
+            onClick={() => void goBack(paneId)}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canForward}
+            title={t.toolbar.forward}
+            onClick={() => void goForward(paneId)}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!parentPath}
+            title={t.toolbar.up}
+            onClick={() => parentPath && void navigatePane(paneId, parentPath, true)}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            title={t.toolbar.refresh}
+            onClick={() => void refreshPane(paneId)}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${runtime.loading ? "animate-spin text-[var(--accent)]" : ""}`}
+            />
+          </button>
+        </div>
+
+        {/* Breadcrumb / Editable Path Box */}
+        <div
+          onClick={() => {
+            if (!editingPath) {
+              setPathDraft(currentTab.path);
+              setEditingPath(true);
+              window.setTimeout(() => {
+                addressInputRef.current?.focus();
+                addressInputRef.current?.select();
+              }, 10);
+            }
+          }}
+          className="flex-1 min-w-0 h-[28px] px-2 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)] flex items-center overflow-hidden cursor-text"
+        >
+          {editingPath ? (
+            <input
+              ref={addressInputRef}
+              type="text"
+              value={pathDraft}
+              onChange={(e) => setPathDraft(e.target.value)}
+              onBlur={() => setEditingPath(false)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  setEditingPath(false);
+                  void navigatePane(paneId, pathDraft, true);
+                } else if (e.key === "Escape") {
+                  setEditingPath(false);
+                  setPathDraft(currentTab.path);
+                }
+              }}
+              className="w-full bg-transparent outline-none text-[12.5px] text-[var(--text-primary)]"
+            />
+          ) : (
+            <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar w-full">
+              {segments.map((seg, i) => (
+                <React.Fragment key={seg.path}>
+                  {i > 0 && (
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void navigatePane(paneId, seg.path, true);
+                    }}
+                    className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[12.5px] text-[var(--text-primary)] whitespace-nowrap shrink-0"
+                  >
+                    {seg.label}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* New Folder + Filter */}
+        {!isVirtual && (
+          <>
+            <button
+              type="button"
+              title={t.toolbar.newFolder}
+              onClick={() => {
+                setActivePane(paneId);
+                onRequestNewFolder();
+              }}
+              className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] shrink-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="relative w-[150px] shrink-0">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={filterInputRef}
+                type="text"
+                value={currentTab.filter}
+                onChange={(e) => setTabFilter(paneId, e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && currentTab.filter) {
+                    e.stopPropagation();
+                    setTabFilter(paneId, "");
+                  }
+                }}
+                placeholder={t.toolbar.filterPlaceholder}
+                className="w-full h-[28px] pl-7 pr-6 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+              {currentTab.filter && (
+                <button
+                  type="button"
+                  title={t.toolbar.clearFilter}
+                  onClick={() => setTabFilter(paneId, "")}
+                  className="w-4 h-4 rounded flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Main Content */}
+      {currentTab.path === VIRTUAL_HOME ? (
+        <HomeView paneId={paneId} />
+      ) : currentTab.path === VIRTUAL_RECYCLE_BIN ? (
+        <RecycleBinView />
+      ) : (
+        <FileList
+          paneId={paneId}
+          cwd={currentTab.path}
+          entries={runtime.entries}
+          loading={runtime.loading}
+          error={runtime.error}
+          onStartPointerDrag={onStartPointerDrag}
+        />
+      )}
+
+      {/* Status Bar */}
+      <footer className="h-[25px] px-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] flex items-center justify-between text-[11.5px] text-[var(--text-secondary)] shrink-0 tabular-nums">
+        <div className="flex items-center gap-2 truncate">
+          {isVirtual ? (
+            <span>{currentTab.title}</span>
+          ) : (
+            <>
+              <span>
+                {filteredEntries.length}{" "}
+                {filteredEntries.length === 1 ? t.status.item : t.status.items}
+                {currentTab.filter &&
+                  ` (${t.status.filteredOf} ${runtime.entries.length})`}
+              </span>
+              {runtime.selectedPaths.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-[var(--text-primary)] font-medium">
+                    {runtime.selectedPaths.length} {t.status.selected}
+                    {selectedBytes > 0 ? ` (${formatBytes(selectedBytes)})` : ""}
+                  </span>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <span className="text-[11px] text-[var(--text-muted)] uppercase">
+          {paneId === "left" ? t.status.leftPane : t.status.rightPane}
+        </span>
+      </footer>
+    </section>
+  );
+};

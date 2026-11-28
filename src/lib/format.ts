@@ -1,0 +1,117 @@
+import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN } from "../types";
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / Math.pow(1024, idx);
+  if (idx === 0) return `${bytes} B`;
+  return `${value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)} ${units[idx]}`;
+}
+
+export function formatDateTime(ms: number): string {
+  if (!ms || ms <= 0) return "—";
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+export function getTabTitle(path: string): string {
+  if (path === VIRTUAL_HOME) return "Home";
+  if (path === VIRTUAL_RECYCLE_BIN) return "Recycle Bin";
+  const trimmed = path.replace(/[\\/]+$/, "");
+  if (!trimmed) return path;
+  if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || trimmed;
+}
+
+export function getParentPath(path: string): string | null {
+  if (path === VIRTUAL_HOME || path === VIRTUAL_RECYCLE_BIN) return null;
+  if (path.startsWith("\\\\")) {
+    const trimmed = path.replace(/\\+$/, "");
+    const parts = trimmed.slice(2).split("\\").filter(Boolean);
+    if (parts.length <= 2) return null; // \\host\share root
+    return "\\\\" + parts.slice(0, -1).join("\\");
+  }
+  const normalized = path.replace(/\//g, "\\");
+  if (/^[A-Za-z]:\\?$/.test(normalized)) {
+    return null;
+  }
+  const trimmed = normalized.replace(/\\+$/, "");
+  const idx = trimmed.lastIndexOf("\\");
+  if (idx <= 2 && trimmed[1] === ":") {
+    return trimmed.slice(0, 3);
+  }
+  if (idx > 0) {
+    return trimmed.slice(0, idx);
+  }
+  return null;
+}
+
+export interface BreadcrumbSegment {
+  label: string;
+  path: string;
+}
+
+export function getBreadcrumbSegments(path: string): BreadcrumbSegment[] {
+  if (path === VIRTUAL_HOME) return [{ label: "Home", path: VIRTUAL_HOME }];
+  if (path === VIRTUAL_RECYCLE_BIN) return [{ label: "Recycle Bin", path: VIRTUAL_RECYCLE_BIN }];
+
+  if (path.startsWith("\\\\")) {
+    const parts = path.replace(/\\+$/, "").slice(2).split("\\").filter(Boolean);
+    if (parts.length === 0) return [];
+    const segments: BreadcrumbSegment[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (i === 0 && parts.length >= 2) {
+        continue;
+      }
+      const label = i === 1 ? `\\\\${parts[0]}\\${parts[1]}` : parts[i];
+      segments.push({
+        label,
+        path: "\\\\" + parts.slice(0, i + 1).join("\\"),
+      });
+    }
+    return segments;
+  }
+
+  const normalized = path.replace(/\//g, "\\").replace(/\\+$/, "");
+  const parts = normalized.split("\\").filter(Boolean);
+  if (parts.length === 0) return [];
+  const segments: BreadcrumbSegment[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i === 0 && /^[A-Za-z]:$/.test(parts[0])) {
+      segments.push({ label: `${parts[0]}\\`, path: `${parts[0]}\\` });
+    } else {
+      const joined = parts.slice(0, i + 1).join("\\");
+      segments.push({ label: parts[i], path: joined });
+    }
+  }
+  return segments;
+}
+
+const UNIQUE_ICON_EXTS = new Set(["exe", "ico", "lnk", "cur", "ani", "url", "scr"]);
+
+export function iconUrl(path: string, size = 24, isDir?: boolean): string {
+  if (isDir === true) {
+    return `http://swifticon.localhost/icon?kind=dir&size=${size}`;
+  }
+  if (isDir === false) {
+    const fileName = path.split(/[\\/]/).pop() ?? "";
+    const dot = fileName.lastIndexOf(".");
+    const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : "";
+    const isUnc = path.startsWith("\\\\");
+    if (isUnc || !UNIQUE_ICON_EXTS.has(ext)) {
+      return `http://swifticon.localhost/icon?ext=${encodeURIComponent(ext)}&size=${size}`;
+    }
+  }
+  return `http://swifticon.localhost/icon?path=${encodeURIComponent(path)}&size=${size}`;
+}
+
+export function thumbUrl(path: string, size = 128): string {
+  return `http://swiftthumb.localhost/thumb?path=${encodeURIComponent(path)}&size=${size}`;
+}

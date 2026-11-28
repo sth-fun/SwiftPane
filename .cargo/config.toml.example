@@ -1,0 +1,12 @@
+# Optional Cargo crates.io mirror configuration (e.g., for users in Mainland China).
+# Copy this file to `.cargo/config.toml` (gitignored) if direct crates.io access is slow.
+
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[http]
+check-revoke = false
+multiplexing = false
