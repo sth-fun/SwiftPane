@@ -1,13 +1,18 @@
+use crate::fs_watch::WatchManager;
 use crate::models::{DriveInfo, KnownFolderInfo, NetworkEntry, WslDistro};
-use crate::win_util::{to_wide, utf16_bytes_to_string, wide_to_string};
+use crate::win_util::{run_sta, to_wide, utf16_bytes_to_string, wide_to_string};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 use tauri::Emitter;
-use windows::core::{GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, MAX_PATH, WPARAM};
-use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+use windows::core::{GUID, HRESULT, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    ERROR_CANCELLED, ERROR_SUCCESS, HWND, LPARAM, LRESULT, MAX_PATH, WPARAM,
+};
+use windows::Win32::NetworkManagement::WNet::{
+    WNetCancelConnection2W, WNetGetConnectionW, CONNECT_UPDATE_PROFILE,
+};
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetLogicalDrives,
     GetVolumeInformationW,
@@ -20,12 +25,13 @@ use windows::Win32::System::Registry::{
     KEY_READ, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    ShellExecuteExW, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+    FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SHGetKnownFolderPath,
+    SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-    TranslateMessage, MSG, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    TranslateMessage, MSG, SW_HIDE, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -448,4 +454,100 @@ pub fn start_drive_watcher(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+fn normalize_drive_root(path: &str) -> Option<(String, String)> {
+    let bytes = path.trim().as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let letter = (bytes[0] as char).to_ascii_uppercase();
+        return Some((format!("{}:", letter), format!("{}:\\", letter)));
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn eject_drive(
+    state: tauri::State<'_, WatchManager>,
+    path: String,
+) -> Result<(), String> {
+    let (_local, root) =
+        normalize_drive_root(&path).ok_or_else(|| format!("Invalid drive path '{}'", path))?;
+
+    if state.unwatch_prefix(&root) {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+
+    tokio::task::spawn_blocking(move || {
+        run_sta(move || unsafe {
+            let verb = to_wide("eject");
+            let target = to_wide(&root);
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST,
+                hwnd: HWND::default(),
+                lpVerb: PCWSTR(verb.as_ptr()),
+                lpFile: PCWSTR(target.as_ptr()),
+                lpParameters: PCWSTR::null(),
+                lpDirectory: PCWSTR::null(),
+                nShow: SW_HIDE.0,
+                ..Default::default()
+            };
+            if let Err(e) = ShellExecuteExW(&mut info) {
+                if e.code() != HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Err(format!("Failed to eject '{}': {}", root, e.message()));
+                }
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn disconnect_network_drive(
+    state: tauri::State<'_, WatchManager>,
+    path: String,
+) -> Result<(), String> {
+    let (local, root) =
+        normalize_drive_root(&path).ok_or_else(|| format!("Invalid network drive '{}'", path))?;
+
+    if state.unwatch_prefix(&root) {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let local_wide = to_wide(&local);
+        let res =
+            unsafe { WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), CONNECT_UPDATE_PROFILE, false) };
+        if res != ERROR_SUCCESS {
+            let err = windows::core::Error::from_hresult(HRESULT::from_win32(res.0));
+            return Err(format!("Failed to disconnect '{}': {}", local, err.message()));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_drive_root;
+
+    #[test]
+    fn normalize_drive_root_cases() {
+        assert_eq!(
+            normalize_drive_root(r"f:\"),
+            Some(("F:".to_string(), r"F:\".to_string()))
+        );
+        assert_eq!(
+            normalize_drive_root("Z:"),
+            Some(("Z:".to_string(), r"Z:\".to_string()))
+        );
+        assert_eq!(
+            normalize_drive_root(r"E:\Others\file.iso"),
+            Some(("E:".to_string(), r"E:\".to_string()))
+        );
+        assert_eq!(normalize_drive_root(r"\\server\share"), None);
+    }
 }

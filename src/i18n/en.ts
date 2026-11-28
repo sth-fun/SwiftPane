@@ -40,6 +40,8 @@ export const en = {
     openOtherPane: "Open in Other Pane",
     openNewTab: "Open in New Tab",
     refresh: "Refresh",
+    eject: "Eject",
+    disconnect: "Disconnect",
     emptyFolder: "No subfolders",
     loading: "Loading...",
   },

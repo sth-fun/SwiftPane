@@ -116,6 +116,42 @@ impl WatchManager {
             }
         }
     }
+
+    pub fn unwatch_prefix(&self, drive_root: &str) -> bool {
+        let prefix = drive_root
+            .trim()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase();
+        if prefix.is_empty() {
+            return false;
+        }
+        let sub_prefix = format!("{}\\", prefix);
+        let mut removed_any = false;
+        if let Ok(mut guard) = self.watchers.lock() {
+            let matching: Vec<String> = guard
+                .iter()
+                .filter_map(|(pane_id, w)| {
+                    let wp = w
+                        .path
+                        .trim()
+                        .trim_end_matches(['\\', '/'])
+                        .to_ascii_lowercase();
+                    if wp == prefix || wp.starts_with(&sub_prefix) {
+                        Some(pane_id.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for pane_id in matching {
+                if let Some(w) = guard.remove(&pane_id) {
+                    let _ = w.stop_tx.send(());
+                    removed_any = true;
+                }
+            }
+        }
+        removed_any
+    }
 }
 
 #[tauri::command]

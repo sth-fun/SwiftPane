@@ -19,6 +19,9 @@ export const api = {
   getWslDistros: () => invoke<WslDistro[]>("get_wsl_distros"),
   getNetworkLocations: () => invoke<NetworkEntry[]>("get_network_locations"),
   resolveEnvPath: (input: string) => invoke<string>("resolve_env_path", { input }),
+  ejectDrive: (path: string) => invoke<void>("eject_drive", { path }),
+  disconnectNetworkDrive: (path: string) =>
+    invoke<void>("disconnect_network_drive", { path }),
 
   scanDirectory: (path: string, showHidden: boolean) =>
     invoke<DirectoryListing>("scan_directory", { path, showHidden }),

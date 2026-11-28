@@ -293,6 +293,8 @@ pub fn run() {
             drives::get_wsl_distros,
             drives::get_network_locations,
             drives::resolve_env_path,
+            drives::eject_drive,
+            drives::disconnect_network_drive,
             fs_scan::scan_directory,
             fs_scan::list_subfolders,
             fs_ops::copy_items,
