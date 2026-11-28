@@ -79,8 +79,6 @@ swift-pane/
 - **Visual Studio Build Tools** (*Desktop development with C++* + Windows SDK)
 - **Edge WebView2 Runtime** (pre-installed on Windows 11)
 
-> **Note for users in Mainland China:** If `crates.io` is slow, copy `.cargo/config.toml.example` to `.cargo/config.toml` (gitignored).
-
 ### Commands
 
 ```powershell

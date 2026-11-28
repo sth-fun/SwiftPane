@@ -84,5 +84,5 @@ cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 npm run tauri build -- --no-bundle   # stop any running swift-pane.exe first
 ```
 
-- Keep `.cargo/config.toml`, `node_modules/`, `dist/`, and `src-tauri/target/` untracked (use `.cargo/config.toml.example` for mirror documentation).
+- Keep `.cargo/config.toml`, `GEMINI.md`, `node_modules/`, `dist/`, and `src-tauri/target/` untracked.
 - Keep repository commits privacy-safe (use GitHub noreply email; never commit secrets or local machine paths).
