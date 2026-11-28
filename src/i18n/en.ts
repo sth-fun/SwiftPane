@@ -39,6 +39,7 @@ export const en = {
     clearRecent: "Clear Recent Folders",
     openOtherPane: "Open in Other Pane",
     openNewTab: "Open in New Tab",
+    refresh: "Refresh",
     emptyFolder: "No subfolders",
     loading: "Loading...",
   },

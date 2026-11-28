@@ -193,3 +193,16 @@
 .md-preview th {
   background: var(--bg-surface-subtle);
 }
+
+@keyframes spin-once {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-once {
+  animation: spin-once 420ms cubic-bezier(0.4, 0, 0.2, 1);
+}

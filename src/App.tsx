@@ -78,6 +78,19 @@ export function App() {
     };
   }, []);
 
+  // Listen to backend WM_DEVICECHANGE / logical drive changes
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen("drives:changed", () => {
+      void useAppStore.getState().refreshDrives();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   const { handleStartPointerDrag } = useFileDrag();
 
   const onFocusAddress = useCallback(() => setFocusAddressSignal((n) => n + 1), []);
@@ -152,7 +165,16 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
+    <div
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("input, textarea, [contenteditable='true']")) {
+          return;
+        }
+        e.preventDefault();
+      }}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]"
+    >
       <TitleBar onOpenSettings={() => setSettingsTab("general")} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">

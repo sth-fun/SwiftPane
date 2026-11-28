@@ -279,6 +279,8 @@ export const Sidebar: React.FC = () => {
 
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
+  const refreshDrives = useAppStore((s) => s.refreshDrives);
+  const notifyFsChanged = useAppStore((s) => s.notifyFsChanged);
   const pinFolder = useAppStore((s) => s.pinFolder);
   const unpinFolder = useAppStore((s) => s.unpinFolder);
   const removeRecentPath = useAppStore((s) => s.removeRecentPath);
@@ -292,9 +294,23 @@ export const Sidebar: React.FC = () => {
   const [pinContextMenu, setPinContextMenu] = useState<{
     x: number;
     y: number;
-    path: string;
-    source: "pin" | "drive" | "recent";
+    path: string | null;
+    source: "pin" | "drive" | "network" | "wsl" | "recent" | "sidebar";
   } | null>(null);
+
+  useEffect(() => {
+    if (!pinContextMenu) return;
+    const close = () => setPinContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pinContextMenu]);
 
   const currentTab =
     tabs[activePane].find((tb) => tb.id === activeTabId[activePane]) ?? tabs[activePane][0];
@@ -306,6 +322,15 @@ export const Sidebar: React.FC = () => {
 
   const openInNewTabActive = (path: string) => {
     void openNewTab(activePane, path, true);
+  };
+
+  const refreshSidebarData = (targetPath?: string | null) => {
+    void refreshDrives();
+    void api
+      .getWslDistros()
+      .then((list) => useAppStore.setState({ wslDistros: list }))
+      .catch(() => {});
+    notifyFsChanged(targetPath ?? null);
   };
 
   const knownLabel = (id: string, fallback: string) => {
@@ -333,6 +358,16 @@ export const Sidebar: React.FC = () => {
     <aside
       style={{ width: `${sidebarWidth}px` }}
       onClick={() => setPinContextMenu(null)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPinContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          path: null,
+          source: "sidebar",
+        });
+      }}
       className="shrink-0 h-full bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] overflow-y-auto px-2 py-2.5 flex flex-col gap-2 select-none"
     >
       {/* Home */}
@@ -380,6 +415,7 @@ export const Sidebar: React.FC = () => {
                   onMiddleClick={() => openInNewTabActive(kf.path)}
                   onContextMenu={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, source: "pin" });
                   }}
                 />
@@ -395,6 +431,7 @@ export const Sidebar: React.FC = () => {
                 onMiddleClick={() => openInNewTabActive(cp.path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, source: "pin" });
                 }}
               />
@@ -441,6 +478,7 @@ export const Sidebar: React.FC = () => {
                   onMiddleClick={openInNewTabActive}
                   onRightClick={(e, path) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setPinContextMenu({ x: e.clientX, y: e.clientY, path, source: "drive" });
                   }}
                 />
@@ -476,6 +514,11 @@ export const Sidebar: React.FC = () => {
                   activePath={activePath}
                   onSelect={navigateActive}
                   onMiddleClick={openInNewTabActive}
+                  onRightClick={(e, path) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, source: "network" });
+                  }}
                 />
               ))
             ) : (
@@ -514,6 +557,11 @@ export const Sidebar: React.FC = () => {
                   activePath={activePath}
                   onSelect={navigateActive}
                   onMiddleClick={openInNewTabActive}
+                  onRightClick={(e, path) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, source: "wsl" });
+                  }}
                 />
               ))
             ) : (
@@ -562,6 +610,7 @@ export const Sidebar: React.FC = () => {
                       onMiddleClick={() => openInNewTabActive(rp)}
                       onContextMenu={(e) => {
                         e.preventDefault();
+                        e.stopPropagation();
                         setPinContextMenu({
                           x: e.clientX,
                           y: e.clientY,
@@ -584,49 +633,71 @@ export const Sidebar: React.FC = () => {
 
       {/* Small sidebar context menu */}
       {pinContextMenu && (() => {
-        const menuIsPinned =
-          pinContextMenu.source === "pin" ||
-          isPathPinned(
-            pinContextMenu.path,
-            knownFolders,
-            hiddenKnownIds,
-            customPinned
-          );
+        const menuPath = pinContextMenu.path;
+        const menuIsPinned = Boolean(
+          menuPath &&
+            (pinContextMenu.source === "pin" ||
+              isPathPinned(
+                menuPath,
+                knownFolders,
+                hiddenKnownIds,
+                customPinned
+              ))
+        );
         return (
           <div
-            style={{ left: pinContextMenu.x, top: pinContextMenu.y }}
+            style={{
+              left: Math.min(pinContextMenu.x, window.innerWidth - 190),
+              top: Math.min(pinContextMenu.y, window.innerHeight - 180),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
             className="fixed z-50 min-w-[175px] py-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] text-[12.5px]"
           >
+            {menuPath && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const other = activePane === "left" ? "right" : "left";
+                    useAppStore.getState().setIsDualPane(true);
+                    void navigatePane(other, menuPath, true);
+                    setPinContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+                >
+                  {t.sidebar.openOtherPane}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openInNewTabActive(menuPath);
+                    setPinContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+                >
+                  {t.sidebar.openNewTab}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {
-                const other = activePane === "left" ? "right" : "left";
-                useAppStore.getState().setIsDualPane(true);
-                void navigatePane(other, pinContextMenu.path, true);
+                refreshSidebarData(menuPath);
                 setPinContextMenu(null);
               }}
               className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
             >
-              {t.sidebar.openOtherPane}
+              {t.sidebar.refresh}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                openInNewTabActive(pinContextMenu.path);
-                setPinContextMenu(null);
-              }}
-              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
-            >
-              {t.sidebar.openNewTab}
-            </button>
-            {pinContextMenu.source === "recent" && (
+            {pinContextMenu.source === "recent" && menuPath && (
               <>
                 {!menuIsPinned && (
                   <button
                     type="button"
                     onClick={() => {
-                      pinFolder(getTabTitle(pinContextMenu.path), pinContextMenu.path);
+                      pinFolder(getTabTitle(menuPath), menuPath);
                       setPinContextMenu(null);
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -637,7 +708,7 @@ export const Sidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    removeRecentPath(pinContextMenu.path);
+                    removeRecentPath(menuPath);
                     setPinContextMenu(null);
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -656,11 +727,11 @@ export const Sidebar: React.FC = () => {
                 </button>
               </>
             )}
-            {menuIsPinned && (
+            {menuIsPinned && menuPath && (
               <button
                 type="button"
                 onClick={() => {
-                  unpinFolder(pinContextMenu.path);
+                  unpinFolder(menuPath);
                   setPinContextMenu(null);
                 }}
                 className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"

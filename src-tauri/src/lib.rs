@@ -270,6 +270,7 @@ pub fn run() {
                 .build(app)?;
 
             let _ = app.global_shortcut().register("Alt+E");
+            drives::start_drive_watcher(app.handle().clone());
             std::thread::spawn(|| {
                 let _ = IconCache::global().get_icon_png("", 20, Some(true), None);
             });

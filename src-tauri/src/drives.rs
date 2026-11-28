@@ -2,16 +2,19 @@ use crate::models::{DriveInfo, KnownFolderInfo, NetworkEntry, WslDistro};
 use crate::win_util::{to_wide, utf16_bytes_to_string, wide_to_string};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
+use tauri::Emitter;
 use windows::core::{GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, MAX_PATH};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, MAX_PATH, WPARAM};
 use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
 use windows::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetLogicalDrives,
+    GetVolumeInformationW,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_READ, REG_SZ, REG_VALUE_TYPE,
@@ -19,6 +22,10 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
     FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+    TranslateMessage, MSG, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -353,4 +360,92 @@ pub async fn resolve_env_path(input: String) -> String {
     })
     .await
     .unwrap_or_default()
+}
+
+const DBT_DEVICEARRIVAL: usize = 0x8000;
+const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+
+static DRIVE_CHANGE_TX: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+
+unsafe extern "system" fn drive_watch_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_DEVICECHANGE
+        && (wparam.0 == DBT_DEVICEARRIVAL || wparam.0 == DBT_DEVICEREMOVECOMPLETE)
+    {
+        if let Some(tx) = DRIVE_CHANGE_TX.get() {
+            let _ = tx.send(());
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+pub fn start_drive_watcher(app: tauri::AppHandle) {
+    let (tx, rx) = mpsc::channel::<()>();
+    if DRIVE_CHANGE_TX.set(tx).is_err() {
+        return;
+    }
+
+    std::thread::spawn(|| unsafe {
+        let class_name = to_wide("SwiftPaneDriveWatch");
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(drive_watch_wnd_proc),
+            hInstance: hinst.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let Ok(_hwnd) = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            hinst,
+            None,
+        ) else {
+            return;
+        };
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+
+    std::thread::spawn(move || {
+        let mut last_mask = unsafe { GetLogicalDrives() };
+        loop {
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(()) => {
+                    std::thread::sleep(Duration::from_millis(350));
+                    while rx.try_recv().is_ok() {}
+                    last_mask = unsafe { GetLogicalDrives() };
+                    let _ = app.emit("drives:changed", ());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let cur_mask = unsafe { GetLogicalDrives() };
+                    if cur_mask != last_mask {
+                        if (cur_mask & !last_mask) != 0 {
+                            std::thread::sleep(Duration::from_millis(350));
+                        }
+                        last_mask = unsafe { GetLogicalDrives() };
+                        let _ = app.emit("drives:changed", ());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
 }

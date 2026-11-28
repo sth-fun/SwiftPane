@@ -297,6 +297,7 @@ interface AppState {
   setActivePane: (pane: PaneId) => void;
 
   loadSystemSidebar: () => Promise<void>;
+  refreshDrives: () => Promise<void>;
   getActiveTab: (pane: PaneId) => TabState;
   navigatePane: (pane: PaneId, path: string, pushHistory?: boolean) => Promise<void>;
   refreshPane: (pane: PaneId) => Promise<void>;
@@ -590,12 +591,19 @@ export const useAppStore = create<AppState>()(
           )
           .catch(() => {});
         void api.getWslDistros().then((wslDistros) => set({ wslDistros })).catch(() => {});
-        void api.getDrives().then((drives) => set({ drives })).catch(() => {});
-        void api.getNetworkLocations().then((networkEntries) => set({ networkEntries })).catch(() => {});
+        void get().refreshDrives();
         void get().loadAvailableTerminals();
 
         void get().refreshPane("left");
         void get().refreshPane("right");
+      },
+
+      refreshDrives: async () => {
+        void api.getDrives().then((drives) => set({ drives })).catch(() => {});
+        void api
+          .getNetworkLocations()
+          .then((networkEntries) => set({ networkEntries }))
+          .catch(() => {});
       },
 
       getActiveTab: (pane) => {

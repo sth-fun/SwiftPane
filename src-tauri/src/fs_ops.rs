@@ -8,9 +8,9 @@ use windows::core::{HRESULT, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, SHOpenWithDialog, ShellExecuteExW, ShellExecuteW,
-    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT,
-    OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
+    FileOperation, IFileOperation, SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -159,18 +159,31 @@ pub async fn create_file(parent: String, name: String) -> Result<String, String>
 pub async fn open_item(path: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         run_sta(move || unsafe {
-            let verb = to_wide("open");
             let target = to_wide(&path);
-            let res = ShellExecuteW(
-                HWND::default(),
-                PCWSTR(verb.as_ptr()),
-                PCWSTR(target.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            );
-            if (res.0 as isize) <= 32 {
-                return Err(format!("Failed to open '{}'", path));
+            let parent_wide = Path::new(&path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .filter(|s| !s.is_empty())
+                .map(to_wide);
+            let lp_dir = parent_wide
+                .as_ref()
+                .map(|w| PCWSTR(w.as_ptr()))
+                .unwrap_or(PCWSTR::null());
+            let mut exec_info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST,
+                hwnd: HWND::default(),
+                lpVerb: PCWSTR::null(),
+                lpFile: PCWSTR(target.as_ptr()),
+                lpParameters: PCWSTR::null(),
+                lpDirectory: lp_dir,
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            if let Err(e) = ShellExecuteExW(&mut exec_info) {
+                if e.code() != HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Err(format!("Failed to open '{}': {}", path, e.message()));
+                }
             }
             Ok(())
         })

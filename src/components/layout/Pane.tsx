@@ -89,8 +89,31 @@ export const Pane: React.FC<PaneProps> = ({
 
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(currentTab.path);
+  const [refreshPulse, setRefreshPulse] = useState(false);
+  const [refreshSpinKey, setRefreshSpinKey] = useState(0);
+  const refreshPulseTimerRef = useRef<number | null>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshPulseTimerRef.current !== null) {
+        window.clearTimeout(refreshPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerRefreshFeedback = () => {
+    setRefreshSpinKey((k) => k + 1);
+    setRefreshPulse(true);
+    if (refreshPulseTimerRef.current !== null) {
+      window.clearTimeout(refreshPulseTimerRef.current);
+    }
+    refreshPulseTimerRef.current = window.setTimeout(() => {
+      refreshPulseTimerRef.current = null;
+      setRefreshPulse(false);
+    }, 450);
+  };
 
   useEffect(() => {
     setPathDraft(currentTab.path);
@@ -262,13 +285,21 @@ export const Pane: React.FC<PaneProps> = ({
             type="button"
             title={t.toolbar.refresh}
             onClick={() => {
+              triggerRefreshFeedback();
               notifyFsChanged(currentTab.path);
               void refreshPane(paneId);
             }}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] active:scale-90 transition-transform"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${runtime.loading ? "animate-spin text-[var(--accent)]" : ""}`}
+              key={runtime.loading ? "loading" : `pulse-${refreshSpinKey}`}
+              className={`w-3.5 h-3.5 ${
+                runtime.loading
+                  ? "animate-spin text-[var(--accent)]"
+                  : refreshPulse
+                  ? "animate-spin-once text-[var(--accent)]"
+                  : ""
+              }`}
             />
           </button>
         </div>
