@@ -77,6 +77,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const setFoldersFirst = useAppStore((s) => s.setFoldersFirst);
   const doubleClickBlankToGoUp = useAppStore((s) => s.doubleClickBlankToGoUp);
   const setDoubleClickBlankToGoUp = useAppStore((s) => s.setDoubleClickBlankToGoUp);
+  const recentEnabled = useAppStore((s) => s.recentEnabled);
+  const setRecentEnabled = useAppStore((s) => s.setRecentEnabled);
+  const recentLimit = useAppStore((s) => s.recentLimit);
+  const setRecentLimit = useAppStore((s) => s.setRecentLimit);
+  const recentPaths = useAppStore((s) => s.recentPaths);
+  const clearRecentPaths = useAppStore((s) => s.clearRecentPaths);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const setMinimizeToTray = useAppStore((s) => s.setMinimizeToTray);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
@@ -255,6 +261,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   checked={doubleClickBlankToGoUp}
                   onChange={setDoubleClickBlankToGoUp}
                 />
+
+                {/* Recent Folders Settings */}
+                <div className="rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+                  <label className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors">
+                    <div>
+                      <div className="text-[13px] text-[var(--text-primary)]">
+                        {t.settings.recentEnabled}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        {t.settings.recentEnabledHint}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={recentEnabled}
+                      onChange={(e) => setRecentEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    />
+                  </label>
+
+                  {recentEnabled && (
+                    <div className="flex items-center justify-between px-3.5 py-2.5 gap-3">
+                      <span className="text-[13px] text-[var(--text-primary)]">
+                        {t.settings.recentLimit}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setRecentLimit(recentLimit - 1)}
+                            disabled={recentLimit <= 1}
+                            className="w-7 h-7 flex items-center justify-center text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={recentLimit}
+                            onChange={(e) => {
+                              const parsed = Number(e.target.value);
+                              if (!Number.isNaN(parsed) && parsed > 0) {
+                                setRecentLimit(parsed);
+                              }
+                            }}
+                            className="w-11 h-7 text-center bg-transparent outline-none text-[12.5px] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setRecentLimit(recentLimit + 1)}
+                            disabled={recentLimit >= 50}
+                            className="w-7 h-7 flex items-center justify-center text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={recentPaths.length === 0}
+                          onClick={() => {
+                            clearRecentPaths();
+                            showToast("Recent folders cleared");
+                          }}
+                          className="h-7 px-2.5 rounded-md text-[12px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          {t.settings.clearRecent}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <ToggleRow
                   label={t.settings.minimizeToTray}
                   checked={minimizeToTray}

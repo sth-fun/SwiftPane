@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getDictionary } from "../../i18n";
+import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -21,6 +22,7 @@ import {
   NetworkFluentIcon,
   PicturesFluentIcon,
   PinFluentIcon,
+  RecentFluentIcon,
   RecycleBinFluentIcon,
   VideosFluentIcon,
   WslFluentIcon,
@@ -151,6 +153,7 @@ const TreeBranch: React.FC<TreeBranchProps> = ({
 
 interface SidebarRowProps {
   label: string;
+  title?: string;
   icon: React.ReactNode;
   active: boolean;
   indent?: boolean;
@@ -161,6 +164,7 @@ interface SidebarRowProps {
 
 const SidebarRow: React.FC<SidebarRowProps> = ({
   label,
+  title,
   icon,
   active,
   indent = true,
@@ -171,6 +175,7 @@ const SidebarRow: React.FC<SidebarRowProps> = ({
   <div
     role="button"
     tabIndex={0}
+    title={title}
     onClick={onClick}
     onAuxClick={(e) => {
       if (e.button === 1 && onMiddleClick) {
@@ -208,21 +213,29 @@ export const Sidebar: React.FC = () => {
   const wslDistros = useAppStore((s) => s.wslDistros);
   const networkEntries = useAppStore((s) => s.networkEntries);
   const customPinned = useAppStore((s) => s.customPinned);
+  const recentEnabled = useAppStore((s) => s.recentEnabled);
+  const recentLimit = useAppStore((s) => s.recentLimit);
+  const recentPaths = useAppStore((s) => s.recentPaths);
   const dragState = useAppStore((s) => s.dragState);
 
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
+  const pinFolder = useAppStore((s) => s.pinFolder);
   const unpinFolder = useAppStore((s) => s.unpinFolder);
+  const removeRecentPath = useAppStore((s) => s.removeRecentPath);
+  const clearRecentPaths = useAppStore((s) => s.clearRecentPaths);
 
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [drivesOpen, setDrivesOpen] = useState(true);
   const [networkOpen, setNetworkOpen] = useState(false);
   const [wslOpen, setWslOpen] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(true);
   const [pinContextMenu, setPinContextMenu] = useState<{
     x: number;
     y: number;
     path: string;
     isCustom: boolean;
+    source: "pin" | "drive" | "recent";
   } | null>(null);
 
   const currentTab =
@@ -326,7 +339,7 @@ export const Sidebar: React.FC = () => {
                 onMiddleClick={() => openInNewTabActive(kf.path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, isCustom: false });
+                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: kf.path, isCustom: false, source: "pin" });
                 }}
               />
             ))}
@@ -341,7 +354,7 @@ export const Sidebar: React.FC = () => {
                 onMiddleClick={() => openInNewTabActive(cp.path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, isCustom: true });
+                  setPinContextMenu({ x: e.clientX, y: e.clientY, path: cp.path, isCustom: true, source: "pin" });
                 }}
               />
             ))}
@@ -387,7 +400,7 @@ export const Sidebar: React.FC = () => {
                   onMiddleClick={openInNewTabActive}
                   onRightClick={(e, path) => {
                     e.preventDefault();
-                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, isCustom: false });
+                    setPinContextMenu({ x: e.clientX, y: e.clientY, path, isCustom: false, source: "drive" });
                   }}
                 />
               ))}
@@ -471,6 +484,55 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
 
+      {/* Recent Section */}
+      {recentEnabled && (
+        <div>
+          <button
+            type="button"
+            onClick={() => setRecentOpen((v) => !v)}
+            className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
+          >
+            <span className="w-4 h-4 flex items-center justify-center text-[var(--text-muted)]">
+              {recentOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            </span>
+            <RecentFluentIcon className="w-[17px] h-[17px]" />
+            <span>{t.sidebar.recent}</span>
+          </button>
+
+          {recentOpen && (
+            <div className="mt-0.5 space-y-0.5">
+              {recentPaths.length > 0 ? (
+                recentPaths.slice(0, recentLimit).map((rp) => (
+                  <SidebarRow
+                    key={rp}
+                    label={getTabTitle(rp)}
+                    title={rp}
+                    icon={<FolderFluentIcon className="w-[17px] h-[17px]" />}
+                    active={activePath.toLowerCase() === rp.toLowerCase()}
+                    onClick={() => navigateActive(rp)}
+                    onMiddleClick={() => openInNewTabActive(rp)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setPinContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        path: rp,
+                        isCustom: false,
+                        source: "recent",
+                      });
+                    }}
+                  />
+                ))
+              ) : (
+                <div className="pl-9 py-1 text-[11.5px] text-[var(--text-muted)]">
+                  {t.sidebar.noRecent}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Small sidebar context menu */}
       {pinContextMenu && (
         <div
@@ -500,6 +562,40 @@ export const Sidebar: React.FC = () => {
           >
             {t.sidebar.openNewTab}
           </button>
+          {pinContextMenu.source === "recent" && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  pinFolder(getTabTitle(pinContextMenu.path), pinContextMenu.path);
+                  setPinContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+              >
+                {t.sidebar.pinFolder}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  removeRecentPath(pinContextMenu.path);
+                  setPinContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)]"
+              >
+                {t.sidebar.removeRecent}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearRecentPaths();
+                  setPinContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)]"
+              >
+                {t.sidebar.clearRecent}
+              </button>
+            </>
+          )}
           {pinContextMenu.isCustom && (
             <button
               type="button"

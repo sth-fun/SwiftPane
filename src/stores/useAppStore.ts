@@ -77,6 +77,8 @@ interface AppState {
   visibleColumns: ColumnKey[];
   columnWidths: Record<ColumnKey, number>;
   customPinned: PinnedCustomItem[];
+  recentEnabled: boolean;
+  recentLimit: number;
   recentPaths: string[];
   activePane: PaneId;
   tabs: Record<PaneId, TabState[]>;
@@ -129,6 +131,10 @@ interface AppState {
   ) => void;
   pinFolder: (name: string, path: string) => void;
   unpinFolder: (path: string) => void;
+  setRecentEnabled: (enabled: boolean) => void;
+  setRecentLimit: (limit: number) => void;
+  removeRecentPath: (path: string) => void;
+  clearRecentPaths: () => void;
   setPreviewTarget: (target: { paneId: PaneId; entry: FileEntry } | null) => void;
   setContextMenu: (menu: ContextMenuTarget | null) => void;
   setRenamingPath: (val: { paneId: PaneId; path: string } | null) => void;
@@ -162,6 +168,8 @@ export const useAppStore = create<AppState>()(
         size: 92,
       },
       customPinned: [],
+      recentEnabled: true,
+      recentLimit: 10,
       recentPaths: [],
       activePane: "left",
       tabs: {
@@ -205,6 +213,22 @@ export const useAppStore = create<AppState>()(
       setFoldersFirst: (foldersFirst) => set({ foldersFirst }),
       setDoubleClickBlankToGoUp: (doubleClickBlankToGoUp) =>
         set({ doubleClickBlankToGoUp }),
+      setRecentEnabled: (recentEnabled) => set({ recentEnabled }),
+      setRecentLimit: (limit) =>
+        set((s) => {
+          const clamped = Math.max(1, Math.min(50, Math.round(limit)));
+          return {
+            recentLimit: clamped,
+            recentPaths: s.recentPaths.slice(0, clamped),
+          };
+        }),
+      removeRecentPath: (path) =>
+        set((s) => ({
+          recentPaths: s.recentPaths.filter(
+            (p) => p.toLowerCase() !== path.toLowerCase()
+          ),
+        })),
+      clearRecentPaths: () => set({ recentPaths: [] }),
       setMinimizeToTray: (minimizeToTray) => {
         set({ minimizeToTray });
         void api.setMinimizeToTray(minimizeToTray);
@@ -294,12 +318,15 @@ export const useAppStore = create<AppState>()(
 
           const isRealDir =
             targetPath !== VIRTUAL_HOME && targetPath !== VIRTUAL_RECYCLE_BIN;
-          const nextRecent = isRealDir
-            ? [
-                targetPath,
-                ...s.recentPaths.filter((p) => p.toLowerCase() !== targetPath.toLowerCase()),
-              ].slice(0, 12)
-            : s.recentPaths;
+          const nextRecent =
+            isRealDir && s.recentEnabled
+              ? [
+                  targetPath,
+                  ...s.recentPaths.filter(
+                    (p) => p.toLowerCase() !== targetPath.toLowerCase()
+                  ),
+                ].slice(0, s.recentLimit)
+              : s.recentPaths;
 
           return {
             tabs: { ...s.tabs, [pane]: updatedTabs },
@@ -601,6 +628,8 @@ export const useAppStore = create<AppState>()(
         visibleColumns: state.visibleColumns,
         columnWidths: state.columnWidths,
         customPinned: state.customPinned,
+        recentEnabled: state.recentEnabled,
+        recentLimit: state.recentLimit,
         recentPaths: state.recentPaths,
         activePane: state.activePane,
         tabs: state.tabs,

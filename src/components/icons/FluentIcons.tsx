@@ -181,3 +181,17 @@ export const FolderFluentIcon: React.FC<IconProps> = ({ className = "w-4 h-4" })
 export const CustomPinFolderIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
   <FolderFluentIcon className={className} />
 );
+
+export const RecentFluentIcon: React.FC<IconProps> = ({ className = "w-4 h-4" }) => (
+  <svg viewBox="0 0 24 24" className={className} fill="none">
+    <circle cx="12" cy="12" r="9.2" fill="#0EA5E9" />
+    <circle cx="12" cy="12" r="7.2" fill="#E0F2FE" />
+    <path
+      d="M12 7.5v4.7l3.2 2"
+      stroke="#0284C7"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

@@ -27,6 +27,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
   const knownFolders = useAppStore((s) => s.knownFolders);
   const customPinned = useAppStore((s) => s.customPinned);
   const drives = useAppStore((s) => s.drives);
+  const recentEnabled = useAppStore((s) => s.recentEnabled);
+  const recentLimit = useAppStore((s) => s.recentLimit);
   const recentPaths = useAppStore((s) => s.recentPaths);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
@@ -179,31 +181,33 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
       </section>
 
       {/* Recent Folders */}
-      <section>
-        <h2 className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
-          {t.home.recentSection}
-        </h2>
-        {recentPaths.length === 0 ? (
-          <div className="text-[12.5px] text-[var(--text-muted)] py-2">{t.home.noRecent}</div>
-        ) : (
-          <div className="space-y-1">
-            {recentPaths.map((rp) => (
-              <button
-                key={rp}
-                type="button"
-                onClick={() => openPath(rp)}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md hover:bg-[var(--bg-hover)] text-left transition-colors"
-              >
-                <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                <span className="text-[13px] font-medium text-[var(--text-primary)] shrink-0">
-                  {getTabTitle(rp)}
-                </span>
-                <span className="text-[12px] text-[var(--text-muted)] truncate">{rp}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      {recentEnabled && (
+        <section>
+          <h2 className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+            {t.home.recentSection}
+          </h2>
+          {recentPaths.length === 0 ? (
+            <div className="text-[12.5px] text-[var(--text-muted)] py-2">{t.home.noRecent}</div>
+          ) : (
+            <div className="space-y-1">
+              {recentPaths.slice(0, recentLimit).map((rp) => (
+                <button
+                  key={rp}
+                  type="button"
+                  onClick={() => openPath(rp)}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  <span className="text-[13px] font-medium text-[var(--text-primary)] shrink-0">
+                    {getTabTitle(rp)}
+                  </span>
+                  <span className="text-[12px] text-[var(--text-muted)] truncate">{rp}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };
