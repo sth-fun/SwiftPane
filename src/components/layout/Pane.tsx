@@ -37,6 +37,7 @@ interface PaneProps {
   onRequestNewFile: () => void;
   onRequestPermanentDelete: (paths: string[]) => void;
   onCustomizeToolbar: () => void;
+  onCustomizeColumns: () => void;
   focusAddressSignal: number;
   focusFilterSignal: number;
 }
@@ -48,6 +49,7 @@ export const Pane: React.FC<PaneProps> = ({
   onRequestNewFile,
   onRequestPermanentDelete,
   onCustomizeToolbar,
+  onCustomizeColumns,
   focusAddressSignal,
   focusFilterSignal,
 }) => {
@@ -387,6 +389,7 @@ export const Pane: React.FC<PaneProps> = ({
           loading={runtime.loading}
           error={runtime.error}
           onStartPointerDrag={onStartPointerDrag}
+          onCustomizeColumns={onCustomizeColumns}
         />
       )}
 

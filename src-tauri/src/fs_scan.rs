@@ -96,6 +96,29 @@ pub fn describe_file_type(ext: &str, is_dir: bool) -> String {
     }
 }
 
+const FILE_ATTRIBUTE_OFFLINE_FLAG: u32 = 0x0000_1000;
+const FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG: u32 = 0x0004_0000;
+const FILE_ATTRIBUTE_PINNED_FLAG: u32 = 0x0008_0000;
+const FILE_ATTRIBUTE_UNPINNED_FLAG: u32 = 0x0010_0000;
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG: u32 = 0x0040_0000;
+
+fn describe_sync_status(attrs: u32) -> String {
+    if (attrs
+        & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG
+            | FILE_ATTRIBUTE_OFFLINE_FLAG))
+        != 0
+    {
+        "cloud".to_string()
+    } else if (attrs & FILE_ATTRIBUTE_PINNED_FLAG) != 0 {
+        "pinned".to_string()
+    } else if (attrs & FILE_ATTRIBUTE_UNPINNED_FLAG) != 0 {
+        "available".to_string()
+    } else {
+        String::new()
+    }
+}
+
 fn join_child_path(parent: &str, name: &str) -> String {
     if parent.ends_with('\\') {
         format!("{}{}", parent, name)
@@ -160,6 +183,7 @@ pub fn scan_dir_internal(path: &str, show_hidden: bool, dirs_only: bool) -> Resu
                 };
 
                 let file_type = describe_file_type(&extension, is_dir);
+                let sync_status = describe_sync_status(attrs);
 
                 entries.push(FileEntry {
                     path: join_child_path(&clean_path, &name),
@@ -170,8 +194,11 @@ pub fn scan_dir_internal(path: &str, show_hidden: bool, dirs_only: bool) -> Resu
                     size,
                     created_ms: filetime_to_unix_ms(find_data.ftCreationTime),
                     modified_ms: filetime_to_unix_ms(find_data.ftLastWriteTime),
+                    accessed_ms: filetime_to_unix_ms(find_data.ftLastAccessTime),
                     extension,
                     file_type,
+                    attributes: attrs,
+                    sync_status,
                 });
             }
         }

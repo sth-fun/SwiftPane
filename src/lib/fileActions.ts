@@ -1,3 +1,4 @@
+import { formatAttributes } from "./format";
 import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
 import {
@@ -7,7 +8,15 @@ import {
   type PaneId,
   type SortDirection,
   type SortField,
+  type SyncStatus,
 } from "../types";
+
+const SYNC_SORT_RANK: Record<SyncStatus, number> = {
+  "": 0,
+  cloud: 1,
+  available: 2,
+  pinned: 3,
+};
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -45,11 +54,28 @@ export function sortAndFilterEntries(
       case "modified":
         cmp = a.modifiedMs - b.modifiedMs;
         break;
+      case "accessed":
+        cmp = (a.accessedMs ?? 0) - (b.accessedMs ?? 0);
+        break;
+      case "extension":
+        cmp = collator.compare(a.extension, b.extension);
+        break;
       case "file_type":
         cmp = collator.compare(a.fileType, b.fileType);
         break;
       case "size":
         cmp = a.size - b.size;
+        break;
+      case "attributes":
+        cmp = collator.compare(
+          formatAttributes(a.attributes ?? 0).short,
+          formatAttributes(b.attributes ?? 0).short
+        );
+        break;
+      case "sync_status":
+        cmp =
+          (SYNC_SORT_RANK[a.syncStatus ?? ""] ?? 0) -
+          (SYNC_SORT_RANK[b.syncStatus ?? ""] ?? 0);
         break;
     }
 

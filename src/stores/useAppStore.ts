@@ -1,5 +1,21 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import {
+  COLUMN_MAP,
+  DEFAULT_COLUMN_WIDTHS,
+  DEFAULT_VISIBLE_COLUMNS,
+  mergeColumnWidths,
+  sanitizeVisibleColumns,
+} from "../lib/columns";
+import {
+  clearFolderSortEntry,
+  isVirtualPath,
+  normalizeFolderKey,
+  resolveFolderSort,
+  sanitizeFolderPrefs,
+  touchFolderPref,
+  upsertFolderSort,
+} from "../lib/folderPrefs";
 import { getTabTitle } from "../lib/format";
 import { DEFAULT_TOOLBAR_ITEMS } from "../lib/toolbarActions";
 import { api } from "../lib/tauri";
@@ -8,15 +24,18 @@ import {
   VIRTUAL_RECYCLE_BIN,
   type ColumnKey,
   type ContextMenuTarget,
+  type DateFormatMode,
   type DensityMode,
   type DriveInfo,
   type FileEntry,
+  type FolderViewPrefs,
   type KnownFolderInfo,
   type LocaleCode,
   type NetworkEntry,
   type PaneId,
   type PaneRuntime,
   type PinnedCustomItem,
+  type SizeFormatMode,
   type SortDirection,
   type SortField,
   type TabState,
@@ -26,7 +45,11 @@ import {
   type WslDistro,
 } from "../types";
 
-function makeTab(path: string): TabState {
+function makeTab(
+  path: string,
+  sortField: SortField = "name",
+  sortDirection: SortDirection = "asc"
+): TabState {
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
     path,
@@ -34,9 +57,38 @@ function makeTab(path: string): TabState {
     history: [path],
     historyIndex: 0,
     filter: "",
-    sortField: "name",
-    sortDirection: "asc",
+    sortField,
+    sortDirection,
   };
+}
+
+function syncAllPaneTabsSort(
+  tabs: Record<PaneId, TabState[]>,
+  rememberFolderSort: boolean,
+  folderPrefs: Record<string, FolderViewPrefs>,
+  defaultField: SortField,
+  defaultDirection: SortDirection
+): Record<PaneId, TabState[]> {
+  const nextTabs = { ...tabs };
+  for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+    nextTabs[paneKey] = nextTabs[paneKey].map((tab) => {
+      const resolved = rememberFolderSort
+        ? resolveFolderSort(tab.path, folderPrefs, defaultField, defaultDirection)
+        : { sortField: defaultField, sortDirection: defaultDirection };
+      if (
+        tab.sortField === resolved.sortField &&
+        tab.sortDirection === resolved.sortDirection
+      ) {
+        return tab;
+      }
+      return {
+        ...tab,
+        sortField: resolved.sortField,
+        sortDirection: resolved.sortDirection,
+      };
+    });
+  }
+  return nextTabs;
 }
 
 const emptyRuntime = (): PaneRuntime => ({
@@ -79,6 +131,12 @@ interface AppState {
   globalShortcut: string;
   visibleColumns: ColumnKey[];
   columnWidths: Record<ColumnKey, number>;
+  dateFormat: DateFormatMode;
+  sizeFormat: SizeFormatMode;
+  rememberFolderSort: boolean;
+  defaultSortField: SortField;
+  defaultSortDirection: SortDirection;
+  folderPrefs: Record<string, FolderViewPrefs>;
   customPinned: PinnedCustomItem[];
   recentEnabled: boolean;
   recentLimit: number;
@@ -118,7 +176,18 @@ interface AppState {
   setToolbarItems: (items: ToolbarItem[]) => void;
   resetToolbarItems: () => void;
   toggleColumn: (col: ColumnKey) => void;
+  setVisibleColumns: (cols: ColumnKey[]) => void;
+  reorderColumn: (fromIdx: number, toIdx: number) => void;
   setColumnWidth: (col: ColumnKey, width: number) => void;
+  setColumnWidths: (widths: Record<ColumnKey, number>) => void;
+  resetColumnWidths: () => void;
+  resetColumns: () => void;
+  setDateFormat: (mode: DateFormatMode) => void;
+  setSizeFormat: (mode: SizeFormatMode) => void;
+  setRememberFolderSort: (enabled: boolean) => void;
+  setDefaultSort: (field: SortField, direction: SortDirection) => void;
+  resetFolderSort: (path: string) => void;
+  clearFolderPrefs: () => void;
   setActivePane: (pane: PaneId) => void;
 
   loadSystemSidebar: () => Promise<void>;
@@ -169,14 +238,14 @@ export const useAppStore = create<AppState>()(
       doubleClickBlankToGoUp: true,
       minimizeToTray: true,
       globalShortcut: "Alt+E",
-      visibleColumns: ["name", "created", "modified", "file_type", "size"],
-      columnWidths: {
-        name: 260,
-        created: 148,
-        modified: 148,
-        file_type: 118,
-        size: 92,
-      },
+      visibleColumns: DEFAULT_VISIBLE_COLUMNS,
+      columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
+      dateFormat: "standard",
+      sizeFormat: "auto",
+      rememberFolderSort: true,
+      defaultSortField: "name",
+      defaultSortDirection: "asc",
+      folderPrefs: {},
       customPinned: [],
       recentEnabled: true,
       recentLimit: 10,
@@ -257,21 +326,120 @@ export const useAppStore = create<AppState>()(
       toggleColumn: (col) => {
         if (col === "name") return;
         set((s) => {
-          const exists = s.visibleColumns.includes(col);
+          const current = sanitizeVisibleColumns(s.visibleColumns);
+          const exists = current.includes(col);
           const next = exists
-            ? s.visibleColumns.filter((c) => c !== col)
-            : [...s.visibleColumns, col];
-          const order: ColumnKey[] = ["name", "created", "modified", "file_type", "size"];
-          next.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+            ? current.filter((c) => c !== col)
+            : [...current, col];
           return { visibleColumns: next };
         });
       },
+      setVisibleColumns: (cols) =>
+        set({ visibleColumns: sanitizeVisibleColumns(cols) }),
+      reorderColumn: (fromIdx, toIdx) =>
+        set((s) => {
+          const current = sanitizeVisibleColumns(s.visibleColumns);
+          if (
+            fromIdx <= 0 ||
+            toIdx <= 0 ||
+            fromIdx >= current.length ||
+            toIdx >= current.length ||
+            fromIdx === toIdx
+          ) {
+            return {};
+          }
+          const copy = [...current];
+          const [moved] = copy.splice(fromIdx, 1);
+          copy.splice(toIdx, 0, moved);
+          return { visibleColumns: copy };
+        }),
       setColumnWidth: (col, width) =>
+        set((s) => {
+          const meta = COLUMN_MAP[col];
+          const clamped = Math.max(
+            meta.minWidth,
+            Math.min(meta.maxWidth, Math.round(width))
+          );
+          return {
+            columnWidths: {
+              ...mergeColumnWidths(s.columnWidths),
+              [col]: clamped,
+            },
+          };
+        }),
+      setColumnWidths: (widths) =>
+        set({ columnWidths: mergeColumnWidths(widths) }),
+      resetColumnWidths: () =>
+        set({ columnWidths: { ...DEFAULT_COLUMN_WIDTHS } }),
+      resetColumns: () =>
+        set({
+          visibleColumns: [...DEFAULT_VISIBLE_COLUMNS],
+          columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
+        }),
+      setDateFormat: (dateFormat) => set({ dateFormat }),
+      setSizeFormat: (sizeFormat) => set({ sizeFormat }),
+      setRememberFolderSort: (enabled) =>
         set((s) => ({
-          columnWidths: {
-            ...s.columnWidths,
-            [col]: Math.max(72, Math.min(600, width)),
-          },
+          rememberFolderSort: enabled,
+          tabs: enabled
+            ? syncAllPaneTabsSort(
+                s.tabs,
+                true,
+                s.folderPrefs,
+                s.defaultSortField,
+                s.defaultSortDirection
+              )
+            : s.tabs,
+        })),
+      setDefaultSort: (field, direction) =>
+        set((s) => {
+          const nextPrefs: Record<string, FolderViewPrefs> = {};
+          for (const [key, pref] of Object.entries(s.folderPrefs)) {
+            if (pref.sortField === field && pref.sortDirection === direction) {
+              continue;
+            }
+            nextPrefs[key] = pref;
+          }
+          return {
+            defaultSortField: field,
+            defaultSortDirection: direction,
+            folderPrefs: nextPrefs,
+            tabs: s.rememberFolderSort
+              ? syncAllPaneTabsSort(s.tabs, true, nextPrefs, field, direction)
+              : s.tabs,
+          };
+        }),
+      resetFolderSort: (path) =>
+        set((s) => {
+          const targetKey = normalizeFolderKey(path);
+          if (!targetKey) return {};
+          const nextPrefs = clearFolderSortEntry(s.folderPrefs, path);
+          const nextTabs = { ...s.tabs };
+          for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+            nextTabs[paneKey] = nextTabs[paneKey].map((tab) =>
+              normalizeFolderKey(tab.path) === targetKey
+                ? {
+                    ...tab,
+                    sortField: s.defaultSortField,
+                    sortDirection: s.defaultSortDirection,
+                  }
+                : tab
+            );
+          }
+          return { folderPrefs: nextPrefs, tabs: nextTabs };
+        }),
+      clearFolderPrefs: () =>
+        set((s) => ({
+          folderPrefs: {},
+          tabs: s.rememberFolderSort
+            ? syncAllPaneTabsSort(
+                s.tabs,
+                true,
+                {},
+                s.defaultSortField,
+                s.defaultSortDirection
+              )
+            : s.tabs,
         })),
       setActivePane: (activePane) => set({ activePane }),
 
@@ -315,6 +483,9 @@ export const useAppStore = create<AppState>()(
         const currentTab = state.getActiveTab(pane);
 
         set((s) => {
+          const isRealDir =
+            targetPath !== VIRTUAL_HOME && targetPath !== VIRTUAL_RECYCLE_BIN;
+
           const updatedTabs = s.tabs[pane].map((tab) => {
             if (tab.id !== currentTab.id) return tab;
             let nextHistory = tab.history;
@@ -323,6 +494,15 @@ export const useAppStore = create<AppState>()(
               nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), targetPath].slice(-40);
               nextIndex = nextHistory.length - 1;
             }
+            const resolved =
+              s.rememberFolderSort && isRealDir
+                ? resolveFolderSort(
+                    targetPath,
+                    s.folderPrefs,
+                    s.defaultSortField,
+                    s.defaultSortDirection
+                  )
+                : { sortField: tab.sortField, sortDirection: tab.sortDirection };
             return {
               ...tab,
               path: targetPath,
@@ -330,11 +510,16 @@ export const useAppStore = create<AppState>()(
               history: nextHistory,
               historyIndex: nextIndex,
               filter: "",
+              sortField: resolved.sortField,
+              sortDirection: resolved.sortDirection,
             };
           });
 
-          const isRealDir =
-            targetPath !== VIRTUAL_HOME && targetPath !== VIRTUAL_RECYCLE_BIN;
+          const nextFolderPrefs =
+            s.rememberFolderSort && isRealDir
+              ? touchFolderPref(s.folderPrefs, targetPath)
+              : s.folderPrefs;
+
           const nextRecent =
             isRealDir && s.recentEnabled
               ? [
@@ -347,6 +532,7 @@ export const useAppStore = create<AppState>()(
 
           return {
             tabs: { ...s.tabs, [pane]: updatedTabs },
+            folderPrefs: nextFolderPrefs,
             recentPaths: nextRecent,
             paneRuntime: {
               ...s.paneRuntime,
@@ -497,9 +683,22 @@ export const useAppStore = create<AppState>()(
       },
 
       openNewTab: async (pane, path, activate = true) => {
-        const current = get().getActiveTab(pane);
+        const state = get();
+        const current = state.getActiveTab(pane);
         const targetPath = path ?? current?.path ?? VIRTUAL_HOME;
-        const newTab = makeTab(targetPath);
+        const resolved =
+          state.rememberFolderSort && !isVirtualPath(targetPath)
+            ? resolveFolderSort(
+                targetPath,
+                state.folderPrefs,
+                state.defaultSortField,
+                state.defaultSortDirection
+              )
+            : {
+                sortField: state.defaultSortField,
+                sortDirection: state.defaultSortDirection,
+              };
+        const newTab = makeTab(targetPath, resolved.sortField, resolved.sortDirection);
         set((s) => ({
           tabs: { ...s.tabs, [pane]: [...s.tabs[pane], newTab] },
           activeTabId: activate
@@ -558,24 +757,55 @@ export const useAppStore = create<AppState>()(
       },
 
       setTabSort: (pane, field) => {
-        const activeId = get().activeTabId[pane];
-        set((s) => ({
-          tabs: {
-            ...s.tabs,
-            [pane]: s.tabs[pane].map((t) => {
-              if (t.id !== activeId) return t;
-              const direction: SortDirection =
-                t.sortField === field
-                  ? t.sortDirection === "asc"
-                    ? "desc"
-                    : "asc"
-                  : field === "created" || field === "modified" || field === "size"
-                  ? "desc"
-                  : "asc";
-              return { ...t, sortField: field, sortDirection: direction };
-            }),
-          },
-        }));
+        set((s) => {
+          const activeId = s.activeTabId[pane];
+          const activeTab =
+            s.tabs[pane].find((t) => t.id === activeId) ?? s.tabs[pane][0];
+          if (!activeTab) return {};
+          const direction: SortDirection =
+            activeTab.sortField === field
+              ? activeTab.sortDirection === "asc"
+                ? "desc"
+                : "asc"
+              : field === "created" ||
+                field === "modified" ||
+                field === "accessed" ||
+                field === "size"
+              ? "desc"
+              : "asc";
+
+          if (!s.rememberFolderSort || isVirtualPath(activeTab.path)) {
+            return {
+              tabs: {
+                ...s.tabs,
+                [pane]: s.tabs[pane].map((t) =>
+                  t.id === activeId
+                    ? { ...t, sortField: field, sortDirection: direction }
+                    : t
+                ),
+              },
+            };
+          }
+
+          const targetKey = normalizeFolderKey(activeTab.path);
+          const nextPrefs = upsertFolderSort(
+            s.folderPrefs,
+            activeTab.path,
+            field,
+            direction,
+            s.defaultSortField,
+            s.defaultSortDirection
+          );
+          const nextTabs = { ...s.tabs };
+          for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+            nextTabs[paneKey] = nextTabs[paneKey].map((t) =>
+              normalizeFolderKey(t.path) === targetKey
+                ? { ...t, sortField: field, sortDirection: direction }
+                : t
+            );
+          }
+          return { folderPrefs: nextPrefs, tabs: nextTabs };
+        });
       },
 
       setSelection: (pane, selectedPaths, focusedPath, anchorPath) =>
@@ -644,6 +874,12 @@ export const useAppStore = create<AppState>()(
         globalShortcut: state.globalShortcut,
         visibleColumns: state.visibleColumns,
         columnWidths: state.columnWidths,
+        dateFormat: state.dateFormat,
+        sizeFormat: state.sizeFormat,
+        rememberFolderSort: state.rememberFolderSort,
+        defaultSortField: state.defaultSortField,
+        defaultSortDirection: state.defaultSortDirection,
+        folderPrefs: state.folderPrefs,
         customPinned: state.customPinned,
         recentEnabled: state.recentEnabled,
         recentLimit: state.recentLimit,
@@ -655,6 +891,31 @@ export const useAppStore = create<AppState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState as Partial<AppState> | undefined) ?? {};
+        const defaultSortField =
+          persisted.defaultSortField && persisted.defaultSortField in COLUMN_MAP
+            ? persisted.defaultSortField
+            : currentState.defaultSortField;
+        const defaultSortDirection =
+          persisted.defaultSortDirection === "asc" ||
+          persisted.defaultSortDirection === "desc"
+            ? persisted.defaultSortDirection
+            : currentState.defaultSortDirection;
+        return {
+          ...currentState,
+          ...persisted,
+          visibleColumns: sanitizeVisibleColumns(
+            persisted.visibleColumns ?? currentState.visibleColumns
+          ),
+          columnWidths: mergeColumnWidths(
+            persisted.columnWidths ?? currentState.columnWidths
+          ),
+          defaultSortField,
+          defaultSortDirection,
+          folderPrefs: sanitizeFolderPrefs(persisted.folderPrefs),
+        };
+      },
     }
   )
 );

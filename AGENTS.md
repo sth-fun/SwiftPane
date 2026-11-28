@@ -2,7 +2,7 @@
 
 SwiftPane is a fast, native, open-source dual-pane file explorer for Windows 11 built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4**.
 
-Keep every change aligned with its core goals: **zero UI freezes, crash-isolated Windows Shell interop, full CJK/Chinese filename & text support, `Date Created` as a first-class column, and clean Win11 Fluent minimalism.**
+Keep every change aligned with its core goals: **zero UI freezes, crash-isolated Windows Shell interop, full CJK/Chinese filename & text support, zero-I/O column scanning, and clean Win11 Fluent minimalism.**
 
 ---
 
@@ -15,7 +15,7 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 - `src/components/overlays/` — Context menu, modals, and dialogs (`ContextMenu.tsx`, `QuickPreview.tsx`, `SettingsModal.tsx`, `InputDialog.tsx`, `ConfirmDialog.tsx`).
 - `src/hooks/` — Reusable window/global interaction hooks (`useFileDrag.ts`, `useKeyboardShortcuts.ts`).
 - `src/stores/useAppStore.ts` — Zustand state + `localStorage` persistence (`swiftpane-storage-v1`). Keep per-pane runtime state isolated.
-- `src/lib/` — IPC bindings (`tauri.ts`), shared file operations (`fileActions.ts`), customizable toolbar registry (`toolbarActions.ts`), formatting/path utilities (`format.ts`).
+- `src/lib/` — IPC bindings (`tauri.ts`), shared file operations (`fileActions.ts`), customizable toolbar registry (`toolbarActions.ts`), column metadata registry (`columns.ts`), per-folder view preference store helpers (`folderPrefs.ts`), formatting/path utilities (`format.ts`).
 - `src/i18n/` — Typed translation dictionaries (`en.ts`). **Never hardcode UI copy in components**; add keys to `en.ts` first so future language packs remain drop-in.
 
 ### Backend (`src-tauri/src/`)
@@ -33,7 +33,7 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 
 ### Architectural Rules
 - Keep `src/App.tsx` thin (composition + top-level layout only). Extract new global listeners into `src/hooks/`.
-- Place new settings inside the category sidebar tabs (`General`, `Appearance`, `Toolbar`, `Shortcuts`, `About`) of `SettingsModal.tsx`.
+- Place new settings inside the category sidebar tabs (`General`, `Appearance`, `Toolbar`, `Columns`, `Shortcuts`, `About`) of `SettingsModal.tsx`.
 - Keep file operations and view actions cleanly decoupled in `src/lib/fileActions.ts` and `src/lib/tauri.ts` to support the future TypeScript Extension SDK.
 
 ---

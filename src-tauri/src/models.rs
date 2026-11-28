@@ -11,8 +11,11 @@ pub struct FileEntry {
     pub size: u64,
     pub created_ms: i64,
     pub modified_ms: i64,
+    pub accessed_ms: i64,
     pub extension: String,
     pub file_type: String,
+    pub attributes: u32,
+    pub sync_status: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

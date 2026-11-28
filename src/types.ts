@@ -2,10 +2,28 @@ export type PaneId = "left" | "right";
 export type ThemeMode = "system" | "light" | "dark";
 export type DensityMode = "comfortable" | "compact";
 export type LocaleCode = "en";
-export type SortField = "name" | "created" | "modified" | "file_type" | "size";
+export type ColumnKey =
+  | "name"
+  | "created"
+  | "modified"
+  | "accessed"
+  | "extension"
+  | "file_type"
+  | "size"
+  | "attributes"
+  | "sync_status";
+export type SortField = ColumnKey;
 export type SortDirection = "asc" | "desc";
-export type ColumnKey = "name" | "created" | "modified" | "file_type" | "size";
-export type SettingsTab = "general" | "appearance" | "toolbar" | "shortcuts" | "about";
+export type DateFormatMode = "standard" | "seconds" | "relative";
+export type SizeFormatMode = "auto" | "kb" | "bytes";
+export type SyncStatus = "" | "cloud" | "available" | "pinned";
+export type SettingsTab =
+  | "general"
+  | "appearance"
+  | "toolbar"
+  | "columns"
+  | "shortcuts"
+  | "about";
 export type ToolbarDisplayMode = "icons" | "icons-labels";
 export type ToolbarActionId =
   | "new-folder"
@@ -36,8 +54,11 @@ export interface FileEntry {
   size: number;
   createdMs: number;
   modifiedMs: number;
+  accessedMs: number;
   extension: string;
   fileType: string;
+  attributes: number;
+  syncStatus: SyncStatus;
 }
 
 export interface DirectoryListing {
@@ -147,4 +168,10 @@ export interface ContextMenuTarget {
   cwd: string;
   entries: FileEntry[];
   isBlankArea: boolean;
+}
+
+export interface FolderViewPrefs {
+  sortField?: SortField;
+  sortDirection?: SortDirection;
+  updatedAt: number;
 }

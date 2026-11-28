@@ -1,7 +1,20 @@
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN } from "../types";
+import {
+  VIRTUAL_HOME,
+  VIRTUAL_RECYCLE_BIN,
+  type DateFormatMode,
+  type SizeFormatMode,
+} from "../types";
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+export function formatBytes(bytes: number, mode: SizeFormatMode = "auto"): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (mode === "bytes") {
+    return `${Math.round(bytes).toLocaleString("en-US")} B`;
+  }
+  if (mode === "kb") {
+    const kb = bytes === 0 ? 0 : Math.max(1, Math.ceil(bytes / 1024));
+    return `${kb.toLocaleString("en-US")} KB`;
+  }
+  if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / Math.pow(1024, idx);
@@ -9,7 +22,7 @@ export function formatBytes(bytes: number): string {
   return `${value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)} ${units[idx]}`;
 }
 
-export function formatDateTime(ms: number): string {
+export function formatDateTime(ms: number, mode: DateFormatMode = "standard"): string {
   if (!ms || ms <= 0) return "—";
   const d = new Date(ms);
   const y = d.getFullYear();
@@ -17,7 +30,50 @@ export function formatDateTime(ms: number): string {
   const day = String(d.getDate()).padStart(2, "0");
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
+  if (mode === "seconds") {
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
+  }
+  if (mode === "relative") {
+    const diffMs = Date.now() - ms;
+    if (diffMs < 0) return `${y}-${m}-${day}`;
+    const mins = Math.floor(diffMs / 60_000);
+    if (mins < 1) return "Just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days === 1) return "Yesterday";
+    if (days <= 30) return `${days}d ago`;
+    return `${y}-${m}-${day}`;
+  }
   return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+const ATTRIBUTE_DEFS: Array<[number, string, string]> = [
+  [0x0001, "R", "Read-only"],
+  [0x0002, "H", "Hidden"],
+  [0x0004, "S", "System"],
+  [0x0020, "A", "Archive"],
+  [0x0400, "L", "Link"],
+  [0x0800, "C", "Compressed"],
+  [0x4000, "E", "Encrypted"],
+  [0x1000, "O", "Offline"],
+];
+
+export function formatAttributes(attrs: number): { short: string; detail: string } {
+  const flags: string[] = [];
+  const names: string[] = [];
+  for (const [mask, code, label] of ATTRIBUTE_DEFS) {
+    if ((attrs & mask) !== 0) {
+      flags.push(code);
+      names.push(label);
+    }
+  }
+  return {
+    short: flags.join("") || "—",
+    detail: names.join(", ") || "Normal",
+  };
 }
 
 export function getTabTitle(path: string): string {

@@ -168,6 +168,7 @@ export function App() {
               onRequestNewFile={() => setNewItemDialog("file")}
               onRequestPermanentDelete={onRequestPermanentDelete}
               onCustomizeToolbar={() => setSettingsTab("toolbar")}
+              onCustomizeColumns={() => setSettingsTab("columns")}
               focusAddressSignal={focusAddressSignal}
               focusFilterSignal={focusFilterSignal}
             />
@@ -190,6 +191,7 @@ export function App() {
                   onRequestNewFile={() => setNewItemDialog("file")}
                   onRequestPermanentDelete={onRequestPermanentDelete}
                   onCustomizeToolbar={() => setSettingsTab("toolbar")}
+                  onCustomizeColumns={() => setSettingsTab("columns")}
                   focusAddressSignal={focusAddressSignal}
                   focusFilterSignal={focusFilterSignal}
                 />
