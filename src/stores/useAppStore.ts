@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getTabTitle } from "../lib/format";
+import { DEFAULT_TOOLBAR_ITEMS } from "../lib/toolbarActions";
 import { api } from "../lib/tauri";
 import {
   VIRTUAL_HOME,
@@ -20,6 +21,8 @@ import {
   type SortField,
   type TabState,
   type ThemeMode,
+  type ToolbarDisplayMode,
+  type ToolbarItem,
   type WslDistro,
 } from "../types";
 
@@ -80,6 +83,9 @@ interface AppState {
   recentEnabled: boolean;
   recentLimit: number;
   recentPaths: string[];
+  toolbarEnabled: boolean;
+  toolbarDisplayMode: ToolbarDisplayMode;
+  toolbarItems: ToolbarItem[];
   activePane: PaneId;
   tabs: Record<PaneId, TabState[]>;
   activeTabId: Record<PaneId, string>;
@@ -107,6 +113,10 @@ interface AppState {
   setDoubleClickBlankToGoUp: (val: boolean) => void;
   setMinimizeToTray: (val: boolean) => void;
   setGlobalShortcut: (shortcut: string) => Promise<void>;
+  setToolbarEnabled: (enabled: boolean) => void;
+  setToolbarDisplayMode: (mode: ToolbarDisplayMode) => void;
+  setToolbarItems: (items: ToolbarItem[]) => void;
+  resetToolbarItems: () => void;
   toggleColumn: (col: ColumnKey) => void;
   setColumnWidth: (col: ColumnKey, width: number) => void;
   setActivePane: (pane: PaneId) => void;
@@ -171,6 +181,9 @@ export const useAppStore = create<AppState>()(
       recentEnabled: true,
       recentLimit: 10,
       recentPaths: [],
+      toolbarEnabled: true,
+      toolbarDisplayMode: "icons",
+      toolbarItems: DEFAULT_TOOLBAR_ITEMS,
       activePane: "left",
       tabs: {
         left: [initialLeftTab],
@@ -237,6 +250,10 @@ export const useAppStore = create<AppState>()(
         await api.setGlobalShortcut(globalShortcut);
         set({ globalShortcut });
       },
+      setToolbarEnabled: (toolbarEnabled) => set({ toolbarEnabled }),
+      setToolbarDisplayMode: (toolbarDisplayMode) => set({ toolbarDisplayMode }),
+      setToolbarItems: (toolbarItems) => set({ toolbarItems }),
+      resetToolbarItems: () => set({ toolbarItems: [...DEFAULT_TOOLBAR_ITEMS] }),
       toggleColumn: (col) => {
         if (col === "name") return;
         set((s) => {
@@ -631,6 +648,9 @@ export const useAppStore = create<AppState>()(
         recentEnabled: state.recentEnabled,
         recentLimit: state.recentLimit,
         recentPaths: state.recentPaths,
+        toolbarEnabled: state.toolbarEnabled,
+        toolbarDisplayMode: state.toolbarDisplayMode,
+        toolbarItems: state.toolbarItems,
         activePane: state.activePane,
         tabs: state.tabs,
         activeTabId: state.activeTabId,

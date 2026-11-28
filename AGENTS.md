@@ -10,12 +10,12 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 
 ### Frontend (`src/`)
 - `src/components/icons/` — Custom colorful Win11 Fluent SVG icons (`FluentIcons.tsx`).
-- `src/components/layout/` — Top-level chrome and structural panes (`TitleBar.tsx`, `Sidebar.tsx`, `Pane.tsx`).
+- `src/components/layout/` — Top-level chrome and structural panes (`TitleBar.tsx`, `Sidebar.tsx`, `Pane.tsx`, `PaneToolbar.tsx`).
 - `src/components/views/` — Pane body views (`FileList.tsx`, `HomeView.tsx`, `RecycleBinView.tsx`).
 - `src/components/overlays/` — Context menu, modals, and dialogs (`ContextMenu.tsx`, `QuickPreview.tsx`, `SettingsModal.tsx`, `InputDialog.tsx`, `ConfirmDialog.tsx`).
 - `src/hooks/` — Reusable window/global interaction hooks (`useFileDrag.ts`, `useKeyboardShortcuts.ts`).
 - `src/stores/useAppStore.ts` — Zustand state + `localStorage` persistence (`swiftpane-storage-v1`). Keep per-pane runtime state isolated.
-- `src/lib/` — IPC bindings (`tauri.ts`), shared file operations (`fileActions.ts`), formatting/path utilities (`format.ts`).
+- `src/lib/` — IPC bindings (`tauri.ts`), shared file operations (`fileActions.ts`), customizable toolbar registry (`toolbarActions.ts`), formatting/path utilities (`format.ts`).
 - `src/i18n/` — Typed translation dictionaries (`en.ts`). **Never hardcode UI copy in components**; add keys to `en.ts` first so future language packs remain drop-in.
 
 ### Backend (`src-tauri/src/`)
@@ -33,7 +33,7 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 
 ### Architectural Rules
 - Keep `src/App.tsx` thin (composition + top-level layout only). Extract new global listeners into `src/hooks/`.
-- Place new settings inside the category sidebar tabs (`General`, `Appearance`, `Shortcuts`, `About`) of `SettingsModal.tsx`.
+- Place new settings inside the category sidebar tabs (`General`, `Appearance`, `Toolbar`, `Shortcuts`, `About`) of `SettingsModal.tsx`.
 - Keep file operations and view actions cleanly decoupled in `src/lib/fileActions.ts` and `src/lib/tauri.ts` to support the future TypeScript Extension SDK.
 
 ---

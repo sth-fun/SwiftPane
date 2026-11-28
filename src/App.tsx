@@ -14,7 +14,7 @@ import { getDictionary } from "./i18n";
 import { deleteSelectedPaths, sortAndFilterEntries } from "./lib/fileActions";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId } from "./types";
+import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId, type SettingsTab } from "./types";
 
 export function App() {
   const locale = useAppStore((s) => s.locale);
@@ -30,7 +30,7 @@ export function App() {
   const dragState = useAppStore((s) => s.dragState);
   const toastMessage = useAppStore((s) => s.toastMessage);
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
   const [focusAddressSignal, setFocusAddressSignal] = useState(0);
@@ -88,7 +88,7 @@ export function App() {
   );
 
   useKeyboardShortcuts({
-    modalOpen: settingsOpen || newItemDialog !== null || permDeletePaths !== null,
+    modalOpen: settingsTab !== null || newItemDialog !== null || permDeletePaths !== null,
     onFocusAddress,
     onFocusFilter,
     onOpenNewFolder,
@@ -151,7 +151,7 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
-      <TitleBar onOpenSettings={() => setSettingsOpen(true)} />
+      <TitleBar onOpenSettings={() => setSettingsTab("general")} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar />
@@ -165,6 +165,9 @@ export function App() {
               paneId="left"
               onStartPointerDrag={handleStartPointerDrag}
               onRequestNewFolder={() => setNewItemDialog("folder")}
+              onRequestNewFile={() => setNewItemDialog("file")}
+              onRequestPermanentDelete={onRequestPermanentDelete}
+              onCustomizeToolbar={() => setSettingsTab("toolbar")}
               focusAddressSignal={focusAddressSignal}
               focusFilterSignal={focusFilterSignal}
             />
@@ -184,6 +187,9 @@ export function App() {
                   paneId="right"
                   onStartPointerDrag={handleStartPointerDrag}
                   onRequestNewFolder={() => setNewItemDialog("folder")}
+                  onRequestNewFile={() => setNewItemDialog("file")}
+                  onRequestPermanentDelete={onRequestPermanentDelete}
+                  onCustomizeToolbar={() => setSettingsTab("toolbar")}
                   focusAddressSignal={focusAddressSignal}
                   focusFilterSignal={focusFilterSignal}
                 />
@@ -201,7 +207,11 @@ export function App() {
 
       <QuickPreview onStepEntry={stepPreviewEntry} />
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsTab !== null}
+        initialTab={settingsTab ?? "general"}
+        onClose={() => setSettingsTab(null)}
+      />
 
       <InputDialog
         open={newItemDialog !== null}

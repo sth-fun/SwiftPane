@@ -22,6 +22,7 @@ import {
 } from "../../types";
 import { FileList } from "../views/FileList";
 import { FolderFluentIcon, HomeFluentIcon, RecycleBinFluentIcon } from "../icons/FluentIcons";
+import { PaneToolbar } from "./PaneToolbar";
 import { HomeView } from "../views/HomeView";
 import { RecycleBinView } from "../views/RecycleBinView";
 
@@ -33,6 +34,9 @@ interface PaneProps {
     selectedPaths: string[]
   ) => void;
   onRequestNewFolder: () => void;
+  onRequestNewFile: () => void;
+  onRequestPermanentDelete: (paths: string[]) => void;
+  onCustomizeToolbar: () => void;
   focusAddressSignal: number;
   focusFilterSignal: number;
 }
@@ -41,6 +45,9 @@ export const Pane: React.FC<PaneProps> = ({
   paneId,
   onStartPointerDrag,
   onRequestNewFolder,
+  onRequestNewFile,
+  onRequestPermanentDelete,
+  onCustomizeToolbar,
   focusAddressSignal,
   focusFilterSignal,
 }) => {
@@ -49,6 +56,7 @@ export const Pane: React.FC<PaneProps> = ({
 
   const activePane = useAppStore((s) => s.activePane);
   const foldersFirst = useAppStore((s) => s.foldersFirst);
+  const toolbarEnabled = useAppStore((s) => s.toolbarEnabled);
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
@@ -306,20 +314,22 @@ export const Pane: React.FC<PaneProps> = ({
           )}
         </div>
 
-        {/* New Folder + Filter */}
+        {/* New Folder (when toolbar hidden) + Filter */}
         {!isVirtual && (
           <>
-            <button
-              type="button"
-              title={t.toolbar.newFolder}
-              onClick={() => {
-                setActivePane(paneId);
-                onRequestNewFolder();
-              }}
-              className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] shrink-0"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-            </button>
+            {!toolbarEnabled && (
+              <button
+                type="button"
+                title={t.toolbar.newFolder}
+                onClick={() => {
+                  setActivePane(paneId);
+                  onRequestNewFolder();
+                }}
+                className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] shrink-0"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <div className="relative w-[150px] shrink-0">
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -351,6 +361,18 @@ export const Pane: React.FC<PaneProps> = ({
           </>
         )}
       </div>
+
+      {/* Customizable Action Toolbar */}
+      {toolbarEnabled && !isVirtual && (
+        <PaneToolbar
+          paneId={paneId}
+          cwd={currentTab.path}
+          onRequestNewFolder={onRequestNewFolder}
+          onRequestNewFile={onRequestNewFile}
+          onRequestPermanentDelete={onRequestPermanentDelete}
+          onCustomizeToolbar={onCustomizeToolbar}
+        />
+      )}
 
       {/* Main Content */}
       {currentTab.path === VIRTUAL_HOME ? (

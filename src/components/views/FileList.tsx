@@ -116,17 +116,103 @@ export const FileList: React.FC<FileListProps> = ({
   }, [colMenu]);
 
   // Column resize handling
-  const startResize = (col: ColumnKey, startX: number) => {
-    const initW = columnWidths[col];
+  const headerRowRef = useRef<HTMLDivElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const [activeResize, setActiveResize] = useState<{
+    col: ColumnKey;
+    width: number;
+    lockNameWidth: number;
+    lockScrollWidth: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  const startResize = (
+    col: ColumnKey,
+    startX: number,
+    cellEl: HTMLElement | null
+  ) => {
+    resizeCleanupRef.current?.();
+
+    const initW = cellEl
+      ? Math.round(cellEl.getBoundingClientRect().width)
+      : columnWidths[col];
+    const nameCellEl =
+      headerRowRef.current?.querySelector<HTMLElement>('[data-col="name"]') ?? null;
+    const lockNameWidth = nameCellEl
+      ? Math.round(nameCellEl.getBoundingClientRect().width)
+      : Math.max(160, columnWidths.name);
+    const fallbackMinWidth =
+      visibleColumns.reduce(
+        (sum, c, idx) =>
+          sum + (idx === 0 ? Math.max(160, columnWidths.name) : columnWidths[c]),
+        0
+      ) + 20;
+    const lockScrollWidth = scrollParentRef.current
+      ? scrollParentRef.current.scrollWidth
+      : fallbackMinWidth;
+
+    const minW = col === "name" ? 160 : 72;
+    const maxW = 600;
+    let latestWidth = Math.max(minW, Math.min(maxW, initW));
+    let rafId: number | null = null;
+
+    setActiveResize({
+      col,
+      width: latestWidth,
+      lockNameWidth,
+      lockScrollWidth,
+    });
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
     const onMove = (ev: MouseEvent) => {
-      setColumnWidth(col, initW + (ev.clientX - startX));
+      latestWidth = Math.max(
+        minW,
+        Math.min(maxW, Math.round(initW + (ev.clientX - startX)))
+      );
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setActiveResize((prev) =>
+            prev ? { ...prev, width: latestWidth } : prev
+          );
+        });
+      }
     };
-    const onUp = () => {
+
+    const cleanup = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", onFinish);
+      window.removeEventListener("blur", onFinish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+      setActiveResize(null);
     };
+
+    const onFinish = () => {
+      cleanup();
+      setColumnWidth(col, latestWidth);
+    };
+
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", onFinish);
+    window.addEventListener("blur", onFinish);
   };
 
   // Inline rename state
@@ -273,20 +359,30 @@ export const FileList: React.FC<FileListProps> = ({
     );
   };
 
-  const gridTemplate = visibleColumns
-    .map((col, idx) =>
-      idx === 0
-        ? `minmax(${Math.max(160, columnWidths.name)}px, 1fr)`
-        : `${columnWidths[col]}px`
-    )
-    .join(" ");
+  const effectiveColWidth = (col: ColumnKey): number => {
+    if (activeResize) {
+      if (col === activeResize.col) return activeResize.width;
+      return col === "name" ? activeResize.lockNameWidth : columnWidths[col];
+    }
+    return col === "name" ? Math.max(160, columnWidths.name) : columnWidths[col];
+  };
 
-  const totalMinWidth =
-    visibleColumns.reduce(
-      (sum, col, idx) =>
-        sum + (idx === 0 ? Math.max(160, columnWidths.name) : columnWidths[col]),
-      0
-    ) + 20;
+  const gridTemplate = activeResize
+    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
+    : visibleColumns
+        .map((col, idx) =>
+          idx === 0
+            ? `minmax(${Math.max(160, columnWidths.name)}px, 1fr)`
+            : `${columnWidths[col]}px`
+        )
+        .join(" ");
+
+  const baseMinWidth =
+    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
+
+  const containerMinWidth = activeResize
+    ? Math.max(baseMinWidth, activeResize.lockScrollWidth)
+    : baseMinWidth;
 
   if (error) {
     return (
@@ -320,9 +416,10 @@ export const FileList: React.FC<FileListProps> = ({
       onContextMenu={handleBlankContextMenu}
       className="flex-1 min-h-0 overflow-auto bg-[var(--bg-surface)] relative outline-none"
     >
-      <div style={{ minWidth: `${totalMinWidth}px`, width: "100%" }}>
+      <div style={{ minWidth: `${containerMinWidth}px`, width: "100%" }}>
         {/* Sticky Column Header */}
         <div
+          ref={headerRowRef}
           style={{ gridTemplateColumns: gridTemplate }}
           onDoubleClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => {
@@ -337,6 +434,7 @@ export const FileList: React.FC<FileListProps> = ({
             return (
               <div
                 key={col}
+                data-col={col}
                 className="relative flex items-center h-full pr-2 min-w-0 group"
               >
                 <button
@@ -353,12 +451,22 @@ export const FileList: React.FC<FileListProps> = ({
                   {renderSortIcon(col)}
                 </button>
                 <div
+                  onClick={(e) => e.stopPropagation()}
                   onMouseDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
-                    startResize(col, e.clientX);
+                    startResize(col, e.clientX, e.currentTarget.parentElement);
                   }}
-                  className="absolute right-0 top-1.5 bottom-1.5 w-1.5 cursor-col-resize hover:bg-[var(--accent)]/60 rounded"
-                />
+                  className="group/resizer absolute right-0 top-0 bottom-0 w-2.5 cursor-col-resize flex items-center justify-end pr-[1px] z-10"
+                >
+                  <span
+                    className={`w-[3px] h-4 rounded-full transition-colors ${
+                      activeResize?.col === col
+                        ? "bg-[var(--accent)]"
+                        : "bg-transparent group-hover/resizer:bg-[var(--accent)]/65"
+                    }`}
+                  />
+                </div>
               </div>
             );
           })}

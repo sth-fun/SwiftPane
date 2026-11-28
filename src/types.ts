@@ -5,6 +5,24 @@ export type LocaleCode = "en";
 export type SortField = "name" | "created" | "modified" | "file_type" | "size";
 export type SortDirection = "asc" | "desc";
 export type ColumnKey = "name" | "created" | "modified" | "file_type" | "size";
+export type SettingsTab = "general" | "appearance" | "toolbar" | "shortcuts" | "about";
+export type ToolbarDisplayMode = "icons" | "icons-labels";
+export type ToolbarActionId =
+  | "new-folder"
+  | "new-file"
+  | "cut"
+  | "copy"
+  | "paste"
+  | "rename"
+  | "delete"
+  | "copy-to-other"
+  | "move-to-other"
+  | "preview"
+  | "copy-path"
+  | "open-terminal"
+  | "toggle-hidden"
+  | "properties";
+export type ToolbarItem = ToolbarActionId | "separator";
 
 export const VIRTUAL_HOME = "swiftpane://home";
 export const VIRTUAL_RECYCLE_BIN = "swiftpane://recycle-bin";

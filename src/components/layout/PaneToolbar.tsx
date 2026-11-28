@@ -1,0 +1,496 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowRightLeft,
+  ClipboardCopy,
+  ClipboardPaste,
+  Copy,
+  Edit3,
+  Eye,
+  EyeOff,
+  FilePlus,
+  FolderPlus,
+  Info,
+  MoreHorizontal,
+  MoveRight,
+  Scissors,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { getDictionary } from "../../i18n";
+import {
+  deleteSelectedPaths,
+  performPaste,
+  refreshBothPanes,
+  transferToOtherPane,
+} from "../../lib/fileActions";
+import { api } from "../../lib/tauri";
+import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
+import { useAppStore } from "../../stores/useAppStore";
+import {
+  VIRTUAL_HOME,
+  VIRTUAL_RECYCLE_BIN,
+  type PaneId,
+  type ToolbarActionId,
+  type ToolbarItem,
+} from "../../types";
+
+export const ToolbarActionIcon: React.FC<{
+  id: ToolbarActionId;
+  showHidden?: boolean;
+  className?: string;
+}> = ({ id, showHidden = false, className = "w-3.5 h-3.5 shrink-0" }) => {
+  switch (id) {
+    case "new-folder":
+      return <FolderPlus className={className} />;
+    case "new-file":
+      return <FilePlus className={className} />;
+    case "cut":
+      return <Scissors className={className} />;
+    case "copy":
+      return <Copy className={className} />;
+    case "paste":
+      return <ClipboardPaste className={className} />;
+    case "rename":
+      return <Edit3 className={className} />;
+    case "delete":
+      return <Trash2 className={className} />;
+    case "copy-to-other":
+      return <ArrowRightLeft className={className} />;
+    case "move-to-other":
+      return <MoveRight className={className} />;
+    case "preview":
+      return <Eye className={className} />;
+    case "copy-path":
+      return <ClipboardCopy className={className} />;
+    case "open-terminal":
+      return <Terminal className={className} />;
+    case "toggle-hidden":
+      return showHidden ? <Eye className={className} /> : <EyeOff className={className} />;
+    case "properties":
+      return <Info className={className} />;
+  }
+};
+
+interface PaneToolbarProps {
+  paneId: PaneId;
+  cwd: string;
+  onRequestNewFolder: () => void;
+  onRequestNewFile: () => void;
+  onRequestPermanentDelete: (paths: string[]) => void;
+  onCustomizeToolbar: () => void;
+}
+
+function normalizeOverflowItems(items: ToolbarItem[]): ToolbarItem[] {
+  const cleaned: ToolbarItem[] = [];
+  for (const item of items) {
+    if (item === "separator") {
+      if (cleaned.length === 0 || cleaned[cleaned.length - 1] === "separator") {
+        continue;
+      }
+      cleaned.push(item);
+    } else if (TOOLBAR_ACTION_MAP[item]) {
+      cleaned.push(item);
+    }
+  }
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1] === "separator") {
+    cleaned.pop();
+  }
+  return cleaned;
+}
+
+export const PaneToolbar: React.FC<PaneToolbarProps> = ({
+  paneId,
+  cwd,
+  onRequestNewFolder,
+  onRequestNewFile,
+  onRequestPermanentDelete,
+  onCustomizeToolbar,
+}) => {
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
+
+  const toolbarDisplayMode = useAppStore((s) => s.toolbarDisplayMode);
+  const toolbarItems = useAppStore((s) => s.toolbarItems);
+  const showHidden = useAppStore((s) => s.showHidden);
+  const isDualPane = useAppStore((s) => s.isDualPane);
+  const runtime = useAppStore((s) => s.paneRuntime[paneId]);
+
+  const otherPane: PaneId = paneId === "left" ? "right" : "left";
+  const otherTabs = useAppStore((s) => s.tabs[otherPane]);
+  const otherActiveTabId = useAppStore((s) => s.activeTabId[otherPane]);
+
+  const setActivePane = useAppStore((s) => s.setActivePane);
+  const setRenamingPath = useAppStore((s) => s.setRenamingPath);
+  const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
+  const setShowHidden = useAppStore((s) => s.setShowHidden);
+  const setToolbarEnabled = useAppStore((s) => s.setToolbarEnabled);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const overflowMenuRef = useRef<HTMLDivElement>(null);
+  const barMenuRef = useRef<HTMLDivElement>(null);
+
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [overflowPos, setOverflowPos] = useState<{ top: number; right: number } | null>(null);
+  const [barMenuPos, setBarMenuPos] = useState<{ x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    setContainerWidth(Math.floor(el.clientWidth));
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setContainerWidth(Math.floor(entry.contentRect.width));
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!overflowPos && !barMenuPos) return;
+    const closeAll = () => {
+      setOverflowPos(null);
+      setBarMenuPos(null);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        overflowMenuRef.current?.contains(target) ||
+        moreBtnRef.current?.contains(target) ||
+        barMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeAll();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeAll();
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", closeAll);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", closeAll);
+    };
+  }, [overflowPos, barMenuPos]);
+
+  const safeItems = useMemo<ToolbarItem[]>(() => {
+    if (!Array.isArray(toolbarItems)) return [];
+    return toolbarItems.filter(
+      (item): item is ToolbarItem => item === "separator" || Boolean(TOOLBAR_ACTION_MAP[item])
+    );
+  }, [toolbarItems]);
+
+  const selectedEntries = useMemo(() => {
+    if (runtime.selectedPaths.length === 0) return [];
+    const set = new Set(runtime.selectedPaths);
+    return runtime.entries.filter((e) => set.has(e.path));
+  }, [runtime.entries, runtime.selectedPaths]);
+
+  const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
+  const otherTab = otherTabs.find((tb) => tb.id === otherActiveTabId) ?? otherTabs[0];
+  const canTransferOther =
+    isDualPane &&
+    Boolean(otherTab) &&
+    otherTab.path !== VIRTUAL_HOME &&
+    otherTab.path !== VIRTUAL_RECYCLE_BIN;
+
+  const isActionDisabled = (meta: ToolbarActionMeta): boolean => {
+    if (meta.requiresSelection && runtime.selectedPaths.length === 0) return true;
+    if (meta.requiresSingleSelection && selectedEntries.length !== 1) return true;
+    if (meta.requiresSingleFile && (!single || single.isDir)) return true;
+    if (meta.requiresDualPane && !canTransferOther) return true;
+    return false;
+  };
+
+  const estimateItemWidth = (item: ToolbarItem): number => {
+    if (item === "separator") return 11;
+    if (toolbarDisplayMode === "icons") return 30;
+    const meta = TOOLBAR_ACTION_MAP[item];
+    const label = t.toolbarActions[meta.labelKey];
+    return Math.max(76, Math.ceil(label.length * 6.4 + 34));
+  };
+
+  const { visibleItems, overflowItems } = useMemo(() => {
+    if (safeItems.length === 0 || containerWidth <= 0) {
+      return { visibleItems: safeItems, overflowItems: [] as ToolbarItem[] };
+    }
+    const available = Math.max(0, containerWidth - 16);
+    const total = safeItems.reduce((sum, item) => sum + estimateItemWidth(item), 0);
+    if (total <= available) {
+      return { visibleItems: safeItems, overflowItems: [] as ToolbarItem[] };
+    }
+
+    const budget = Math.max(0, available - 34);
+    let cutoff = 0;
+    let used = 0;
+    for (let i = 0; i < safeItems.length; i++) {
+      const w = estimateItemWidth(safeItems[i]);
+      if (used + w > budget) break;
+      used += w;
+      cutoff = i + 1;
+    }
+
+    const rawVisible = safeItems.slice(0, cutoff);
+    while (rawVisible.length > 0 && rawVisible[rawVisible.length - 1] === "separator") {
+      rawVisible.pop();
+    }
+    const cleanedOverflow = normalizeOverflowItems(safeItems.slice(cutoff));
+    return {
+      visibleItems: cleanedOverflow.length === 0 ? safeItems : rawVisible,
+      overflowItems: cleanedOverflow,
+    };
+  }, [safeItems, containerWidth, toolbarDisplayMode, t]);
+
+  const executeAction = async (id: ToolbarActionId, shiftKey = false) => {
+    setActivePane(paneId);
+    setOverflowPos(null);
+    try {
+      switch (id) {
+        case "new-folder":
+          onRequestNewFolder();
+          break;
+        case "new-file":
+          onRequestNewFile();
+          break;
+        case "cut":
+          if (runtime.selectedPaths.length > 0) {
+            await api.clipboardSetFiles(runtime.selectedPaths, true);
+            showToast(`Cut ${runtime.selectedPaths.length} item(s)`);
+          }
+          break;
+        case "copy":
+          if (runtime.selectedPaths.length > 0) {
+            await api.clipboardSetFiles(runtime.selectedPaths, false);
+            showToast(`Copied ${runtime.selectedPaths.length} item(s)`);
+          }
+          break;
+        case "paste":
+          await performPaste(single?.isDir ? single.path : cwd);
+          break;
+        case "rename":
+          if (single) {
+            setRenamingPath({ paneId, path: single.path });
+          }
+          break;
+        case "delete":
+          if (runtime.selectedPaths.length > 0) {
+            if (shiftKey) {
+              onRequestPermanentDelete(runtime.selectedPaths);
+            } else {
+              await deleteSelectedPaths(runtime.selectedPaths, false);
+            }
+          }
+          break;
+        case "copy-to-other":
+          await transferToOtherPane(paneId, "copy");
+          break;
+        case "move-to-other":
+          await transferToOtherPane(paneId, "move");
+          break;
+        case "preview":
+          if (single && !single.isDir) {
+            setPreviewTarget({ paneId, entry: single });
+          }
+          break;
+        case "copy-path": {
+          const targets = runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
+          await api.clipboardCopyText(targets.join("\n"));
+          showToast("Path copied to clipboard");
+          break;
+        }
+        case "open-terminal":
+          await api.openInTerminal(single?.isDir ? single.path : cwd);
+          break;
+        case "toggle-hidden":
+          setShowHidden(!showHidden);
+          break;
+        case "properties":
+          await api.showProperties(single ? single.path : cwd);
+          await refreshBothPanes();
+          break;
+      }
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  };
+
+  const openOverflowMenu = () => {
+    setBarMenuPos(null);
+    if (overflowPos) {
+      setOverflowPos(null);
+      return;
+    }
+    const rect = moreBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setOverflowPos({
+      top: Math.min(rect.bottom + 4, window.innerHeight - 240),
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+  };
+
+  const onBarContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOverflowPos(null);
+    setBarMenuPos({
+      x: Math.min(e.clientX, window.innerWidth - 196),
+      y: Math.min(e.clientY, window.innerHeight - 92),
+    });
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onContextMenu={onBarContextMenu}
+      className="h-[32px] px-2 flex items-center gap-0.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] shrink-0 select-none overflow-hidden"
+    >
+      {visibleItems.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => onCustomizeToolbar()}
+          className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          {t.toolbarActions.customizeToolbar}
+        </button>
+      ) : (
+        <div className="flex items-center gap-0.5 min-w-0 flex-1 overflow-hidden">
+          {visibleItems.map((item, idx) => {
+            if (item === "separator") {
+              return (
+                <div
+                  key={`sep-${idx}`}
+                  className="w-[1px] h-3.5 bg-[var(--border-strong)] mx-1 shrink-0"
+                />
+              );
+            }
+            const meta = TOOLBAR_ACTION_MAP[item];
+            if (!meta) return null;
+            const disabled = isActionDisabled(meta);
+            const label = t.toolbarActions[meta.labelKey];
+            const tooltip = meta.shortcut ? `${label} (${meta.shortcut})` : label;
+            const isToggled = meta.id === "toggle-hidden" && showHidden;
+
+            return (
+              <button
+                key={`${meta.id}-${idx}`}
+                type="button"
+                disabled={disabled}
+                title={tooltip}
+                onClick={(e) => void executeAction(meta.id, e.shiftKey)}
+                className={`h-[24px] rounded-[5px] flex items-center justify-center gap-1.5 text-[11.5px] whitespace-nowrap shrink-0 transition-colors ${
+                  toolbarDisplayMode === "icons-labels" ? "px-2" : "w-[28px]"
+                } ${
+                  isToggled
+                    ? "bg-[var(--bg-active)] text-[var(--accent)] font-medium"
+                    : meta.danger
+                    ? "text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-[var(--danger)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                } disabled:opacity-35 disabled:pointer-events-none`}
+              >
+                <ToolbarActionIcon id={meta.id} showHidden={showHidden} />
+                {toolbarDisplayMode === "icons-labels" && <span>{label}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {overflowItems.length > 0 && (
+        <button
+          ref={moreBtnRef}
+          type="button"
+          title={t.toolbarActions.moreActions}
+          onClick={openOverflowMenu}
+          className={`w-[28px] h-[24px] rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
+            overflowPos
+              ? "bg-[var(--bg-active)] text-[var(--text-primary)]"
+              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <MoreHorizontal className="w-3.5 h-3.5" />
+        </button>
+      )}
+
+      {overflowPos && overflowItems.length > 0 && (
+        <div
+          ref={overflowMenuRef}
+          style={{ top: overflowPos.top, right: overflowPos.right }}
+          className="fixed z-50 w-[220px] py-1.5 rounded-lg bg-[var(--bg-menu)] backdrop-blur-xl border border-[var(--border-strong)] shadow-[var(--shadow-menu)] select-none"
+        >
+          {overflowItems.map((item, idx) => {
+            if (item === "separator") {
+              return <div key={`ov-sep-${idx}`} className="my-1 border-t border-[var(--border-subtle)]" />;
+            }
+            const meta = TOOLBAR_ACTION_MAP[item];
+            if (!meta) return null;
+            const disabled = isActionDisabled(meta);
+            const label = t.toolbarActions[meta.labelKey];
+            const isToggled = meta.id === "toggle-hidden" && showHidden;
+
+            return (
+              <button
+                key={`ov-${meta.id}-${idx}`}
+                type="button"
+                disabled={disabled}
+                onClick={(e) => void executeAction(meta.id, e.shiftKey)}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-[12.5px] transition-colors ${
+                  meta.danger
+                    ? "text-[var(--danger)] hover:bg-red-500/10"
+                    : isToggled
+                    ? "text-[var(--accent)] hover:bg-[var(--bg-hover)] font-medium"
+                    : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                } disabled:opacity-40 disabled:pointer-events-none`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ToolbarActionIcon id={meta.id} showHidden={showHidden} />
+                  <span>{label}</span>
+                </span>
+                {meta.shortcut && (
+                  <span className="text-[11px] text-[var(--text-muted)] ml-3">{meta.shortcut}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {barMenuPos && (
+        <div
+          ref={barMenuRef}
+          style={{ left: barMenuPos.x, top: barMenuPos.y }}
+          className="fixed z-50 w-[188px] py-1.5 rounded-lg bg-[var(--bg-menu)] backdrop-blur-xl border border-[var(--border-strong)] shadow-[var(--shadow-menu)] select-none"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setBarMenuPos(null);
+              onCustomizeToolbar();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{t.toolbarActions.customizeToolbar}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBarMenuPos(null);
+              setToolbarEnabled(false);
+              showToast(t.settings.toolbarHiddenToast);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span>{t.toolbarActions.hideToolbar}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
