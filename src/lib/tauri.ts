@@ -9,6 +9,7 @@ import type {
   PaneId,
   PreviewData,
   RecycleBinEntry,
+  TerminalProfile,
   WslDistro,
 } from "../types";
 
@@ -38,7 +39,9 @@ export const api = {
     invoke<string>("create_file", { parent, name }),
 
   openItem: (path: string) => invoke<void>("open_item", { path }),
-  openInTerminal: (dir: string) => invoke<void>("open_in_terminal", { dir }),
+  getAvailableTerminals: () => invoke<TerminalProfile[]>("get_available_terminals"),
+  openInTerminal: (dir: string, profile?: string) =>
+    invoke<void>("open_in_terminal", { dir, profile }),
   showProperties: (path: string) => invoke<void>("show_properties", { path }),
 
   clipboardSetFiles: (paths: string[], isCut: boolean) =>

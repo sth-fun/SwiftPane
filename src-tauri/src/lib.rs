@@ -301,6 +301,7 @@ pub fn run() {
             fs_ops::create_folder,
             fs_ops::create_file,
             fs_ops::open_item,
+            fs_ops::get_available_terminals,
             fs_ops::open_in_terminal,
             fs_ops::show_properties,
             clipboard::clipboard_set_files,

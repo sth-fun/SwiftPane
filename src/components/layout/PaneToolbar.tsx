@@ -125,6 +125,8 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
   const setShowHidden = useAppStore((s) => s.setShowHidden);
   const setToolbarEnabled = useAppStore((s) => s.setToolbarEnabled);
+  const defaultTerminal = useAppStore((s) => s.defaultTerminal);
+  const availableTerminals = useAppStore((s) => s.availableTerminals);
   const showToast = useAppStore((s) => s.showToast);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -199,6 +201,9 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     Boolean(otherTab) &&
     otherTab.path !== VIRTUAL_HOME &&
     otherTab.path !== VIRTUAL_RECYCLE_BIN;
+  const activeTerminalLabel =
+    availableTerminals.find((item) => item.id === defaultTerminal)?.label ??
+    "Windows PowerShell";
 
   const isActionDisabled = (meta: ToolbarActionMeta): boolean => {
     if (meta.requiresSelection && runtime.selectedPaths.length === 0) return true;
@@ -305,7 +310,10 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
           break;
         }
         case "open-terminal":
-          await api.openInTerminal(single?.isDir ? single.path : cwd);
+          await api.openInTerminal(
+            single?.isDir ? single.path : cwd,
+            defaultTerminal
+          );
           break;
         case "toggle-hidden":
           setShowHidden(!showHidden);
@@ -373,7 +381,12 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
             if (!meta) return null;
             const disabled = isActionDisabled(meta);
             const label = t.toolbarActions[meta.labelKey];
-            const tooltip = meta.shortcut ? `${label} (${meta.shortcut})` : label;
+            const tooltip =
+              meta.id === "open-terminal"
+                ? `${label} (${activeTerminalLabel})`
+                : meta.shortcut
+                ? `${label} (${meta.shortcut})`
+                : label;
             const isToggled = meta.id === "toggle-hidden" && showHidden;
 
             return (

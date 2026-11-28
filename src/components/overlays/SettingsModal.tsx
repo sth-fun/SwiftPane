@@ -125,6 +125,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const setRecentLimit = useAppStore((s) => s.setRecentLimit);
   const recentPaths = useAppStore((s) => s.recentPaths);
   const clearRecentPaths = useAppStore((s) => s.clearRecentPaths);
+  const defaultTerminal = useAppStore((s) => s.defaultTerminal);
+  const setDefaultTerminal = useAppStore((s) => s.setDefaultTerminal);
+  const availableTerminals = useAppStore((s) => s.availableTerminals);
+  const loadAvailableTerminals = useAppStore((s) => s.loadAvailableTerminals);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const setMinimizeToTray = useAppStore((s) => s.setMinimizeToTray);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
@@ -137,8 +141,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
+      void loadAvailableTerminals();
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, loadAvailableTerminals]);
 
   useEffect(() => {
     setHotkeyDraft(globalShortcut);
@@ -482,6 +487,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+
+                <div className="flex items-center justify-between px-3.5 py-2.5 gap-3 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
+                  <div>
+                    <div className="text-[13px] text-[var(--text-primary)]">
+                      {t.settings.defaultTerminal}
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">
+                      {t.settings.defaultTerminalHint}
+                    </div>
+                  </div>
+                  <select
+                    value={
+                      availableTerminals.some((item) => item.id === defaultTerminal)
+                        ? defaultTerminal
+                        : "powershell"
+                    }
+                    onChange={(e) => setDefaultTerminal(e.target.value)}
+                    className="h-7 max-w-[240px] px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                  >
+                    {availableTerminals.map((term) => (
+                      <option key={term.id} value={term.id}>
+                        {term.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <ToggleRow

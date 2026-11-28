@@ -54,6 +54,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const unpinFolder = useAppStore((s) => s.unpinFolder);
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
   const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
+  const defaultTerminal = useAppStore((s) => s.defaultTerminal);
+  const availableTerminals = useAppStore((s) => s.availableTerminals);
   const showToast = useAppStore((s) => s.showToast);
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -105,6 +107,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     single?.isDir &&
       isPathPinned(single.path, knownFolders, hiddenKnownIds, customPinned)
   );
+  const activeTerminalLabel = availableTerminals.find(
+    (item) => item.id === defaultTerminal
+  )?.label;
+  const openTerminalLabel = activeTerminalLabel
+    ? `${t.contextMenu.openTerminalIn} ${activeTerminalLabel}`
+    : t.contextMenu.openTerminal;
 
   const closeAndRun = (fn: () => void | Promise<void>) => {
     setContextMenu(null);
@@ -255,10 +263,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       <MenuItem
         icon={<Terminal className="w-3.5 h-3.5" />}
-        label={t.contextMenu.openTerminal}
+        label={openTerminalLabel}
         onClick={() =>
           closeAndRun(() =>
-            api.openInTerminal(single?.isDir ? single.path : cwd)
+            api.openInTerminal(
+              single?.isDir ? single.path : cwd,
+              defaultTerminal
+            )
           )
         }
       />

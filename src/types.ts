@@ -90,6 +90,12 @@ export interface WslDistro {
   path: string;
 }
 
+export interface TerminalProfile {
+  id: string;
+  label: string;
+  kind: "powershell" | "pwsh" | "cmd" | "wsl";
+}
+
 export interface NetworkEntry {
   name: string;
   path: string;

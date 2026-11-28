@@ -40,11 +40,17 @@ import {
   type SortDirection,
   type SortField,
   type TabState,
+  type TerminalProfile,
   type ThemeMode,
   type ToolbarDisplayMode,
   type ToolbarItem,
   type WslDistro,
 } from "../types";
+
+const FALLBACK_TERMINALS: TerminalProfile[] = [
+  { id: "powershell", label: "Windows PowerShell", kind: "powershell" },
+  { id: "cmd", label: "Command Prompt (CMD)", kind: "cmd" },
+];
 
 function makeTab(
   path: string,
@@ -222,6 +228,7 @@ interface AppState {
   doubleClickBlankToGoUp: boolean;
   minimizeToTray: boolean;
   globalShortcut: string;
+  defaultTerminal: string;
   visibleColumns: ColumnKey[];
   columnWidths: Record<ColumnKey, number>;
   dateFormat: DateFormatMode;
@@ -247,6 +254,7 @@ interface AppState {
   drives: DriveInfo[];
   wslDistros: WslDistro[];
   networkEntries: NetworkEntry[];
+  availableTerminals: TerminalProfile[];
   paneRuntime: Record<PaneId, PaneRuntime>;
   previewTarget: { paneId: PaneId; entry: FileEntry } | null;
   contextMenu: ContextMenuTarget | null;
@@ -267,6 +275,8 @@ interface AppState {
   setDoubleClickBlankToGoUp: (val: boolean) => void;
   setMinimizeToTray: (val: boolean) => void;
   setGlobalShortcut: (shortcut: string) => Promise<void>;
+  setDefaultTerminal: (terminalId: string) => void;
+  loadAvailableTerminals: () => Promise<void>;
   setToolbarEnabled: (enabled: boolean) => void;
   setToolbarDisplayMode: (mode: ToolbarDisplayMode) => void;
   setToolbarItems: (items: ToolbarItem[]) => void;
@@ -338,6 +348,7 @@ export const useAppStore = create<AppState>()(
       doubleClickBlankToGoUp: true,
       minimizeToTray: true,
       globalShortcut: "Alt+E",
+      defaultTerminal: "powershell",
       visibleColumns: DEFAULT_VISIBLE_COLUMNS,
       columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
       dateFormat: "standard",
@@ -368,6 +379,7 @@ export const useAppStore = create<AppState>()(
       drives: [],
       wslDistros: [],
       networkEntries: [],
+      availableTerminals: FALLBACK_TERMINALS,
       paneRuntime: {
         left: emptyRuntime(),
         right: emptyRuntime(),
@@ -421,6 +433,17 @@ export const useAppStore = create<AppState>()(
       setGlobalShortcut: async (globalShortcut) => {
         await api.setGlobalShortcut(globalShortcut);
         set({ globalShortcut });
+      },
+      setDefaultTerminal: (defaultTerminal) => set({ defaultTerminal }),
+      loadAvailableTerminals: async () => {
+        try {
+          const list = await api.getAvailableTerminals();
+          if (Array.isArray(list) && list.length > 0) {
+            set({ availableTerminals: list });
+          }
+        } catch {
+          // ignore
+        }
       },
       setToolbarEnabled: (toolbarEnabled) => set({ toolbarEnabled }),
       setToolbarDisplayMode: (toolbarDisplayMode) => set({ toolbarDisplayMode }),
@@ -569,6 +592,7 @@ export const useAppStore = create<AppState>()(
         void api.getWslDistros().then((wslDistros) => set({ wslDistros })).catch(() => {});
         void api.getDrives().then((drives) => set({ drives })).catch(() => {});
         void api.getNetworkLocations().then((networkEntries) => set({ networkEntries })).catch(() => {});
+        void get().loadAvailableTerminals();
 
         void get().refreshPane("left");
         void get().refreshPane("right");
@@ -1092,6 +1116,7 @@ export const useAppStore = create<AppState>()(
         doubleClickBlankToGoUp: state.doubleClickBlankToGoUp,
         minimizeToTray: state.minimizeToTray,
         globalShortcut: state.globalShortcut,
+        defaultTerminal: state.defaultTerminal,
         visibleColumns: state.visibleColumns,
         columnWidths: state.columnWidths,
         dateFormat: state.dateFormat,
@@ -1128,9 +1153,15 @@ export const useAppStore = create<AppState>()(
               (id): id is string => typeof id === "string"
             )
           : [];
+        const defaultTerminal =
+          typeof persisted.defaultTerminal === "string" &&
+          persisted.defaultTerminal.trim()
+            ? persisted.defaultTerminal
+            : currentState.defaultTerminal;
         return {
           ...currentState,
           ...persisted,
+          defaultTerminal,
           hiddenKnownIds,
           visibleColumns: sanitizeVisibleColumns(
             persisted.visibleColumns ?? currentState.visibleColumns

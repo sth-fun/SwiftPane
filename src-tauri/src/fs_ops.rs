@@ -1,7 +1,9 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::win_util::{create_shell_item, run_sta, to_wide};
+use serde::Serialize;
 use std::fs::File;
 use std::path::Path;
+use std::process::Command;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
@@ -176,33 +178,214 @@ pub async fn open_item(path: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalProfile {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+}
+
+fn is_in_path(exe: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .any(|dir| {
+            dir.join(exe)
+                .symlink_metadata()
+                .map(|m| !m.is_dir())
+                .unwrap_or(false)
+        })
+}
+
+fn parse_wsl_unc_path(path: &str) -> Option<(String, String)> {
+    const PREFIXES: [&str; 2] = [r"\\wsl.localhost\", r"\\wsl$\"];
+    let rest = PREFIXES.iter().find_map(|prefix| {
+        let head = path.get(..prefix.len())?;
+        if head.eq_ignore_ascii_case(prefix) {
+            Some(&path[prefix.len()..])
+        } else {
+            None
+        }
+    })?;
+
+    let mut segments = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+    let distro = segments.next()?.to_string();
+    let sub: Vec<&str> = segments.collect();
+    let linux_dir = if sub.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", sub.join("/"))
+    };
+    Some((distro, linux_dir))
+}
+
+fn is_internal_wsl_distro(name: &str) -> bool {
+    name.eq_ignore_ascii_case("docker-desktop")
+        || name.eq_ignore_ascii_case("docker-desktop-data")
+}
+
+fn resolve_wsl_cd_target(clean_dir: &str, target_distro: &str) -> Option<String> {
+    if let Some((path_distro, linux_dir)) = parse_wsl_unc_path(clean_dir) {
+        if path_distro.eq_ignore_ascii_case(target_distro) {
+            Some(linux_dir)
+        } else {
+            None
+        }
+    } else if clean_dir.starts_with(r"\\") {
+        None
+    } else {
+        Some(clean_dir.to_string())
+    }
+}
+
+fn get_available_terminals_sync() -> Vec<TerminalProfile> {
+    let mut list = vec![TerminalProfile {
+        id: "powershell".into(),
+        label: "Windows PowerShell".into(),
+        kind: "powershell".into(),
+    }];
+    if is_in_path("pwsh.exe") {
+        list.push(TerminalProfile {
+            id: "pwsh".into(),
+            label: "PowerShell 7 (pwsh)".into(),
+            kind: "pwsh".into(),
+        });
+    }
+    list.push(TerminalProfile {
+        id: "cmd".into(),
+        label: "Command Prompt (CMD)".into(),
+        kind: "cmd".into(),
+    });
+    if is_in_path("wsl.exe") {
+        let mut distros = crate::drives::get_wsl_distros_sync();
+        distros.retain(|d| !is_internal_wsl_distro(&d.name));
+        distros.sort_by_key(|a| a.name.to_ascii_lowercase());
+        for d in distros {
+            list.push(TerminalProfile {
+                id: format!("wsl:{}", d.name),
+                label: format!("WSL: {}", d.name),
+                kind: "wsl".into(),
+            });
+        }
+    }
+    list
+}
+
 #[tauri::command]
-pub async fn open_in_terminal(dir: String) -> Result<(), String> {
+pub async fn get_available_terminals() -> Vec<TerminalProfile> {
+    tokio::task::spawn_blocking(get_available_terminals_sync)
+        .await
+        .unwrap_or_default()
+}
+
+fn spawn_cmd_in_dir(clean: &str) -> Result<(), String> {
+    if clean.starts_with(r"\\") {
+        if Command::new("wt.exe")
+            .args(["--", "cmd.exe", "/K", "pushd", clean])
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+        Command::new("cmd.exe")
+            .args(["/K", "pushd", clean])
+            .spawn()
+            .map_err(|e| format!("Failed to open Command Prompt: {}", e))?;
+        return Ok(());
+    }
+
+    if Command::new("wt.exe")
+        .args(["-d", clean, "--", "cmd.exe"])
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    Command::new("cmd.exe")
+        .current_dir(clean)
+        .args(["/K"])
+        .spawn()
+        .map_err(|e| format!("Failed to open Command Prompt: {}", e))?;
+    Ok(())
+}
+
+fn spawn_pwsh_in_dir(clean: &str) -> bool {
+    if !is_in_path("pwsh.exe") {
+        return false;
+    }
+    if Command::new("wt.exe")
+        .args(["-d", clean, "--", "pwsh.exe"])
+        .spawn()
+        .is_ok()
+    {
+        return true;
+    }
+    Command::new("pwsh.exe")
+        .args(["-NoExit", "-WorkingDirectory", clean])
+        .spawn()
+        .is_ok()
+}
+
+fn spawn_powershell_in_dir(clean: &str) -> Result<(), String> {
+    if Command::new("wt.exe")
+        .args(["-d", clean, "--", "powershell.exe"])
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    if Command::new("powershell.exe")
+        .args([
+            "-NoExit",
+            "-Command",
+            &format!("Set-Location -LiteralPath '{}'", clean.replace('\'', "''")),
+        ])
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    spawn_cmd_in_dir(clean)
+}
+
+fn spawn_wsl_in_dir(clean: &str, distro: &str) -> bool {
+    let cd_target = resolve_wsl_cd_target(clean, distro);
+    let mut wsl_args = vec!["-d", distro];
+    if let Some(ref target) = cd_target {
+        wsl_args.push("--cd");
+        wsl_args.push(target);
+    }
+
+    let mut wt_args = vec!["--", "wsl.exe"];
+    wt_args.extend(wsl_args.iter().copied());
+    if Command::new("wt.exe").args(&wt_args).spawn().is_ok() {
+        return true;
+    }
+    Command::new("wsl.exe").args(&wsl_args).spawn().is_ok()
+}
+
+#[tauri::command]
+pub async fn open_in_terminal(dir: String, profile: Option<String>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let clean = normalize_dir_path(&dir);
-        if std::process::Command::new("wt.exe")
-            .args(["-d", &clean, "pwsh.exe"])
-            .spawn()
-            .is_ok()
-        {
-            return Ok(());
+        let selected = profile.as_deref().unwrap_or("powershell");
+
+        if let Some(distro) = selected.strip_prefix("wsl:") {
+            if spawn_wsl_in_dir(&clean, distro) {
+                return Ok(());
+            }
+        } else if selected == "pwsh" {
+            if spawn_pwsh_in_dir(&clean) {
+                return Ok(());
+            }
+        } else if selected == "cmd" {
+            return spawn_cmd_in_dir(&clean);
         }
-        if std::process::Command::new("pwsh.exe")
-            .args(["-NoExit", "-WorkingDirectory", &clean])
-            .spawn()
-            .is_ok()
-        {
-            return Ok(());
-        }
-        std::process::Command::new("powershell.exe")
-            .args([
-                "-NoExit",
-                "-Command",
-                &format!("Set-Location -LiteralPath '{}'", clean.replace('\'', "''")),
-            ])
-            .spawn()
-            .map_err(|e| format!("Failed to open terminal: {}", e))?;
-        Ok(())
+
+        spawn_powershell_in_dir(&clean)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -232,4 +415,52 @@ pub async fn show_properties(path: String) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_internal_wsl_distro, parse_wsl_unc_path, resolve_wsl_cd_target};
+
+    #[test]
+    fn parse_wsl_unc_path_cases() {
+        assert_eq!(
+            parse_wsl_unc_path(r"\\wsl.localhost\Ubuntu\home\user\project"),
+            Some(("Ubuntu".to_string(), "/home/user/project".to_string()))
+        );
+        assert_eq!(
+            parse_wsl_unc_path(r"\\wsl$\Debian"),
+            Some(("Debian".to_string(), "/".to_string()))
+        );
+        assert_eq!(
+            parse_wsl_unc_path(r"\\WSL.LOCALHOST\Ubuntu-22.04\var\log\"),
+            Some(("Ubuntu-22.04".to_string(), "/var/log".to_string()))
+        );
+        assert_eq!(parse_wsl_unc_path(r"D:\Projects\foo"), None);
+        assert_eq!(parse_wsl_unc_path(r"\\server\share\dir"), None);
+        assert_eq!(parse_wsl_unc_path(r"\\wsl.localhost\"), None);
+    }
+
+    #[test]
+    fn wsl_helper_cases() {
+        assert!(is_internal_wsl_distro("docker-desktop"));
+        assert!(is_internal_wsl_distro("Docker-Desktop-Data"));
+        assert!(!is_internal_wsl_distro("Ubuntu-24.04"));
+
+        assert_eq!(
+            resolve_wsl_cd_target(r"\\wsl.localhost\Ubuntu\home\me", "ubuntu"),
+            Some("/home/me".to_string())
+        );
+        assert_eq!(
+            resolve_wsl_cd_target(r"\\wsl.localhost\Debian\etc", "Ubuntu"),
+            None
+        );
+        assert_eq!(
+            resolve_wsl_cd_target(r"D:\Projects\SwiftPane", "Ubuntu"),
+            Some(r"D:\Projects\SwiftPane".to_string())
+        );
+        assert_eq!(
+            resolve_wsl_cd_target(r"\\fileserver\share\docs", "Ubuntu"),
+            None
+        );
+    }
 }
