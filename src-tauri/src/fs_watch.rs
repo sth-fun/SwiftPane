@@ -35,6 +35,7 @@ pub struct WatchManager {
 fn normalize_watch_key(path: &str) -> String {
     path.trim()
         .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
         .to_ascii_lowercase()
 }
 
@@ -127,6 +128,7 @@ impl WatchManager {
                         .is_some_and(|e| e.session_id == session_id)
                     {
                         guard.dir_watchers.remove(&dir_key_clone);
+                        guard.pane_to_dir.retain(|_, v| v != &dir_key_clone);
                     }
                 }
             };
@@ -185,6 +187,7 @@ impl WatchManager {
                                 guard
                                     .dir_watchers
                                     .get(&dir_key_clone)
+                                    .filter(|e| e.session_id == session_id)
                                     .map(|e| e.panes.iter().cloned().collect())
                             })
                             .unwrap_or_default();
@@ -200,6 +203,7 @@ impl WatchManager {
                     }
                 }
             }
+            cleanup_session();
         });
     }
 
@@ -258,8 +262,13 @@ mod tests {
     #[test]
     fn watch_key_and_prefix_matching() {
         assert_eq!(normalize_watch_key(r"D:\Projects\"), r"d:\projects");
+        assert_eq!(normalize_watch_key("F:/Sub/"), r"f:\sub");
         assert_eq!(normalize_watch_key(r"F:\"), "f:");
         assert!(dir_matches_prefix("f:", &normalize_watch_key(r"F:\")));
+        assert!(dir_matches_prefix(
+            &normalize_watch_key("F:/Sub/Nested"),
+            &normalize_watch_key(r"F:\Sub\")
+        ));
         assert!(dir_matches_prefix(
             &normalize_watch_key(r"F:\Guitar\Tabs"),
             &normalize_watch_key(r"F:\")
