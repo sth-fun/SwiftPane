@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { AppBrandIcon } from "../icons/AppBrandIcon";
 
 interface TitleBarProps {
   onOpenSettings: () => void;
@@ -87,17 +88,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
         data-tauri-drag-region
         className="flex items-center gap-2 pointer-events-none"
       >
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0">
-          <defs>
-            <linearGradient id="sp-brand" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#0EA5E9" />
-              <stop offset="100%" stopColor="#0067C0" />
-            </linearGradient>
-          </defs>
-          <rect x="2" y="2" width="20" height="20" rx="5" fill="url(#sp-brand)" />
-          <rect x="5" y="6" width="6.2" height="12" rx="1.6" fill="#FFFFFF" fillOpacity="0.95" />
-          <rect x="12.8" y="6" width="6.2" height="12" rx="1.6" fill="#E0F2FE" fillOpacity="0.9" />
-        </svg>
+        <AppBrandIcon className="w-4 h-4 shrink-0" />
         <span className="text-[12.5px] font-semibold tracking-tight text-[var(--text-primary)]">
           {t.app.name}
         </span>

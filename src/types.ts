@@ -181,3 +181,10 @@ export interface FolderViewPrefs {
   sortDirection?: SortDirection;
   updatedAt: number;
 }
+
+export interface AppInfo {
+  version: string;
+  tauriVersion: string;
+  arch: string;
+  os: string;
+}

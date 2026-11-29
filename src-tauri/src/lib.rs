@@ -12,6 +12,7 @@ mod win_util;
 
 use fs_watch::WatchManager;
 use icons::IconCache;
+use models::AppInfo;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
 use std::io::Read;
@@ -153,6 +154,24 @@ fn set_global_shortcut(
         *guard = trimmed;
     }
     Ok(())
+}
+
+fn format_arch_label(arch: &str) -> String {
+    match arch {
+        "x86_64" => "x64".to_string(),
+        "aarch64" => "ARM64".to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[tauri::command]
+fn get_app_info() -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        tauri_version: tauri::VERSION.to_string(),
+        arch: format_arch_label(std::env::consts::ARCH),
+        os: "Windows".to_string(),
+    }
 }
 
 #[tauri::command]
@@ -352,6 +371,7 @@ pub fn run() {
             fs_ops::create_folder,
             fs_ops::create_file,
             fs_ops::open_item,
+            fs_ops::open_external_url,
             fs_ops::open_with,
             fs_ops::get_available_terminals,
             fs_ops::open_in_terminal,
@@ -369,6 +389,7 @@ pub fn run() {
             fs_watch::watch_directory,
             set_minimize_to_tray,
             set_global_shortcut,
+            get_app_info,
             reveal_main_window,
             quit_app,
         ])
@@ -378,7 +399,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_response, mime_for_path, parse_query_params};
+    use super::{build_response, format_arch_label, mime_for_path, parse_query_params};
 
     #[test]
     fn parse_query_params_decodes_and_ignores_malformed_pairs() {
@@ -420,5 +441,12 @@ mod tests {
         assert_eq!(err.headers()["x-content-type-options"], "nosniff");
         assert!(!err.headers().contains_key("content-type"));
         assert!(!err.headers().contains_key("cache-control"));
+    }
+
+    #[test]
+    fn format_arch_label_cases() {
+        assert_eq!(format_arch_label("x86_64"), "x64");
+        assert_eq!(format_arch_label("aarch64"), "ARM64");
+        assert_eq!(format_arch_label("x86"), "x86");
     }
 }

@@ -108,3 +108,12 @@ pub enum PreviewData {
         file_type: String,
     },
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: String,
+    pub tauri_version: String,
+    pub arch: String,
+    pub os: String,
+}

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AppInfo,
   ClipboardState,
   DirectoryListing,
   DriveInfo,
@@ -42,6 +43,7 @@ export const api = {
     invoke<string>("create_file", { parent, name }),
 
   openItem: (path: string) => invoke<void>("open_item", { path }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   openWith: (path: string) => invoke<void>("open_with", { path }),
   getAvailableTerminals: () => invoke<TerminalProfile[]>("get_available_terminals"),
   openInTerminal: (dir: string, profile?: string) =>
@@ -73,6 +75,7 @@ export const api = {
     invoke<void>("set_minimize_to_tray", { enabled }),
   setGlobalShortcut: (shortcut: string) =>
     invoke<void>("set_global_shortcut", { shortcut }),
+  getAppInfo: () => invoke<AppInfo>("get_app_info"),
   revealMainWindow: () => invoke<void>("reveal_main_window"),
   quitApp: () => invoke<void>("quit_app"),
 };

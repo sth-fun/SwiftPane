@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
-use windows::core::{HRESULT, PCWSTR};
+use windows::core::{w, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::UI::Shell::{
     SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION,
@@ -332,6 +332,54 @@ fn has_control_chars(s: &str) -> bool {
     s.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
 }
 
+fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || has_control_chars(trimmed) || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err("Invalid external URL".to_string());
+    }
+    let Some(prefix) = trimmed.get(..8) else {
+        return Err("Only https:// URLs are allowed".to_string());
+    };
+    if !prefix.eq_ignore_ascii_case("https://") {
+        return Err("Only https:// URLs are allowed".to_string());
+    }
+    let rest = &trimmed[8..];
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.contains('\\') || host.starts_with('.') {
+        return Err("External URL must include a valid host".to_string());
+    }
+    Ok(format!("https://{}", rest))
+}
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    let validated = validate_external_url(&url)?;
+    tokio::task::spawn_blocking(move || {
+        run_sta(move || unsafe {
+            let target = to_wide(&validated);
+            let mut exec_info = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                hwnd: HWND::default(),
+                lpVerb: w!("open"),
+                lpFile: PCWSTR(target.as_ptr()),
+                lpParameters: PCWSTR::null(),
+                lpDirectory: PCWSTR::null(),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            if let Err(e) = ShellExecuteExW(&mut exec_info) {
+                if e.code() != HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Err(format!("Failed to open '{}': {}", validated, e.message()));
+                }
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn can_use_wt(arg: &str) -> bool {
     !has_control_chars(arg) && !arg.contains(';') && !arg.contains('"')
 }
@@ -516,7 +564,7 @@ pub async fn filter_directories(paths: Vec<String>) -> Vec<String> {
 mod tests {
     use super::{
         can_use_wt, has_control_chars, is_internal_wsl_distro, is_safe_cmd_inline_path,
-        parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
+        parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name, validate_external_url,
     };
 
     #[test]
@@ -599,6 +647,32 @@ mod tests {
             "a&b", "a|b", "a<b", "a>b", "a^b", "%TEMP%", "a(b)", "a!b", "a;b", "a\"b", "a\nb",
         ] {
             assert!(!is_safe_cmd_inline_path(bad), "expected unsafe: {}", bad);
+        }
+    }
+
+    #[test]
+    fn validate_external_url_cases() {
+        assert_eq!(
+            validate_external_url("  https://github.com/sth-fun/SwiftPane  ").unwrap(),
+            "https://github.com/sth-fun/SwiftPane"
+        );
+        assert_eq!(
+            validate_external_url("HTTPS://github.com/sth-fun/SwiftPane/releases").unwrap(),
+            "https://github.com/sth-fun/SwiftPane/releases"
+        );
+        for bad in [
+            "",
+            "   ",
+            "http://github.com/sth-fun/SwiftPane",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            r"C:\Windows\System32\calc.exe",
+            "https://",
+            "https:///path-only",
+            "https://bad host/path",
+            "https://github.com/a\ncmd",
+        ] {
+            assert!(validate_external_url(bad).is_err(), "expected err: {}", bad);
         }
     }
 }

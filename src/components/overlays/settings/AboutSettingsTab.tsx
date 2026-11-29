@@ -1,57 +1,235 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Check, Copy, ExternalLink } from "lucide-react";
 import { getDictionary } from "../../../i18n";
+import { api } from "../../../lib/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
+import type { AppInfo } from "../../../types";
+import { AppBrandIcon } from "../../icons/AppBrandIcon";
+
+const FALLBACK_APP_INFO: AppInfo = {
+  version: "0.1.0",
+  tauriVersion: "2",
+  arch: "x64",
+  os: "Windows",
+};
+
+const OPEN_SOURCE_CREDITS = [
+  "Tauri",
+  "Rust",
+  "windows-rs",
+  "React",
+  "TypeScript",
+  "Zustand",
+  "TanStack Virtual",
+  "Tailwind CSS",
+  "Lucide",
+  "marked",
+  "encoding_rs",
+  "notify",
+];
+
+export function formatSystemInfo(info: AppInfo): string {
+  return [
+    `SwiftPane v${info.version}`,
+    `Platform: ${info.os} (${info.arch})`,
+    `Runtime: Tauri ${info.tauriVersion} · Rust · WebView2`,
+  ].join("\n");
+}
 
 export const AboutSettingsTab: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
+  const [info, setInfo] = useState<AppInfo>(FALLBACK_APP_INFO);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getAppInfo()
+      .then((res) => {
+        if (active && res) setInfo(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyInfo = async () => {
+    try {
+      await api.clipboardCopyText(formatSystemInfo(info));
+      useAppStore.getState().showToast(t.toasts.systemInfoCopied, "info");
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch (err) {
+      useAppStore.getState().showToast(String(err), "error");
+    }
+  };
+
+  const handleOpenLink = async (url: string) => {
+    try {
+      await api.openExternalUrl(url);
+    } catch (err) {
+      useAppStore.getState().showToast(String(err), "error");
+    }
+  };
+
+  const resources = [
+    {
+      label: t.settings.linkRepo,
+      hint: t.settings.linkRepoHint,
+      url: "https://github.com/sth-fun/SwiftPane",
+    },
+    {
+      label: t.settings.linkReleases,
+      hint: t.settings.linkReleasesHint,
+      url: "https://github.com/sth-fun/SwiftPane/releases",
+    },
+    {
+      label: t.settings.linkIssues,
+      hint: t.settings.linkIssuesHint,
+      url: "https://github.com/sth-fun/SwiftPane/issues/new",
+    },
+    {
+      label: t.settings.linkLicense,
+      hint: t.settings.linkLicenseHint,
+      url: "https://github.com/sth-fun/SwiftPane/blob/main/LICENSE",
+    },
+  ];
+
+  const metadataRows = [
+    {
+      label: t.settings.versionLabel,
+      value: `v${info.version}`,
+      mono: true,
+    },
+    {
+      label: t.settings.architectureLabel,
+      value: `${info.os} (${info.arch})`,
+      mono: false,
+    },
+    {
+      label: t.settings.runtimeLabel,
+      value: `Tauri ${info.tauriVersion} · Rust · WebView2`,
+      mono: false,
+    },
+    {
+      label: t.settings.licenseLabel,
+      value: t.settings.licenseValue,
+      mono: false,
+    },
+  ];
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-4 p-4 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
-        <svg viewBox="0 0 24 24" className="w-12 h-12 shrink-0">
-          <defs>
-            <linearGradient id="sp-about-brand" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#0EA5E9" />
-              <stop offset="100%" stopColor="#0067C0" />
-            </linearGradient>
-          </defs>
-          <rect x="2" y="2" width="20" height="20" rx="5" fill="url(#sp-about-brand)" />
-          <rect x="5" y="6" width="6.2" height="12" rx="1.6" fill="#FFFFFF" fillOpacity="0.95" />
-          <rect x="12.8" y="6" width="6.2" height="12" rx="1.6" fill="#E0F2FE" fillOpacity="0.9" />
-        </svg>
-        <div>
-          <div className="text-[16px] font-semibold text-[var(--text-primary)]">
-            {t.app.name}
-          </div>
-          <div className="text-[12.5px] text-[var(--text-secondary)]">
-            {t.app.tagline}
+      {/* 1. Brand Header Card */}
+      <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <AppBrandIcon className="w-12 h-12 shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {t.app.name}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium mono-font bg-[var(--accent-soft)] text-[var(--accent)]">
+                v{info.version}
+              </span>
+            </div>
+            <div className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+              {t.app.tagline}
+            </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void handleCopyInfo()}
+          className="shrink-0 h-8 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[12px] font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors"
+        >
+          {copied ? (
+            <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+          ) : (
+            <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+          )}
+          <span>{copied ? t.settings.copied : t.settings.copySystemInfo}</span>
+        </button>
       </div>
 
+      {/* 2. Version & Environment Table */}
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)] text-[12.5px]">
-        <div className="flex items-center justify-between px-3.5 py-2.5">
-          <span className="text-[var(--text-secondary)]">{t.settings.versionLabel}</span>
-          <span className="font-medium mono-font">v0.1.0</span>
-        </div>
-        <div className="flex items-center justify-between px-3.5 py-2.5">
-          <span className="text-[var(--text-secondary)]">{t.settings.stackLabel}</span>
-          <span className="font-medium">Rust · Tauri 2 · Win32 · React 19</span>
-        </div>
+        {metadataRows.map((row) => (
+          <div key={row.label} className="flex items-center justify-between px-3.5 py-2.5">
+            <span className="text-[var(--text-secondary)]">{row.label}</span>
+            <span
+              className={`font-medium text-[var(--text-primary)] ${
+                row.mono ? "mono-font" : ""
+              }`}
+            >
+              {row.value}
+            </span>
+          </div>
+        ))}
       </div>
 
+      {/* 3. Resources & Support Links */}
       <div className="space-y-2">
         <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {t.settings.highlightsTitle}
+          {t.settings.linksTitle}
         </div>
-        <ul className="text-[12.5px] text-[var(--text-secondary)] space-y-1.5 list-disc pl-5">
-          <li>Win32 FindFirstFileExW directory scanning with Date Created support</li>
-          <li>Virtualized file list & zero-I/O shell icon cache</li>
-          <li>Isolated instant context menu + Shift+Right-click Windows Shell menu</li>
-          <li>Native IFileOperation, Windows Clipboard sync, and OLE external drag-out</li>
-          <li>Spacebar Quick Preview with automatic UTF-8 / UTF-16 / GB18030 detection</li>
-        </ul>
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {resources.map((item) => (
+            <button
+              key={item.url}
+              type="button"
+              onClick={() => void handleOpenLink(item.url)}
+              className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  {item.label}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-muted)] truncate">
+                  {item.hint}
+                </div>
+              </div>
+              <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4. Open-Source Credits */}
+      <div className="space-y-2">
+        <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          {t.settings.creditsTitle}
+        </div>
+        <p className="text-[12px] text-[var(--text-secondary)]">{t.settings.creditsDesc}</p>
+        <div className="flex flex-wrap gap-1.5">
+          {OPEN_SOURCE_CREDITS.map((dep) => (
+            <span
+              key={dep}
+              className="px-2 py-0.5 rounded-md text-[11.5px] bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+            >
+              {dep}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* 5. Legal Footer */}
+      <div className="pt-1 text-center text-[11.5px] text-[var(--text-muted)]">
+        {t.settings.copyright}
       </div>
     </div>
   );
