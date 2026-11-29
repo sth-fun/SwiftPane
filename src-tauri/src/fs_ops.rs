@@ -1,7 +1,8 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::win_util::{create_shell_item, run_file_operation, run_sta, to_wide};
 use serde::Serialize;
-use std::fs::File;
+use std::fs::OpenOptions;
+use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -97,12 +98,26 @@ pub async fn rename_item(path: String, new_name: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+fn validate_entry_name(name: &str, kind: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{} name cannot be empty", kind));
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err(format!("Invalid {} name", kind.to_ascii_lowercase()));
+    }
+    if trimmed.chars().any(|c| matches!(c, '\\' | '/' | ':' | '\0')) {
+        return Err(format!("{} name cannot contain path separators", kind));
+    }
+    if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+        return Err(format!("{} name cannot end with a dot or space", kind));
+    }
+    Ok(trimmed.to_string())
+}
+
 #[tauri::command]
 pub async fn create_folder(parent: String, name: String) -> Result<String, String> {
-    let trimmed = name.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("Folder name cannot be empty".to_string());
-    }
+    let trimmed = validate_entry_name(&name, "Folder")?;
     tokio::task::spawn_blocking(move || {
         let base = normalize_dir_path(&parent);
         let target = Path::new(&base).join(&trimmed);
@@ -115,17 +130,21 @@ pub async fn create_folder(parent: String, name: String) -> Result<String, Strin
 
 #[tauri::command]
 pub async fn create_file(parent: String, name: String) -> Result<String, String> {
-    let trimmed = name.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("File name cannot be empty".to_string());
-    }
+    let trimmed = validate_entry_name(&name, "File")?;
     tokio::task::spawn_blocking(move || {
         let base = normalize_dir_path(&parent);
         let target = Path::new(&base).join(&trimmed);
-        if target.exists() {
-            return Err("A file with that name already exists".to_string());
-        }
-        File::create(&target).map_err(|e| format!("Create file failed: {}", e))?;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| {
+                if e.kind() == ErrorKind::AlreadyExists {
+                    "A file with that name already exists".to_string()
+                } else {
+                    format!("Create file failed: {}", e)
+                }
+            })?;
         Ok(target.to_string_lossy().into_owned())
     })
     .await
@@ -481,7 +500,9 @@ pub async fn show_properties(path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_internal_wsl_distro, parse_wsl_unc_path, resolve_wsl_cd_target};
+    use super::{
+        is_internal_wsl_distro, parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
+    };
 
     #[test]
     fn parse_wsl_unc_path_cases() {
@@ -524,5 +545,22 @@ mod tests {
             resolve_wsl_cd_target(r"\\fileserver\share\docs", "Ubuntu"),
             None
         );
+    }
+
+    #[test]
+    fn validate_entry_name_cases() {
+        assert_eq!(
+            validate_entry_name("  notes.txt  ", "File").unwrap(),
+            "notes.txt"
+        );
+        assert_eq!(validate_entry_name(".gitignore", "File").unwrap(), ".gitignore");
+        assert!(validate_entry_name("   ", "Folder").is_err());
+        assert!(validate_entry_name(".", "File").is_err());
+        assert!(validate_entry_name("..", "Folder").is_err());
+        assert!(validate_entry_name(r"a\b", "Folder").is_err());
+        assert!(validate_entry_name("a/b", "File").is_err());
+        assert!(validate_entry_name("D:foo", "File").is_err());
+        assert!(validate_entry_name("bad\0name", "File").is_err());
+        assert!(validate_entry_name("trailing.", "File").is_err());
     }
 }
