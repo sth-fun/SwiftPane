@@ -1,0 +1,180 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DirectoryListing, FileEntry } from "../types";
+import { VIRTUAL_HOME } from "../types";
+
+const mockedApi = vi.hoisted(() => ({
+  getKnownFolders: vi.fn(async () => []),
+  getDrives: vi.fn(async () => []),
+  getWslDistros: vi.fn(async () => []),
+  getNetworkLocations: vi.fn(async () => []),
+  resolveEnvPath: vi.fn(async (input: string) => input),
+  scanDirectory: vi.fn(
+    async (path: string): Promise<DirectoryListing> => ({
+      path,
+      entries: [],
+      totalCount: 0,
+      totalSize: 0,
+    })
+  ),
+  watchDirectory: vi.fn(async () => undefined),
+  setMinimizeToTray: vi.fn(async () => undefined),
+  setGlobalShortcut: vi.fn(async () => undefined),
+}));
+
+vi.mock("../lib/tauri", () => ({
+  api: mockedApi,
+}));
+
+import { makeTab } from "./storeHelpers";
+import { mergePersistedState, sanitizePaneTabs, useAppStore } from "./useAppStore";
+
+function makeEntry(name: string, path: string): FileEntry {
+  return {
+    name,
+    path,
+    isDir: false,
+    isHidden: false,
+    isSystem: false,
+    size: 42,
+    createdMs: 1,
+    modifiedMs: 2,
+    accessedMs: 3,
+    extension: "txt",
+    fileType: "Text Document",
+    attributes: 0,
+    syncStatus: "",
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+const INITIAL_SNAPSHOT = useAppStore.getState();
+
+describe("useAppStore", () => {
+  beforeEach(() => {
+    useAppStore.setState(INITIAL_SNAPSHOT, true);
+    vi.clearAllMocks();
+  });
+
+  it("sanitizes persisted tabs and validates mergePersistedState boundaries", () => {
+    const fallback = [makeTab(VIRTUAL_HOME)];
+    expect(sanitizePaneTabs(null, fallback)).toBe(fallback);
+    const cleaned = sanitizePaneTabs(
+      [
+        { id: "", path: "C:\\bad" },
+        {
+          id: "t1",
+          path: "D:\\Work",
+          history: ["D:\\Work", 123],
+          historyIndex: 99,
+          sortField: "bogus",
+          sortDirection: "desc",
+        },
+      ],
+      fallback
+    );
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0]).toMatchObject({
+      id: "t1",
+      path: "D:\\Work",
+      title: "Work",
+      history: ["D:\\Work"],
+      historyIndex: 0,
+      sortField: "name",
+      sortDirection: "desc",
+    });
+
+    const merged = mergePersistedState(
+      {
+        isDualPane: false,
+        activePane: "right",
+        splitRatio: 9,
+        recentLimit: -5,
+        toolbarItems: ["copy", "separator", "not-real-action"],
+        tabs: {
+          left: [{ id: "tab-l", path: "C:\\Docs", history: ["C:\\Docs"], historyIndex: 0 }],
+          right: "corrupted",
+        },
+        activeTabId: { left: "missing-id", right: "missing-id" },
+      },
+      useAppStore.getState()
+    );
+    expect(merged.activePane).toBe("left");
+    expect(merged.splitRatio).toBe(0.78);
+    expect(merged.recentLimit).toBe(1);
+    expect(merged.toolbarItems).toEqual(["copy", "separator"]);
+    expect(merged.activeTabId.left).toBe("tab-l");
+    expect(merged.tabs.right).toHaveLength(1);
+  });
+
+  it("forces activePane to left when disabling dual pane", () => {
+    useAppStore.setState({ isDualPane: true, activePane: "right" });
+    useAppStore.getState().setIsDualPane(false);
+    expect(useAppStore.getState().isDualPane).toBe(false);
+    expect(useAppStore.getState().activePane).toBe("left");
+  });
+
+  it("discards stale scanDirectory responses during rapid navigation", async () => {
+    const slow = deferred<DirectoryListing>();
+    const fast = deferred<DirectoryListing>();
+    mockedApi.scanDirectory
+      .mockReturnValueOnce(slow.promise)
+      .mockReturnValueOnce(fast.promise);
+
+    const pSlow = useAppStore.getState().navigatePane("left", "D:\\Slow", true);
+    const pFast = useAppStore.getState().navigatePane("left", "D:\\Fast", true);
+
+    const fastEntry = makeEntry("fast.txt", "D:\\Fast\\fast.txt");
+    const slowEntry = makeEntry("slow.txt", "D:\\Slow\\slow.txt");
+
+    fast.resolve({ path: "D:\\Fast", entries: [fastEntry], totalCount: 1, totalSize: 42 });
+    await pFast;
+
+    slow.resolve({ path: "D:\\Slow", entries: [slowEntry], totalCount: 1, totalSize: 42 });
+    await pSlow;
+
+    const state = useAppStore.getState();
+    expect(state.getActiveTab("left").path).toBe("D:\\Fast");
+    expect(state.paneRuntime.left.entries).toEqual([fastEntry]);
+    expect(state.paneRuntime.left.loading).toBe(false);
+  });
+
+  it("does not rescan when closing a background tab", async () => {
+    await useAppStore.getState().openNewTab("left", "D:\\TabOne", true);
+    const tabOneId = useAppStore.getState().activeTabId.left;
+    await useAppStore.getState().openNewTab("left", "D:\\TabTwo", true);
+    const tabTwoId = useAppStore.getState().activeTabId.left;
+
+    vi.clearAllMocks();
+    useAppStore.getState().closeTab("left", tabOneId);
+
+    expect(mockedApi.scanDirectory).not.toHaveBeenCalled();
+    expect(useAppStore.getState().activeTabId.left).toBe(tabTwoId);
+    expect(useAppStore.getState().tabs.left.some((t) => t.id === tabOneId)).toBe(false);
+  });
+
+  it("remaps open tabs and clears matching previewTarget on folder rename", () => {
+    const renamedTab = makeTab("D:\\Projects\\OldName\\docs");
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, left: [renamedTab] },
+      activeTabId: { ...s.activeTabId, left: renamedTab.id },
+      previewTarget: {
+        paneId: "left",
+        entry: makeEntry("readme.md", "D:\\Projects\\OldName\\readme.md"),
+      },
+    }));
+
+    useAppStore.getState().remapRenamedPath("D:\\Projects\\OldName", "NewName");
+
+    const updated = useAppStore.getState();
+    expect(updated.getActiveTab("left").path).toBe("D:\\Projects\\NewName\\docs");
+    expect(updated.getActiveTab("left").history).toEqual(["D:\\Projects\\NewName\\docs"]);
+    expect(updated.previewTarget).toBeNull();
+  });
+});
