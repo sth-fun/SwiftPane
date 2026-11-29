@@ -68,6 +68,8 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     let targetPath = rawPath.trim();
     if (!targetPath) return;
 
+    const seq = ++paneScanSeq[pane];
+
     if (!targetPath.startsWith("swiftpane://")) {
       if (targetPath.includes("%")) {
         try {
@@ -75,6 +77,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         } catch {
           // ignore
         }
+        if (paneScanSeq[pane] !== seq) return;
       }
       targetPath = targetPath.replace(/\//g, "\\");
       if (/^[A-Za-z]:$/.test(targetPath)) {
@@ -82,7 +85,6 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       }
     }
 
-    const seq = ++paneScanSeq[pane];
     const state = get();
     const currentTab = state.getActiveTab(pane);
 
@@ -124,12 +126,13 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           ? touchFolderPref(s.folderPrefs, targetPath)
           : s.folderPrefs;
 
+      const targetKey = normalizeFolderKey(targetPath);
       const nextRecent =
         isRealDir && s.recentEnabled
           ? [
               targetPath,
               ...s.recentPaths.filter(
-                (p) => p.toLowerCase() !== targetPath.toLowerCase()
+                (p) => normalizeFolderKey(p) !== targetKey
               ),
             ].slice(0, s.recentLimit)
           : s.recentPaths;
@@ -209,7 +212,6 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
   refreshPane: async (pane) => {
     const tab = get().getActiveTab(pane);
     if (!tab) return;
-    const prevSelected = get().paneRuntime[pane].selectedPaths;
     if (tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) {
       void get().refreshDrives();
       return;
@@ -233,20 +235,27 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         at: Date.now(),
       };
       const existingSet = new Set(listing.entries.map((e) => e.path));
-      const preserved = prevSelected.filter((p) => existingSet.has(p));
-      set((s) => ({
-        paneRuntime: {
-          ...s.paneRuntime,
-          [pane]: {
-            entries: listing.entries,
-            loading: false,
-            error: null,
-            selectedPaths: preserved,
-            anchorPath: preserved[0] ?? null,
-            focusedPath: preserved[0] ?? s.paneRuntime[pane].focusedPath,
+      set((s) => {
+        const prevRuntime = s.paneRuntime[pane];
+        const preserved = prevRuntime.selectedPaths.filter((p) => existingSet.has(p));
+        const prevFocused = prevRuntime.focusedPath;
+        const nextFocused =
+          preserved[0] ??
+          (prevFocused && existingSet.has(prevFocused) ? prevFocused : null);
+        return {
+          paneRuntime: {
+            ...s.paneRuntime,
+            [pane]: {
+              entries: listing.entries,
+              loading: false,
+              error: null,
+              selectedPaths: preserved,
+              anchorPath: preserved[0] ?? null,
+              focusedPath: nextFocused,
+            },
           },
-        },
-      }));
+        };
+      });
     } catch (err) {
       if (paneScanSeq[pane] !== seq) return;
       set((s) => ({
@@ -334,8 +343,9 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     }
     const idx = list.findIndex((t) => t.id === tabId);
     const nextList = list.filter((t) => t.id !== tabId);
+    const wasActive = state.activeTabId[pane] === tabId;
     let nextActiveId = state.activeTabId[pane];
-    if (nextActiveId === tabId) {
+    if (wasActive) {
       const fallback = nextList[Math.max(0, idx - 1)] ?? nextList[0];
       nextActiveId = fallback.id;
     }
@@ -343,15 +353,24 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       tabs: { ...s.tabs, [pane]: nextList },
       activeTabId: { ...s.activeTabId, [pane]: nextActiveId },
     }));
-    const activeTab = nextList.find((t) => t.id === nextActiveId);
-    if (activeTab) {
-      void get().navigatePane(pane, activeTab.path, false);
+    if (wasActive) {
+      const activeTab = nextList.find((t) => t.id === nextActiveId);
+      if (activeTab) {
+        void get().navigatePane(pane, activeTab.path, false);
+      }
     }
   },
 
   switchTab: async (pane, tabId) => {
-    const tab = get().tabs[pane].find((t) => t.id === tabId);
+    const state = get();
+    const tab = state.tabs[pane].find((t) => t.id === tabId);
     if (!tab) return;
+    if (state.activeTabId[pane] === tabId) {
+      if (state.activePane !== pane) {
+        set({ activePane: pane });
+      }
+      return;
+    }
     set((s) => ({
       activePane: pane,
       activeTabId: { ...s.activeTabId, [pane]: tabId },

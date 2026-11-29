@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getDictionary } from "../../i18n";
-import { findKnownFolderByPath } from "../../lib/folderPrefs";
+import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
@@ -144,6 +144,8 @@ export const Sidebar: React.FC = () => {
     }
   };
 
+  const activePathKey = normalizeFolderKey(activePath);
+
   return (
     <aside
       style={{ width: `${sidebarWidth}px` }}
@@ -193,7 +195,7 @@ export const Sidebar: React.FC = () => {
                   key={kf.id}
                   label={knownLabel(kf.id, kf.name)}
                   icon={<KnownFolderFluentIcon id={kf.id} className="w-[17px] h-[17px]" />}
-                  active={activePath.toLowerCase() === kf.path.toLowerCase()}
+                  active={activePathKey === normalizeFolderKey(kf.path)}
                   onClick={() => navigateActive(kf.path)}
                   onMiddleClick={() => openInNewTabActive(kf.path)}
                   onContextMenu={(e) =>
@@ -207,7 +209,7 @@ export const Sidebar: React.FC = () => {
                 key={cp.id}
                 label={cp.name}
                 icon={<CustomPinFolderIcon className="w-[17px] h-[17px]" />}
-                active={activePath.toLowerCase() === cp.path.toLowerCase()}
+                active={activePathKey === normalizeFolderKey(cp.path)}
                 onClick={() => navigateActive(cp.path)}
                 onMiddleClick={() => openInNewTabActive(cp.path)}
                 onContextMenu={(e) =>
@@ -382,7 +384,7 @@ export const Sidebar: React.FC = () => {
                           <FolderFluentIcon className="w-[17px] h-[17px]" />
                         )
                       }
-                      active={activePath.toLowerCase() === rp.toLowerCase()}
+                      active={activePathKey === normalizeFolderKey(rp)}
                       onClick={() => navigateActive(rp)}
                       onMiddleClick={() => openInNewTabActive(rp)}
                       onContextMenu={(e) =>

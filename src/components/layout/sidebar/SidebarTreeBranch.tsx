@@ -43,7 +43,7 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
   const lastAppliedRevRef = useRef(fsRevision);
   const lastShowHiddenRef = useRef(showHidden);
 
-  const isSelected = activePath.toLowerCase() === path.toLowerCase();
+  const isSelected = normalizeFolderKey(activePath) === normalizeFolderKey(path);
 
   const fetchChildren = useCallback(
     async (showLoadingSpinner: boolean) => {

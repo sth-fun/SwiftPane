@@ -1,8 +1,42 @@
 import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath, getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
-import { joinChildPath, remapPathRecords } from "../storeHelpers";
+import type { PaneId, TabState } from "../../types";
+import { joinChildPath, remapPathRecords, replacePathPrefix } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
+
+function remapOpenTabs(
+  tabs: Record<PaneId, TabState[]>,
+  mappings: Array<{ oldKey: string; newPath: string }>
+): Record<PaneId, TabState[]> {
+  const remapPath = (raw: string): string => {
+    for (const m of mappings) {
+      const candidate = replacePathPrefix(raw, m.oldKey, m.newPath);
+      if (candidate !== null) return candidate;
+    }
+    return raw;
+  };
+  const nextTabs = { ...tabs };
+  for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+    nextTabs[paneKey] = nextTabs[paneKey].map((tab) => {
+      const mappedPath = remapPath(tab.path);
+      const mappedHistory = tab.history.map(remapPath);
+      if (
+        mappedPath === tab.path &&
+        mappedHistory.every((h, idx) => h === tab.history[idx])
+      ) {
+        return tab;
+      }
+      return {
+        ...tab,
+        path: mappedPath,
+        title: getTabTitle(mappedPath),
+        history: mappedHistory,
+      };
+    });
+  }
+  return nextTabs;
+}
 
 let drivesRefreshInFlight: Promise<void> | null = null;
 
@@ -50,12 +84,12 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
         recentPaths: s.recentPaths.slice(0, clamped),
       };
     }),
-  removeRecentPath: (path) =>
+  removeRecentPath: (path) => {
+    const key = normalizeFolderKey(path);
     set((s) => ({
-      recentPaths: s.recentPaths.filter(
-        (p) => p.toLowerCase() !== path.toLowerCase()
-      ),
-    })),
+      recentPaths: s.recentPaths.filter((p) => normalizeFolderKey(p) !== key),
+    }));
+  },
   clearRecentPaths: () => set({ recentPaths: [] }),
 
   loadSystemSidebar: async () => {
@@ -207,14 +241,23 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
         (m): m is { oldKey: string; newPath: string } => m !== null
       );
     if (mappings.length === 0) return;
-    set((s) =>
-      remapPathRecords(
-        s.recentPaths,
-        s.customPinned,
-        s.folderPrefs,
-        mappings
-      )
-    );
+    set((s) => {
+      const previewMoved =
+        s.previewTarget &&
+        mappings.some(
+          (m) => replacePathPrefix(s.previewTarget!.entry.path, m.oldKey, m.newPath) !== null
+        );
+      return {
+        ...remapPathRecords(
+          s.recentPaths,
+          s.customPinned,
+          s.folderPrefs,
+          mappings
+        ),
+        tabs: remapOpenTabs(s.tabs, mappings),
+        previewTarget: previewMoved ? null : s.previewTarget,
+      };
+    });
   },
 
   remapRenamedPath: (oldPath, newName) => {
@@ -222,10 +265,16 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
     const parent = getParentPath(oldPath);
     if (!oldKey || !parent || !newName) return;
     const newPath = joinChildPath(parent, newName);
-    set((s) =>
-      remapPathRecords(s.recentPaths, s.customPinned, s.folderPrefs, [
-        { oldKey, newPath, renamedTitle: newName },
-      ])
-    );
+    const mappings = [{ oldKey, newPath, renamedTitle: newName }];
+    set((s) => {
+      const previewRenamed =
+        s.previewTarget &&
+        replacePathPrefix(s.previewTarget.entry.path, oldKey, newPath) !== null;
+      return {
+        ...remapPathRecords(s.recentPaths, s.customPinned, s.folderPrefs, mappings),
+        tabs: remapOpenTabs(s.tabs, mappings),
+        previewTarget: previewRenamed ? null : s.previewTarget,
+      };
+    });
   },
 });
