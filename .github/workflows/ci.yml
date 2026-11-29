@@ -18,6 +18,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   frontend:
@@ -43,13 +45,20 @@ jobs:
       - name: Typecheck & build frontend
         run: npm run build
 
-  rust:
-    name: Rust (Fmt, Clippy & Test)
+  windows:
+    name: Windows (Rust & Release Check)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Exclude workspace from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, (Join-Path $env:USERPROFILE ".cargo") -ErrorAction SilentlyContinue
+          } catch {}
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -61,6 +70,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
+          shared-key: windows-amd64
 
       - name: Prepare frontend dist placeholder for Tauri context
         shell: pwsh
@@ -77,39 +87,23 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-  tauri-release-check:
-    name: Tauri Windows Release Check
-    needs: [frontend, rust]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
+      - name: Setup Node.js for Release check
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/setup-node@v6
         with:
           node-version: "24"
           cache: "npm"
 
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "src-tauri -> target"
-
-      - name: Install dependencies
+      - name: Install dependencies for Release check
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: npm ci
 
       - name: Build Tauri executable (no bundle)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: npm run tauri build -- --no-bundle
 
       - name: Verify release executable output
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           if (-not (Test-Path 'src-tauri/target/release/swift-pane.exe')) {
