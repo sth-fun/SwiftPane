@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -46,6 +46,7 @@ interface PaneProps {
   onCustomizeColumns: () => void;
   focusAddressSignal: number;
   focusFilterSignal: number;
+  refreshSignal: number;
 }
 
 export const Pane: React.FC<PaneProps> = ({
@@ -58,6 +59,7 @@ export const Pane: React.FC<PaneProps> = ({
   onCustomizeColumns,
   focusAddressSignal,
   focusFilterSignal,
+  refreshSignal,
 }) => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
@@ -92,6 +94,7 @@ export const Pane: React.FC<PaneProps> = ({
   const [refreshPulse, setRefreshPulse] = useState(false);
   const [refreshSpinKey, setRefreshSpinKey] = useState(0);
   const refreshPulseTimerRef = useRef<number | null>(null);
+  const lastRefreshSignalRef = useRef(0);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
 
@@ -103,7 +106,7 @@ export const Pane: React.FC<PaneProps> = ({
     };
   }, []);
 
-  const triggerRefreshFeedback = () => {
+  const triggerRefreshFeedback = useCallback(() => {
     setRefreshSpinKey((k) => k + 1);
     setRefreshPulse(true);
     if (refreshPulseTimerRef.current !== null) {
@@ -113,7 +116,22 @@ export const Pane: React.FC<PaneProps> = ({
       refreshPulseTimerRef.current = null;
       setRefreshPulse(false);
     }, 450);
-  };
+  }, []);
+
+  const handleRefresh = useCallback(() => {
+    triggerRefreshFeedback();
+    notifyFsChanged(currentTab.path);
+    void refreshPane(paneId);
+  }, [currentTab.path, notifyFsChanged, paneId, refreshPane, triggerRefreshFeedback]);
+
+  useEffect(() => {
+    if (refreshSignal > lastRefreshSignalRef.current) {
+      lastRefreshSignalRef.current = refreshSignal;
+      if (isFocused) {
+        handleRefresh();
+      }
+    }
+  }, [refreshSignal, isFocused, handleRefresh]);
 
   useEffect(() => {
     setPathDraft(currentTab.path);
@@ -284,11 +302,7 @@ export const Pane: React.FC<PaneProps> = ({
           <button
             type="button"
             title={t.toolbar.refresh}
-            onClick={() => {
-              triggerRefreshFeedback();
-              notifyFsChanged(currentTab.path);
-              void refreshPane(paneId);
-            }}
+            onClick={handleRefresh}
             className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] active:scale-90 transition-transform"
           >
             <RefreshCw

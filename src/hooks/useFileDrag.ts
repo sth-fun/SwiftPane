@@ -51,6 +51,7 @@ export function useFileDrag() {
   // External OS file drop-in listener
   useEffect(() => {
     const win = getCurrentWebviewWindow();
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
 
     void win
@@ -109,10 +110,15 @@ export function useFileDrag() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);

@@ -31,20 +31,32 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
 
   useEffect(() => {
     const win = getCurrentWindow();
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
-    void win.isMaximized().then(setIsMaximized).catch(() => {});
+    void win
+      .isMaximized()
+      .then((val) => {
+        if (!cancelled) setIsMaximized(val);
+      })
+      .catch(() => {});
     void win
       .onResized(async () => {
         try {
-          setIsMaximized(await win.isMaximized());
+          const val = await win.isMaximized();
+          if (!cancelled) setIsMaximized(val);
         } catch {
           // ignore
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);

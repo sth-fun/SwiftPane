@@ -12,6 +12,7 @@ import { useFileDrag } from "./hooks/useFileDrag";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { getDictionary } from "./i18n";
 import { deleteSelectedPaths, sortAndFilterEntries } from "./lib/fileActions";
+import { normalizeFolderKey } from "./lib/folderPrefs";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
 import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId, type SettingsTab } from "./types";
@@ -35,6 +36,7 @@ export function App() {
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
   const [focusAddressSignal, setFocusAddressSignal] = useState(0);
   const [focusFilterSignal, setFocusFilterSignal] = useState(0);
+  const [refreshSignal, setRefreshSignal] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -61,32 +63,54 @@ export function App() {
 
   // Listen to backend ReadDirectoryChangesW fs:changed events
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ paneId: PaneId; path: string }>("fs:changed", (event) => {
+    void listen<{ paneIds: PaneId[]; path: string }>("fs:changed", (event) => {
       const store = useAppStore.getState();
-      const { paneId, path } = event.payload;
-      const tab = store.getActiveTab(paneId);
-      if (tab && tab.path.toLowerCase() === path.toLowerCase()) {
-        void store.refreshPane(paneId);
+      const { paneIds, path } = event.payload;
+      const targetKey = normalizeFolderKey(path);
+      const panesToRefresh = paneIds.filter((pid) => {
+        const tab = store.getActiveTab(pid);
+        return (
+          tab &&
+          normalizeFolderKey(tab.path) === targetKey &&
+          store.shouldHandleFsEvent(pid, path)
+        );
+      });
+      if (panesToRefresh.length === 0) return;
+
+      for (const pid of panesToRefresh) {
+        void store.refreshPane(pid);
       }
       store.notifyFsChanged(path);
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
 
   // Listen to backend WM_DEVICECHANGE / logical drive changes
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     void listen("drives:changed", () => {
       void useAppStore.getState().refreshDrives();
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -95,6 +119,7 @@ export function App() {
 
   const onFocusAddress = useCallback(() => setFocusAddressSignal((n) => n + 1), []);
   const onFocusFilter = useCallback(() => setFocusFilterSignal((n) => n + 1), []);
+  const onRefreshPane = useCallback(() => setRefreshSignal((n) => n + 1), []);
   const onOpenNewFolder = useCallback(() => setNewItemDialog("folder"), []);
   const onRequestPermanentDelete = useCallback(
     (paths: string[]) => setPermDeletePaths(paths),
@@ -105,6 +130,7 @@ export function App() {
     modalOpen: settingsTab !== null || newItemDialog !== null || permDeletePaths !== null,
     onFocusAddress,
     onFocusFilter,
+    onRefreshPane,
     onOpenNewFolder,
     onRequestPermanentDelete,
   });
@@ -195,6 +221,7 @@ export function App() {
               onCustomizeColumns={() => setSettingsTab("columns")}
               focusAddressSignal={focusAddressSignal}
               focusFilterSignal={focusFilterSignal}
+              refreshSignal={refreshSignal}
             />
           </div>
 
@@ -218,6 +245,7 @@ export function App() {
                   onCustomizeColumns={() => setSettingsTab("columns")}
                   focusAddressSignal={focusAddressSignal}
                   focusFilterSignal={focusFilterSignal}
+                  refreshSignal={refreshSignal}
                 />
               </div>
             </>

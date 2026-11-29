@@ -200,6 +200,12 @@ const emptyRuntime = (): PaneRuntime => ({
 });
 
 const paneScanSeq: Record<PaneId, number> = { left: 0, right: 0 };
+let toastSeq = 0;
+let drivesRefreshInFlight: Promise<void> | null = null;
+const lastPaneRefresh: Record<PaneId, { pathKey: string; at: number }> = {
+  left: { pathKey: "", at: 0 },
+  right: { pathKey: "", at: 0 },
+};
 
 export interface DragOperationState {
   active: boolean;
@@ -327,6 +333,7 @@ interface AppState {
   setDragState: (state: DragOperationState | null) => void;
   showToast: (text: string, kind?: "info" | "error") => void;
   notifyFsChanged: (changedPath?: string | null) => void;
+  shouldHandleFsEvent: (pane: PaneId, path: string) => boolean;
   pruneDeletedPaths: (deletedPaths: string[]) => void;
   remapMovedPaths: (sources: string[], destDir: string) => void;
   remapRenamedPath: (oldPath: string, newName: string) => void;
@@ -598,12 +605,30 @@ export const useAppStore = create<AppState>()(
         void get().refreshPane("right");
       },
 
-      refreshDrives: async () => {
-        void api.getDrives().then((drives) => set({ drives })).catch(() => {});
-        void api
-          .getNetworkLocations()
-          .then((networkEntries) => set({ networkEntries }))
-          .catch(() => {});
+      refreshDrives: () => {
+        if (drivesRefreshInFlight) {
+          return drivesRefreshInFlight;
+        }
+        drivesRefreshInFlight = Promise.allSettled([
+          api.getDrives(),
+          api.getNetworkLocations(),
+        ])
+          .then(([drivesRes, netRes]) => {
+            const partial: Partial<AppState> = {};
+            if (drivesRes.status === "fulfilled") {
+              partial.drives = drivesRes.value;
+            }
+            if (netRes.status === "fulfilled") {
+              partial.networkEntries = netRes.value;
+            }
+            if (partial.drives || partial.networkEntries) {
+              set(partial);
+            }
+          })
+          .finally(() => {
+            drivesRefreshInFlight = null;
+          });
+        return drivesRefreshInFlight;
       },
 
       getActiveTab: (pane) => {
@@ -717,6 +742,10 @@ export const useAppStore = create<AppState>()(
           if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== targetPath) {
             return;
           }
+          lastPaneRefresh[pane] = {
+            pathKey: normalizeFolderKey(targetPath),
+            at: Date.now(),
+          };
           set((s) => ({
             paneRuntime: {
               ...s.paneRuntime,
@@ -755,7 +784,7 @@ export const useAppStore = create<AppState>()(
         if (!tab) return;
         const prevSelected = get().paneRuntime[pane].selectedPaths;
         if (tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) {
-          void api.getDrives().then((drives) => set({ drives })).catch(() => {});
+          void get().refreshDrives();
           return;
         }
 
@@ -772,6 +801,10 @@ export const useAppStore = create<AppState>()(
           if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== tab.path) {
             return;
           }
+          lastPaneRefresh[pane] = {
+            pathKey: normalizeFolderKey(tab.path),
+            at: Date.now(),
+          };
           const existingSet = new Set(listing.entries.map((e) => e.path));
           const preserved = prevSelected.filter((p) => existingSet.has(p));
           set((s) => ({
@@ -1038,7 +1071,7 @@ export const useAppStore = create<AppState>()(
       setRenamingPath: (renamingPath) => set({ renamingPath }),
       setDragState: (dragState) => set({ dragState }),
       showToast: (text, kind = "info") => {
-        const id = Date.now();
+        const id = ++toastSeq;
         set({ toastMessage: { id, text, kind } });
         window.setTimeout(() => {
           if (get().toastMessage?.id === id) {
@@ -1053,6 +1086,16 @@ export const useAppStore = create<AppState>()(
             ? normalizeFolderKey(changedPath) || null
             : null,
         })),
+      shouldHandleFsEvent: (pane, path) => {
+        const state = get();
+        if (state.paneRuntime[pane]?.loading) return false;
+        const recent = lastPaneRefresh[pane];
+        const key = normalizeFolderKey(path);
+        if (key && recent.pathKey === key && Date.now() - recent.at < 250) {
+          return false;
+        }
+        return true;
+      },
       pruneDeletedPaths: (deletedPaths) => {
         const delPrefixes = deletedPaths
           .map((p) => normalizeFolderKey(p))

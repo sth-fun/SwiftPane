@@ -14,6 +14,7 @@ interface UseKeyboardShortcutsOptions {
   modalOpen: boolean;
   onFocusAddress: () => void;
   onFocusFilter: () => void;
+  onRefreshPane: () => void;
   onOpenNewFolder: () => void;
   onRequestPermanentDelete: (paths: string[]) => void;
 }
@@ -28,6 +29,7 @@ export function useKeyboardShortcuts({
   modalOpen,
   onFocusAddress,
   onFocusFilter,
+  onRefreshPane,
   onOpenNewFolder,
   onRequestPermanentDelete,
 }: UseKeyboardShortcutsOptions) {
@@ -115,7 +117,7 @@ export function useKeyboardShortcuts({
 
       if (e.ctrlKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
-        void store.refreshPane(pane);
+        onRefreshPane();
         return;
       }
 
@@ -273,6 +275,7 @@ export function useKeyboardShortcuts({
     modalOpen,
     onFocusAddress,
     onFocusFilter,
+    onRefreshPane,
     onOpenNewFolder,
     onRequestPermanentDelete,
   ]);

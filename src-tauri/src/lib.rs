@@ -211,22 +211,48 @@ pub fn run() {
             });
         })
         .register_asynchronous_uri_scheme_protocol("swiftfile", |_ctx, req, responder| {
+            const MAX_SWIFTFILE_BYTES: u64 = 50 * 1024 * 1024;
             let params = parse_query_params(req.uri().query());
             let path = params.get("path").cloned().unwrap_or_default();
             tauri::async_runtime::spawn_blocking(move || {
                 let mime = mime_for_path(&path);
-                let resp = match std::fs::read(&path) {
-                    Ok(data) => tauri::http::Response::builder()
-                        .status(200)
-                        .header("Content-Type", mime)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(data)
-                        .unwrap(),
-                    Err(_) => tauri::http::Response::builder()
-                        .status(404)
+                let resp = if mime == "application/octet-stream" {
+                    tauri::http::Response::builder()
+                        .status(403)
                         .header("Access-Control-Allow-Origin", "*")
                         .body(Vec::new())
-                        .unwrap(),
+                        .unwrap()
+                } else {
+                    match std::fs::metadata(&path) {
+                        Ok(meta) if meta.is_file() => {
+                            if meta.len() > MAX_SWIFTFILE_BYTES {
+                                tauri::http::Response::builder()
+                                    .status(413)
+                                    .header("Access-Control-Allow-Origin", "*")
+                                    .body(Vec::new())
+                                    .unwrap()
+                            } else {
+                                match std::fs::read(&path) {
+                                    Ok(data) => tauri::http::Response::builder()
+                                        .status(200)
+                                        .header("Content-Type", mime)
+                                        .header("Access-Control-Allow-Origin", "*")
+                                        .body(data)
+                                        .unwrap(),
+                                    Err(_) => tauri::http::Response::builder()
+                                        .status(404)
+                                        .header("Access-Control-Allow-Origin", "*")
+                                        .body(Vec::new())
+                                        .unwrap(),
+                                }
+                            }
+                        }
+                        _ => tauri::http::Response::builder()
+                            .status(404)
+                            .header("Access-Control-Allow-Origin", "*")
+                            .body(Vec::new())
+                            .unwrap(),
+                    }
                 };
                 responder.respond(resp);
             });

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{BOOL, HANDLE, HGLOBAL, HWND, POINT};
+use windows::Win32::Foundation::{GlobalFree, BOOL, HANDLE, HGLOBAL, HWND, POINT};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use windows::Win32::System::Com::{
     IDataObject, IStream, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL, TYMED_ISTREAM,
@@ -58,6 +58,48 @@ impl Drop for StgMediumGuard {
             ReleaseStgMedium(&mut self.0);
         }
     }
+}
+
+struct GlobalMemGuard(Option<HGLOBAL>);
+
+impl GlobalMemGuard {
+    fn new(handle: HGLOBAL) -> Self {
+        Self(Some(handle))
+    }
+
+    fn handle(&self) -> HGLOBAL {
+        self.0.unwrap_or_default()
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for GlobalMemGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            unsafe {
+                let _ = GlobalFree(h);
+            }
+        }
+    }
+}
+
+unsafe fn open_clipboard_with_retry() -> Result<(), String> {
+    let mut last_msg = String::new();
+    for attempt in 0..3 {
+        match OpenClipboard(HWND::default()) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_msg = e.message().to_string();
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+    }
+    Err(format!("OpenClipboard failed: {}", last_msg))
 }
 
 fn sanitize_relative_path(raw: &str) -> Result<Vec<String>, String> {
@@ -161,9 +203,11 @@ pub fn clipboard_set_files(paths: Vec<String>, is_cut: bool) -> Result<(), Strin
         let data_bytes = wide_list.len() * 2;
         let total_size = header_size + data_bytes;
 
-        let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_size)
-            .map_err(|e| format!("GlobalAlloc failed: {}", e.message()))?;
-        let ptr = GlobalLock(hmem) as *mut u8;
+        let mut hmem_guard = GlobalMemGuard::new(
+            GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_size)
+                .map_err(|e| format!("GlobalAlloc failed: {}", e.message()))?,
+        );
+        let ptr = GlobalLock(hmem_guard.handle()) as *mut u8;
         if ptr.is_null() {
             return Err("GlobalLock failed".to_string());
         }
@@ -180,24 +224,30 @@ pub fn clipboard_set_files(paths: Vec<String>, is_cut: bool) -> Result<(), Strin
             ptr.add(header_size),
             data_bytes,
         );
-        let _ = GlobalUnlock(hmem);
+        let _ = GlobalUnlock(hmem_guard.handle());
 
         let eff_name = to_wide("Preferred DropEffect");
         let eff_fmt = RegisterClipboardFormatW(PCWSTR(eff_name.as_ptr()));
-        let heff = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4)
-            .map_err(|e| format!("GlobalAlloc DropEffect failed: {}", e.message()))?;
-        let eff_ptr = GlobalLock(heff) as *mut u32;
+        let mut heff_guard = GlobalMemGuard::new(
+            GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4)
+                .map_err(|e| format!("GlobalAlloc DropEffect failed: {}", e.message()))?,
+        );
+        let eff_ptr = GlobalLock(heff_guard.handle()) as *mut u32;
         if !eff_ptr.is_null() {
             *eff_ptr = if is_cut { 2 } else { 1 };
-            let _ = GlobalUnlock(heff);
+            let _ = GlobalUnlock(heff_guard.handle());
         }
 
-        OpenClipboard(HWND::default())
-            .map_err(|e| format!("OpenClipboard failed: {}", e.message()))?;
+        open_clipboard_with_retry()?;
         let _ = EmptyClipboard();
-        let set1 = SetClipboardData(CF_HDROP.0 as u32, HANDLE(hmem.0));
-        if eff_fmt != 0 {
-            let _ = SetClipboardData(eff_fmt, HANDLE(heff.0));
+        let set1 = SetClipboardData(CF_HDROP.0 as u32, HANDLE(hmem_guard.handle().0));
+        if set1.is_ok() {
+            hmem_guard.disarm();
+        }
+        if eff_fmt != 0
+            && SetClipboardData(eff_fmt, HANDLE(heff_guard.handle().0)).is_ok()
+        {
+            heff_guard.disarm();
         }
         let _ = CloseClipboard();
 
@@ -214,7 +264,7 @@ pub fn clipboard_get_files() -> ClipboardState {
         if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_err() {
             return ClipboardState { paths, is_cut };
         }
-        if OpenClipboard(HWND::default()).is_err() {
+        if open_clipboard_with_retry().is_err() {
             return ClipboardState { paths, is_cut };
         }
         if let Ok(handle) = GetClipboardData(CF_HDROP.0 as u32) {
@@ -253,19 +303,23 @@ pub fn clipboard_copy_text(text: String) -> Result<(), String> {
     unsafe {
         let wide = to_wide(&text);
         let bytes = wide.len() * 2;
-        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes)
-            .map_err(|e| format!("GlobalAlloc failed: {}", e.message()))?;
-        let ptr = GlobalLock(hmem) as *mut u8;
+        let mut hmem_guard = GlobalMemGuard::new(
+            GlobalAlloc(GMEM_MOVEABLE, bytes)
+                .map_err(|e| format!("GlobalAlloc failed: {}", e.message()))?,
+        );
+        let ptr = GlobalLock(hmem_guard.handle()) as *mut u8;
         if ptr.is_null() {
             return Err("GlobalLock failed".to_string());
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr, bytes);
-        let _ = GlobalUnlock(hmem);
+        let _ = GlobalUnlock(hmem_guard.handle());
 
-        OpenClipboard(HWND::default())
-            .map_err(|e| format!("OpenClipboard failed: {}", e.message()))?;
+        open_clipboard_with_retry()?;
         let _ = EmptyClipboard();
-        let res = SetClipboardData(13, HANDLE(hmem.0)); // CF_UNICODETEXT = 13
+        let res = SetClipboardData(13, HANDLE(hmem_guard.handle().0)); // CF_UNICODETEXT = 13
+        if res.is_ok() {
+            hmem_guard.disarm();
+        }
         let _ = CloseClipboard();
         res.map_err(|e| format!("SetClipboardData text failed: {}", e.message()))?;
     }

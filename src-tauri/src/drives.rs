@@ -176,11 +176,7 @@ fn probe_single_drive(drive_path: String, sys_drive: String) -> DriveInfo {
     }
 }
 
-pub fn get_drives_sync() -> Vec<DriveInfo> {
-    let sys_drive = std::env::var("SystemDrive")
-        .unwrap_or_else(|_| "C:".to_string())
-        .to_uppercase();
-
+fn list_logical_drive_paths() -> Vec<String> {
     let mut buf = vec![0u16; 512];
     let len = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) } as usize;
     if len == 0 {
@@ -203,9 +199,16 @@ pub fn get_drives_sync() -> Vec<DriveInfo> {
         raw_paths.push(drive_path);
         start = end + 1;
     }
+    raw_paths
+}
+
+pub fn get_drives_sync() -> Vec<DriveInfo> {
+    let sys_drive = std::env::var("SystemDrive")
+        .unwrap_or_else(|_| "C:".to_string())
+        .to_uppercase();
 
     // Probe all drives concurrently so worst-case timeout is ~700ms total rather than N * 700ms
-    let handles: Vec<_> = raw_paths
+    let handles: Vec<_> = list_logical_drive_paths()
         .into_iter()
         .map(|p| {
             let sys = sys_drive.clone();
@@ -306,38 +309,46 @@ pub async fn get_wsl_distros() -> Vec<WslDistro> {
 
 pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
     let mut entries = Vec::new();
-    for drive in get_drives_sync() {
-        if drive.drive_type == "network" {
-            let letter = drive.letter.clone();
-            let fallback_path = drive.path.clone();
-            let (tx, rx) = mpsc::channel::<String>();
-            std::thread::spawn(move || {
-                let local = to_wide(&format!("{}:", letter));
-                let mut remote_buf = vec![0u16; 1024];
-                let mut remote_len = remote_buf.len() as u32;
-                let res = unsafe {
-                    WNetGetConnectionW(
-                        PCWSTR(local.as_ptr()),
-                        PWSTR(remote_buf.as_mut_ptr()),
-                        &mut remote_len,
-                    )
-                };
-                let unc = if res == ERROR_SUCCESS {
-                    wide_to_string(&remote_buf)
-                } else {
-                    fallback_path
-                };
-                let _ = tx.send(unc);
-            });
-            let unc = rx
-                .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
-                .unwrap_or_else(|_| drive.path.clone());
-            entries.push(NetworkEntry {
-                name: format!("{} ({}:)", unc, drive.letter),
-                path: drive.path,
-                kind: "mapped".to_string(),
-            });
+    for drive_path in list_logical_drive_paths() {
+        let wide = to_wide(&drive_path);
+        if unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } != DRIVE_REMOTE {
+            continue;
         }
+        let letter = drive_path
+            .chars()
+            .next()
+            .unwrap_or('Z')
+            .to_ascii_uppercase()
+            .to_string();
+        let letter_for_thread = letter.clone();
+        let fallback_path = drive_path.clone();
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let local = to_wide(&format!("{}:", letter_for_thread));
+            let mut remote_buf = vec![0u16; 1024];
+            let mut remote_len = remote_buf.len() as u32;
+            let res = unsafe {
+                WNetGetConnectionW(
+                    PCWSTR(local.as_ptr()),
+                    PWSTR(remote_buf.as_mut_ptr()),
+                    &mut remote_len,
+                )
+            };
+            let unc = if res == ERROR_SUCCESS {
+                wide_to_string(&remote_buf)
+            } else {
+                fallback_path
+            };
+            let _ = tx.send(unc);
+        });
+        let unc = rx
+            .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
+            .unwrap_or_else(|_| drive_path.clone());
+        entries.push(NetworkEntry {
+            name: format!("{} ({}:)", unc, letter),
+            path: drive_path,
+            kind: "mapped".to_string(),
+        });
     }
     entries
 }
