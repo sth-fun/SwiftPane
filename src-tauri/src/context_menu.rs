@@ -1,5 +1,5 @@
 use crate::fs_scan::normalize_dir_path;
-use crate::win_util::{run_sta, to_wide};
+use crate::win_util::{create_shell_item, run_sta, to_wide};
 use std::ffi::c_void;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -7,18 +7,44 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, IContextMenu, IContextMenu2, IContextMenu3, IShellItem, IShellItemArray,
-    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
-    CMINVOKECOMMANDINFOEX, CMF_EXPLORE, CMF_NORMAL,
+    BHID_SFUIObject, IContextMenu, IContextMenu2, IContextMenu3, IShellItemArray,
+    SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CMINVOKECOMMANDINFOEX, CMF_EXPLORE,
+    CMF_NORMAL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetWindowLongPtrW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenuEx,
-    CS_DBLCLKS, GWLP_USERDATA, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM,
+    CS_DBLCLKS, GWLP_USERDATA, HMENU, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM,
     WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
+const CMIC_MASK_PTINVOKE: u32 = 0x2000_0000;
+
+struct HwndGuard(HWND);
+
+impl Drop for HwndGuard {
+    fn drop(&mut self) {
+        if !self.0 .0.is_null() {
+            unsafe {
+                SetWindowLongPtrW(self.0, GWLP_USERDATA, 0);
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
+struct HmenuGuard(HMENU);
+
+impl Drop for HmenuGuard {
+    fn drop(&mut self) {
+        if !self.0 .0.is_null() {
+            unsafe {
+                let _ = DestroyMenu(self.0);
+            }
+        }
+    }
+}
 
 struct MenuHostState {
     cm2: Option<IContextMenu2>,
@@ -69,10 +95,7 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
     tokio::task::spawn_blocking(move || {
         run_sta(move || unsafe {
             let context_menu: IContextMenu = if paths.len() == 1 {
-                let norm = normalize_dir_path(&paths[0]);
-                let wide = to_wide(&norm);
-                let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)
-                    .map_err(|e| format!("Failed to locate item: {}", e.message()))?;
+                let item = create_shell_item(&paths[0])?;
                 item.BindToHandler(None, &BHID_SFUIObject)
                     .map_err(|e| format!("Bind IContextMenu failed: {}", e.message()))?
             } else {
@@ -117,56 +140,58 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
             };
             let _ = RegisterClassW(&wc);
 
-            let host_hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                PCWSTR(class_name.as_ptr()),
-                PCWSTR::null(),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                hinst,
-                None,
-            )
-            .map_err(|e| format!("Create menu host failed: {}", e.message()))?;
-
+            // Declare host_state before HwndGuard so HwndGuard clears GWLP_USERDATA and destroys the window before host_state drops.
             let host_state = MenuHostState {
                 cm2: context_menu.cast::<IContextMenu2>().ok(),
                 cm3: context_menu.cast::<IContextMenu3>().ok(),
             };
+            let host_hwnd = HwndGuard(
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    PCWSTR(class_name.as_ptr()),
+                    PCWSTR::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    hinst,
+                    None,
+                )
+                .map_err(|e| format!("Create menu host failed: {}", e.message()))?,
+            );
             SetWindowLongPtrW(
-                host_hwnd,
+                host_hwnd.0,
                 GWLP_USERDATA,
                 &host_state as *const MenuHostState as isize,
             );
 
-            let hmenu = CreatePopupMenu()
-                .map_err(|e| format!("CreatePopupMenu failed: {}", e.message()))?;
+            let hmenu = HmenuGuard(
+                CreatePopupMenu()
+                    .map_err(|e| format!("CreatePopupMenu failed: {}", e.message()))?,
+            );
 
             const ID_MIN: u32 = 1;
             const ID_MAX: u32 = 0x7FFF;
-            if let Err(e) = context_menu.QueryContextMenu(
-                hmenu,
-                0,
-                ID_MIN,
-                ID_MAX,
-                CMF_NORMAL | CMF_EXPLORE,
-            ) {
-                let _ = DestroyMenu(hmenu);
-                let _ = DestroyWindow(host_hwnd);
-                return Err(format!("QueryContextMenu failed: {}", e.message()));
-            }
+            context_menu
+                .QueryContextMenu(
+                    hmenu.0,
+                    0,
+                    ID_MIN,
+                    ID_MAX,
+                    CMF_NORMAL | CMF_EXPLORE,
+                )
+                .map_err(|e| format!("QueryContextMenu failed: {}", e.message()))?;
 
-            let _ = SetForegroundWindow(host_hwnd);
+            let _ = SetForegroundWindow(host_hwnd.0);
             let cmd = TrackPopupMenuEx(
-                hmenu,
+                hmenu.0,
                 (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
                 x,
                 y,
-                host_hwnd,
+                host_hwnd.0,
                 None,
             );
 
@@ -174,8 +199,8 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
                 let id_offset = (cmd.0 as u32) - ID_MIN;
                 let invoke = CMINVOKECOMMANDINFOEX {
                     cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                    fMask: CMIC_MASK_UNICODE,
-                    hwnd: host_hwnd,
+                    fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
+                    hwnd: host_hwnd.0,
                     lpVerb: windows::core::PCSTR(id_offset as usize as *const u8),
                     lpVerbW: PCWSTR(id_offset as usize as *const u16),
                     nShow: SW_SHOWNORMAL.0,
@@ -185,9 +210,6 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
                 let _ = context_menu.InvokeCommand(&invoke as *const CMINVOKECOMMANDINFOEX as *const _);
             }
 
-            SetWindowLongPtrW(host_hwnd, GWLP_USERDATA, 0);
-            let _ = DestroyMenu(hmenu);
-            let _ = DestroyWindow(host_hwnd);
             Ok(())
         })
     })
