@@ -498,6 +498,21 @@ pub async fn show_properties(path: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn filter_directories(paths: Vec<String>) -> Vec<String> {
+    tokio::task::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| {
+                let norm = normalize_dir_path(p);
+                !norm.is_empty() && Path::new(&norm).is_dir()
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

@@ -361,6 +361,7 @@ pub fn run() {
             fs_ops::get_available_terminals,
             fs_ops::open_in_terminal,
             fs_ops::show_properties,
+            fs_ops::filter_directories,
             clipboard::clipboard_set_files,
             clipboard::clipboard_get_files,
             clipboard::clipboard_copy_text,

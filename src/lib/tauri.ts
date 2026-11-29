@@ -47,6 +47,8 @@ export const api = {
   openInTerminal: (dir: string, profile?: string) =>
     invoke<void>("open_in_terminal", { dir, profile }),
   showProperties: (path: string) => invoke<void>("show_properties", { path }),
+  filterDirectories: (paths: string[]) =>
+    invoke<string[]>("filter_directories", { paths }),
 
   clipboardSetFiles: (paths: string[], isCut: boolean) =>
     invoke<void>("clipboard_set_files", { paths, isCut }),

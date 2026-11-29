@@ -3,6 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { formatMessage, getDictionary } from "../i18n";
 import { isSameDrive, refreshBothPanes } from "../lib/fileActions";
+import { normalizeFolderKey } from "../lib/folderPrefs";
 import { getParentPath, getTabTitle } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
@@ -17,17 +18,40 @@ function isBrowsableDir(path: string | undefined): path is string {
   return Boolean(path && path !== VIRTUAL_HOME && path !== VIRTUAL_RECYCLE_BIN);
 }
 
+function pinFolderList(dirPaths: string[]): void {
+  if (dirPaths.length === 0) return;
+  const store = useAppStore.getState();
+  let added = 0;
+  for (const p of dirPaths) {
+    if (store.pinFolder(getTabTitle(p), p)) {
+      added++;
+    }
+  }
+  const t = getDictionary(store.locale);
+  store.showToast(
+    added > 0
+      ? formatMessage(t.toasts.pinnedItems, { count: added })
+      : t.toasts.alreadyPinned
+  );
+}
+
 async function transferDroppedItems(
   paths: string[],
   destDir: string,
   forceCopy = false,
   forceMove = false
 ): Promise<void> {
-  const validSources = paths.filter(
-    (src) =>
-      src.toLowerCase() !== destDir.toLowerCase() &&
-      getParentPath(src)?.toLowerCase() !== destDir.toLowerCase()
-  );
+  const destKey = normalizeFolderKey(destDir);
+  if (!destKey) return;
+
+  const validSources = paths.filter((src) => {
+    const srcKey = normalizeFolderKey(src);
+    if (!srcKey || srcKey === destKey) return false;
+    const parentKey = normalizeFolderKey(getParentPath(src) ?? "");
+    if (parentKey === destKey) return false;
+    const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
+    return !destKey.startsWith(srcPrefix);
+  });
   if (validSources.length === 0) return;
 
   const shouldMove = forceMove || (!forceCopy && isSameDrive(validSources[0], destDir));
@@ -67,18 +91,8 @@ export function useFileDrag() {
         const store = useAppStore.getState();
 
         if (els.some((el) => el.getAttribute("data-drop-pinned") === "true")) {
-          let added = 0;
-          for (const p of paths) {
-            if (store.pinFolder(getTabTitle(p), p)) {
-              added++;
-            }
-          }
-          const t = getDictionary(store.locale);
-          store.showToast(
-            added > 0
-              ? formatMessage(t.toasts.pinnedItems, { count: added })
-              : t.toasts.alreadyPinned
-          );
+          const dirPaths = await api.filterDirectories(paths);
+          pinFolderList(dirPaths);
           return;
         }
 
@@ -96,13 +110,6 @@ export function useFileDrag() {
               targetDir = tab.path;
             }
             break;
-          }
-        }
-
-        if (!targetDir) {
-          const activeTab = store.getActiveTab(store.activePane);
-          if (isBrowsableDir(activeTab?.path)) {
-            targetDir = activeTab.path;
           }
         }
 
@@ -223,18 +230,16 @@ export function useFileDrag() {
       if (currentDrag.handedOffToOs) return;
 
       if (currentDrag.hoverPinSection) {
-        let added = 0;
-        for (const p of currentDrag.paths) {
-          if (store.pinFolder(getTabTitle(p), p)) {
-            added++;
-          }
-        }
-        const t = getDictionary(store.locale);
-        store.showToast(
-          added > 0
-            ? formatMessage(t.toasts.pinnedItems, { count: added })
-            : t.toasts.alreadyPinned
+        const entryByKey = new Map(
+          store.paneRuntime[currentDrag.sourcePane].entries.map((item) => [
+            normalizeFolderKey(item.path),
+            item,
+          ])
         );
+        const dirPaths = currentDrag.paths.filter(
+          (p) => entryByKey.get(normalizeFolderKey(p))?.isDir
+        );
+        pinFolderList(dirPaths);
         return;
       }
 
@@ -254,11 +259,22 @@ export function useFileDrag() {
       }
     };
 
+    const cancelDrag = () => {
+      pendingDragRef.current = null;
+      if (useAppStore.getState().dragState) {
+        setDragState(null);
+      }
+    };
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", cancelDrag);
+    window.addEventListener("blur", cancelDrag);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", cancelDrag);
+      window.removeEventListener("blur", cancelDrag);
     };
   }, [setDragState]);
 
