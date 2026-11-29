@@ -71,5 +71,6 @@ export const api = {
     invoke<void>("set_minimize_to_tray", { enabled }),
   setGlobalShortcut: (shortcut: string) =>
     invoke<void>("set_global_shortcut", { shortcut }),
+  revealMainWindow: () => invoke<void>("reveal_main_window"),
   quitApp: () => invoke<void>("quit_app"),
 };

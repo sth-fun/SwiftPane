@@ -17,16 +17,19 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_window_state::StateFlags;
 use windows::core::w;
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
 pub struct AppRuntimeState {
     pub minimize_to_tray: AtomicBool,
     pub is_quitting: AtomicBool,
+    pub window_ready: AtomicBool,
     pub current_shortcut: Mutex<String>,
 }
 
@@ -35,6 +38,7 @@ impl Default for AppRuntimeState {
         Self {
             minimize_to_tray: AtomicBool::new(true),
             is_quitting: AtomicBool::new(false),
+            window_ready: AtomicBool::new(false),
             current_shortcut: Mutex::new("Alt+E".to_string()),
         }
     }
@@ -80,16 +84,19 @@ fn toggle_main_window(app: &AppHandle) {
         if visible && !minimized {
             let _ = win.hide();
         } else {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
+            show_main_window(app);
         }
     }
 }
 
 fn show_main_window(app: &AppHandle) {
+    app.state::<AppRuntimeState>()
+        .window_ready
+        .store(true, Ordering::Release);
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
+        if win.is_minimized().unwrap_or(false) {
+            let _ = win.unminimize();
+        }
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -120,6 +127,11 @@ fn set_global_shortcut(
 }
 
 #[tauri::command]
+fn reveal_main_window(app: AppHandle) {
+    show_main_window(&app);
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle, state: tauri::State<'_, AppRuntimeState>) {
     state.is_quitting.store(true, Ordering::Relaxed);
     app.exit(0);
@@ -137,7 +149,11 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
+                .build(),
+        )
         .plugin(tauri_plugin_drag::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -300,6 +316,17 @@ pub fn run() {
             std::thread::spawn(|| {
                 let _ = IconCache::global().get_icon_png("", 20, Some(true), None);
             });
+            let fallback_app = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1200));
+                if !fallback_app
+                    .state::<AppRuntimeState>()
+                    .window_ready
+                    .load(Ordering::Acquire)
+                {
+                    show_main_window(&fallback_app);
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -346,6 +373,7 @@ pub fn run() {
             fs_watch::watch_directory,
             set_minimize_to_tray,
             set_global_shortcut,
+            reveal_main_window,
             quit_app,
         ])
         .run(tauri::generate_context!())

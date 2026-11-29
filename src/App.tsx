@@ -62,6 +62,21 @@ export function App() {
     return () => mq.removeEventListener("change", apply);
   }, [theme]);
 
+  // Reveal main window once initial themed frame has painted
+  useEffect(() => {
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        void api.revealMainWindow().catch(() => {});
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, []);
+
   // Initial system sidebar load & sync backend settings
   useEffect(() => {
     void loadSystemSidebar();
