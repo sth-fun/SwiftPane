@@ -124,7 +124,10 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
 
                     if let Some(r_name) = r_path.file_name().and_then(|s| s.to_str()) {
                         if let Some(suffix) = r_name.strip_prefix("$R") {
-                            meta_to_remove.push(r_path.with_file_name(format!("$I{}", suffix)));
+                            meta_to_remove.push((
+                                r_path.to_path_buf(),
+                                r_path.with_file_name(format!("$I{}", suffix)),
+                            ));
                         }
                     }
                 }
@@ -133,8 +136,10 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
             Ok(meta_to_remove)
         })?;
 
-        for meta in meta_to_remove {
-            let _ = std::fs::remove_file(meta);
+        for (r_path, meta) in meta_to_remove {
+            if !r_path.exists() {
+                let _ = std::fs::remove_file(meta);
+            }
         }
         Ok(())
     })
