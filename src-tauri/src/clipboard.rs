@@ -284,12 +284,14 @@ pub fn clipboard_get_files() -> ClipboardState {
         if eff_fmt != 0 {
             if let Ok(eff_handle) = GetClipboardData(eff_fmt) {
                 let hglob = HGLOBAL(eff_handle.0);
-                let ptr = GlobalLock(hglob) as *const u32;
-                if !ptr.is_null() {
-                    if (*ptr & 2) != 0 {
-                        is_cut = true;
+                if GlobalSize(hglob) >= std::mem::size_of::<u32>() {
+                    let ptr = GlobalLock(hglob) as *const u32;
+                    if !ptr.is_null() {
+                        if (std::ptr::read_unaligned(ptr) & 2) != 0 {
+                            is_cut = true;
+                        }
+                        let _ = GlobalUnlock(hglob);
                     }
-                    let _ = GlobalUnlock(hglob);
                 }
             }
         }
@@ -361,15 +363,31 @@ pub async fn clipboard_paste_virtual_files(dest_dir: String) -> Result<usize, St
                 Err(_) => return Ok(0),
             };
 
+            if fgd_medium.0.tymed != TYMED_HGLOBAL.0 as u32 {
+                return Ok(0);
+            }
+
             let descriptors: Vec<FILEDESCRIPTORW> = {
                 let hglob = fgd_medium.0.u.hGlobal;
+                let byte_size = GlobalSize(hglob);
+                if byte_size < std::mem::size_of::<u32>() {
+                    return Err("Invalid FileGroupDescriptorW buffer size".to_string());
+                }
                 let ptr = GlobalLock(hglob) as *const FILEGROUPDESCRIPTORW;
                 if ptr.is_null() {
                     return Err("GlobalLock failed for FileGroupDescriptorW".to_string());
                 }
-                let count = (*ptr).cItems as usize;
-                let mut items = Vec::with_capacity(count);
+                let count = std::ptr::read_unaligned(std::ptr::addr_of!((*ptr).cItems)) as usize;
                 let base = std::ptr::addr_of!((*ptr).fgd) as *const FILEDESCRIPTORW;
+                let header_bytes = (base as usize).saturating_sub(ptr as usize);
+                let total_bytes = count
+                    .checked_mul(std::mem::size_of::<FILEDESCRIPTORW>())
+                    .and_then(|items_bytes| header_bytes.checked_add(items_bytes));
+                if total_bytes.is_none_or(|total| total > byte_size) {
+                    let _ = GlobalUnlock(hglob);
+                    return Err("Truncated FileGroupDescriptorW clipboard data".to_string());
+                }
+                let mut items = Vec::with_capacity(count);
                 for i in 0..count {
                     items.push(std::ptr::read_unaligned(base.add(i)));
                 }
