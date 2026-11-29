@@ -97,7 +97,11 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
-  setIsDualPane: (isDualPane) => set({ isDualPane }),
+  setIsDualPane: (isDualPane) =>
+    set((s) => ({
+      isDualPane,
+      activePane: isDualPane ? s.activePane : "left",
+    })),
   toggleDualPane: () =>
     set((s) => ({
       isDualPane: !s.isDualPane,

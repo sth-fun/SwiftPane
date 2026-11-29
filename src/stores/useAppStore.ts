@@ -78,9 +78,20 @@ export const useAppStore = create<AppState>()(
           persisted.defaultTerminal.trim()
             ? persisted.defaultTerminal
             : currentState.defaultTerminal;
+        const isDualPane =
+          typeof persisted.isDualPane === "boolean"
+            ? persisted.isDualPane
+            : currentState.isDualPane;
+        const activePane = isDualPane
+          ? persisted.activePane === "right"
+            ? "right"
+            : "left"
+          : "left";
         return {
           ...currentState,
           ...persisted,
+          isDualPane,
+          activePane,
           defaultTerminal,
           hiddenKnownIds,
           visibleColumns: sanitizeVisibleColumns(
