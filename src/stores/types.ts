@@ -1,0 +1,159 @@
+import type { StateCreator } from "zustand";
+import type {
+  ColumnKey,
+  ContextMenuTarget,
+  DateFormatMode,
+  DensityMode,
+  DriveInfo,
+  FileEntry,
+  FolderViewPrefs,
+  KnownFolderInfo,
+  LocaleCode,
+  NetworkEntry,
+  PaneId,
+  PaneRuntime,
+  PinnedCustomItem,
+  SizeFormatMode,
+  SortDirection,
+  SortField,
+  TabState,
+  TerminalProfile,
+  ThemeMode,
+  ToolbarDisplayMode,
+  ToolbarItem,
+  WslDistro,
+} from "../types";
+
+export interface DragOperationState {
+  active: boolean;
+  sourcePane: PaneId;
+  paths: string[];
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  hoverTargetPath: string | null;
+  hoverPane: PaneId | null;
+  hoverPinSection: boolean;
+  handedOffToOs: boolean;
+}
+
+export interface AppState {
+  // Persisted settings & layout
+  theme: ThemeMode;
+  density: DensityMode;
+  locale: LocaleCode;
+  isDualPane: boolean;
+  splitRatio: number;
+  sidebarWidth: number;
+  showHidden: boolean;
+  foldersFirst: boolean;
+  doubleClickBlankToGoUp: boolean;
+  minimizeToTray: boolean;
+  globalShortcut: string;
+  defaultTerminal: string;
+  visibleColumns: ColumnKey[];
+  columnWidths: Record<ColumnKey, number>;
+  dateFormat: DateFormatMode;
+  sizeFormat: SizeFormatMode;
+  rememberFolderSort: boolean;
+  defaultSortField: SortField;
+  defaultSortDirection: SortDirection;
+  folderPrefs: Record<string, FolderViewPrefs>;
+  customPinned: PinnedCustomItem[];
+  hiddenKnownIds: string[];
+  recentEnabled: boolean;
+  recentLimit: number;
+  recentPaths: string[];
+  toolbarEnabled: boolean;
+  toolbarDisplayMode: ToolbarDisplayMode;
+  toolbarItems: ToolbarItem[];
+  activePane: PaneId;
+  tabs: Record<PaneId, TabState[]>;
+  activeTabId: Record<PaneId, string>;
+
+  // Ephemeral runtime state
+  knownFolders: KnownFolderInfo[];
+  drives: DriveInfo[];
+  wslDistros: WslDistro[];
+  networkEntries: NetworkEntry[];
+  availableTerminals: TerminalProfile[];
+  paneRuntime: Record<PaneId, PaneRuntime>;
+  previewTarget: { paneId: PaneId; entry: FileEntry } | null;
+  contextMenu: ContextMenuTarget | null;
+  renamingPath: { paneId: PaneId; path: string } | null;
+  dragState: DragOperationState | null;
+  toastMessage: { id: number; text: string; kind: "info" | "error" } | null;
+  fsRevision: number;
+  lastFsChangedPath: string | null;
+
+  // Actions
+  setTheme: (theme: ThemeMode) => void;
+  setDensity: (density: DensityMode) => void;
+  setIsDualPane: (dual: boolean) => void;
+  toggleDualPane: () => void;
+  setSplitRatio: (ratio: number) => void;
+  setShowHidden: (show: boolean) => void;
+  setFoldersFirst: (val: boolean) => void;
+  setDoubleClickBlankToGoUp: (val: boolean) => void;
+  setMinimizeToTray: (val: boolean) => void;
+  setGlobalShortcut: (shortcut: string) => Promise<void>;
+  setDefaultTerminal: (terminalId: string) => void;
+  loadAvailableTerminals: () => Promise<void>;
+  setToolbarEnabled: (enabled: boolean) => void;
+  setToolbarDisplayMode: (mode: ToolbarDisplayMode) => void;
+  setToolbarItems: (items: ToolbarItem[]) => void;
+  resetToolbarItems: () => void;
+  toggleColumn: (col: ColumnKey) => void;
+  setVisibleColumns: (cols: ColumnKey[]) => void;
+  reorderColumn: (fromIdx: number, toIdx: number) => void;
+  setColumnWidth: (col: ColumnKey, width: number) => void;
+  setColumnWidths: (widths: Record<ColumnKey, number>) => void;
+  resetColumnWidths: () => void;
+  resetColumns: () => void;
+  setDateFormat: (mode: DateFormatMode) => void;
+  setSizeFormat: (mode: SizeFormatMode) => void;
+  setRememberFolderSort: (enabled: boolean) => void;
+  setDefaultSort: (field: SortField, direction: SortDirection) => void;
+  resetFolderSort: (path: string) => void;
+  clearFolderPrefs: () => void;
+  setActivePane: (pane: PaneId) => void;
+
+  loadSystemSidebar: () => Promise<void>;
+  refreshDrives: () => Promise<void>;
+  getActiveTab: (pane: PaneId) => TabState;
+  navigatePane: (pane: PaneId, path: string, pushHistory?: boolean) => Promise<void>;
+  refreshPane: (pane: PaneId) => Promise<void>;
+  goBack: (pane: PaneId) => Promise<void>;
+  goForward: (pane: PaneId) => Promise<void>;
+  openNewTab: (pane: PaneId, path?: string, activate?: boolean) => Promise<void>;
+  closeTab: (pane: PaneId, tabId: string) => void;
+  switchTab: (pane: PaneId, tabId: string) => Promise<void>;
+  setTabFilter: (pane: PaneId, filter: string) => void;
+  setTabSort: (pane: PaneId, field: SortField) => void;
+
+  setSelection: (
+    pane: PaneId,
+    selectedPaths: string[],
+    focusedPath?: string | null,
+    anchorPath?: string | null
+  ) => void;
+  pinFolder: (name: string, path: string) => boolean;
+  unpinFolder: (path: string) => void;
+  setRecentEnabled: (enabled: boolean) => void;
+  setRecentLimit: (limit: number) => void;
+  removeRecentPath: (path: string) => void;
+  clearRecentPaths: () => void;
+  setPreviewTarget: (target: { paneId: PaneId; entry: FileEntry } | null) => void;
+  setContextMenu: (menu: ContextMenuTarget | null) => void;
+  setRenamingPath: (val: { paneId: PaneId; path: string } | null) => void;
+  setDragState: (state: DragOperationState | null) => void;
+  showToast: (text: string, kind?: "info" | "error") => void;
+  notifyFsChanged: (changedPath?: string | null) => void;
+  shouldHandleFsEvent: (pane: PaneId, path: string) => boolean;
+  pruneDeletedPaths: (deletedPaths: string[]) => void;
+  remapMovedPaths: (sources: string[], destDir: string) => void;
+  remapRenamedPath: (oldPath: string, newName: string) => void;
+}
+
+export type AppSlice<T> = StateCreator<AppState, [], [], T>;

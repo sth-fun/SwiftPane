@@ -1,16 +1,15 @@
 use crate::fs_scan::normalize_dir_path;
-use crate::win_util::{create_shell_item, run_sta, to_wide};
+use crate::win_util::{create_shell_item, run_file_operation, run_sta, to_wide};
 use serde::Serialize;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
 use windows::core::{HRESULT, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
+    SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION,
+    OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
+    SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -20,19 +19,13 @@ pub async fn copy_items(sources: Vec<String>, dest_dir: String) -> Result<(), St
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-                .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
-            let _ = op.SetOperationFlags(FOF_ALLOWUNDO);
+        run_file_operation(FOF_ALLOWUNDO, "Copy", move |op| unsafe {
             let dest_item = create_shell_item(&dest_dir)?;
-
             for src in &sources {
                 let src_item = create_shell_item(src)?;
                 op.CopyItem(&src_item, &dest_item, PCWSTR::null(), None)
                     .map_err(|e| format!("Queue copy '{}' failed: {}", src, e.message()))?;
             }
-            op.PerformOperations()
-                .map_err(|e| format!("Copy failed: {}", e.message()))?;
             Ok(())
         })
     })
@@ -46,19 +39,13 @@ pub async fn move_items(sources: Vec<String>, dest_dir: String) -> Result<(), St
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-                .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
-            let _ = op.SetOperationFlags(FOF_ALLOWUNDO);
+        run_file_operation(FOF_ALLOWUNDO, "Move", move |op| unsafe {
             let dest_item = create_shell_item(&dest_dir)?;
-
             for src in &sources {
                 let src_item = create_shell_item(src)?;
                 op.MoveItem(&src_item, &dest_item, PCWSTR::null(), None)
                     .map_err(|e| format!("Queue move '{}' failed: {}", src, e.message()))?;
             }
-            op.PerformOperations()
-                .map_err(|e| format!("Move failed: {}", e.message()))?;
             Ok(())
         })
     })
@@ -72,23 +59,17 @@ pub async fn delete_items(paths: Vec<String>, permanent: bool) -> Result<(), Str
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-                .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
-            let flags = if permanent {
-                FOF_NOCONFIRMATION
-            } else {
-                FOF_ALLOWUNDO
-            };
-            let _ = op.SetOperationFlags(flags);
-
+        let flags = if permanent {
+            FOF_NOCONFIRMATION
+        } else {
+            FOF_ALLOWUNDO
+        };
+        run_file_operation(flags, "Delete", move |op| unsafe {
             for p in &paths {
                 let item = create_shell_item(p)?;
                 op.DeleteItem(&item, None)
                     .map_err(|e| format!("Queue delete '{}' failed: {}", p, e.message()))?;
             }
-            op.PerformOperations()
-                .map_err(|e| format!("Delete failed: {}", e.message()))?;
             Ok(())
         })
     })
@@ -103,16 +84,11 @@ pub async fn rename_item(path: String, new_name: String) -> Result<(), String> {
         return Err("File name cannot be empty".to_string());
     }
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-                .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
-            let _ = op.SetOperationFlags(FOF_ALLOWUNDO);
+        run_file_operation(FOF_ALLOWUNDO, "Rename", move |op| unsafe {
             let item = create_shell_item(&path)?;
             let wide_name = to_wide(&trimmed);
             op.RenameItem(&item, PCWSTR(wide_name.as_ptr()), None)
                 .map_err(|e| format!("Queue rename failed: {}", e.message()))?;
-            op.PerformOperations()
-                .map_err(|e| format!("Rename failed: {}", e.message()))?;
             Ok(())
         })
     })

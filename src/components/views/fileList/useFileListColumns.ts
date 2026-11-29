@@ -1,0 +1,310 @@
+import { useEffect, useRef, useState } from "react";
+import type { Translations } from "../../../i18n/en";
+import { COLUMN_MAP } from "../../../lib/columns";
+import type {
+  ColumnKey,
+  DateFormatMode,
+  FileEntry,
+  SizeFormatMode,
+} from "../../../types";
+import { getCellDisplayText } from "./cellText";
+
+export interface ActiveResizeState {
+  col: ColumnKey;
+  width: number;
+  lockNameWidth: number;
+  lockScrollWidth: number;
+}
+
+export interface DragColumnState {
+  col: ColumnKey;
+  fromIdx: number;
+  targetIdx: number | null;
+}
+
+interface UseFileListColumnsOptions {
+  visibleColumns: ColumnKey[];
+  columnWidths: Record<ColumnKey, number>;
+  dateFormat: DateFormatMode;
+  sizeFormat: SizeFormatMode;
+  sortedEntries: FileEntry[];
+  t: Translations;
+  headerRowRef: React.RefObject<HTMLDivElement | null>;
+  scrollParentRef: React.RefObject<HTMLDivElement | null>;
+  setColumnWidth: (col: ColumnKey, width: number) => void;
+  setColumnWidths: (widths: Record<ColumnKey, number>) => void;
+  reorderColumn: (fromIdx: number, toIdx: number) => void;
+}
+
+export function useFileListColumns({
+  visibleColumns,
+  columnWidths,
+  dateFormat,
+  sizeFormat,
+  sortedEntries,
+  t,
+  headerRowRef,
+  scrollParentRef,
+  setColumnWidth,
+  setColumnWidths,
+  reorderColumn,
+}: UseFileListColumnsOptions) {
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const colDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNextSortClickRef = useRef(false);
+  const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+
+  const [activeResize, setActiveResize] = useState<ActiveResizeState | null>(null);
+  const [dragCol, setDragCol] = useState<DragColumnState | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      colDragCleanupRef.current?.();
+    };
+  }, []);
+
+  const colWidth = (col: ColumnKey): number =>
+    columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
+
+  const startResize = (
+    col: ColumnKey,
+    startX: number,
+    cellEl: HTMLElement | null
+  ) => {
+    resizeCleanupRef.current?.();
+
+    const meta = COLUMN_MAP[col];
+    const initW = cellEl
+      ? Math.round(cellEl.getBoundingClientRect().width)
+      : colWidth(col);
+    const nameCellEl =
+      headerRowRef.current?.querySelector<HTMLElement>('[data-col="name"]') ?? null;
+    const lockNameWidth = nameCellEl
+      ? Math.round(nameCellEl.getBoundingClientRect().width)
+      : Math.max(160, colWidth("name"));
+    const fallbackMinWidth =
+      visibleColumns.reduce(
+        (sum, c, idx) => sum + (idx === 0 ? Math.max(160, colWidth("name")) : colWidth(c)),
+        0
+      ) + 20;
+    const lockScrollWidth = scrollParentRef.current
+      ? scrollParentRef.current.scrollWidth
+      : fallbackMinWidth;
+
+    const minW = meta.minWidth;
+    const maxW = meta.maxWidth;
+    let latestWidth = Math.max(minW, Math.min(maxW, initW));
+    let rafId: number | null = null;
+
+    setActiveResize({
+      col,
+      width: latestWidth,
+      lockNameWidth,
+      lockScrollWidth,
+    });
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: MouseEvent) => {
+      latestWidth = Math.max(
+        minW,
+        Math.min(maxW, Math.round(initW + (ev.clientX - startX)))
+      );
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setActiveResize((prev) =>
+            prev ? { ...prev, width: latestWidth } : prev
+          );
+        });
+      }
+    };
+
+    const cleanup = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onFinish);
+      window.removeEventListener("blur", onFinish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+      setActiveResize(null);
+    };
+
+    const onFinish = () => {
+      cleanup();
+      setColumnWidth(col, latestWidth);
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onFinish);
+    window.addEventListener("blur", onFinish);
+  };
+
+  const startColumnReorder = (
+    col: ColumnKey,
+    fromIdx: number,
+    startX: number
+  ) => {
+    if (COLUMN_MAP[col].locked || fromIdx <= 0) return;
+    colDragCleanupRef.current?.();
+
+    let dragging = false;
+    let targetIdx: number | null = null;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+
+    const findTargetIdx = (clientX: number): number | null => {
+      const header = headerRowRef.current;
+      if (!header || visibleColumns.length <= 2) return null;
+      const cells = Array.from(
+        header.querySelectorAll<HTMLElement>("[data-col]")
+      );
+      let firstNonLockedLeft = Number.POSITIVE_INFINITY;
+      let lastNonLockedRight = Number.NEGATIVE_INFINITY;
+
+      for (let i = 1; i < cells.length; i++) {
+        const rect = cells[i].getBoundingClientRect();
+        if (i === 1) firstNonLockedLeft = rect.left;
+        lastNonLockedRight = rect.right;
+        if (clientX >= rect.left && clientX <= rect.right) {
+          return i;
+        }
+      }
+      if (clientX < firstNonLockedLeft) return 1;
+      if (clientX > lastNonLockedRight) return cells.length - 1;
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 6) return;
+        dragging = true;
+        suppressNextSortClickRef.current = true;
+        document.body.style.cursor = "grabbing";
+        document.body.style.userSelect = "none";
+      }
+      const nextTarget = findTargetIdx(ev.clientX);
+      targetIdx = nextTarget;
+      setDragCol({ col, fromIdx, targetIdx: nextTarget });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("blur", onEnd);
+      if (dragging) {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        window.setTimeout(() => {
+          suppressNextSortClickRef.current = false;
+        }, 0);
+      }
+      if (colDragCleanupRef.current === cleanup) {
+        colDragCleanupRef.current = null;
+      }
+      setDragCol(null);
+    };
+
+    const onEnd = () => {
+      const dropTarget = targetIdx;
+      const didDrag = dragging;
+      cleanup();
+      if (didDrag && dropTarget !== null && dropTarget !== fromIdx) {
+        reorderColumn(fromIdx, dropTarget);
+      }
+    };
+
+    colDragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("blur", onEnd);
+  };
+
+  const measureAutoFitWidth = (col: ColumnKey): number => {
+    const meta = COLUMN_MAP[col];
+    if (!measureCtxRef.current) {
+      const canvas = document.createElement("canvas");
+      measureCtxRef.current = canvas.getContext("2d");
+    }
+    const ctx = measureCtxRef.current;
+    if (!ctx) return meta.defaultWidth;
+
+    const fontFamily = meta.mono
+      ? 'ui-monospace, "Cascadia Mono", Consolas, monospace'
+      : '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+
+    ctx.font = '500 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+    let maxW = ctx.measureText(t.columns[col]).width + 36;
+
+    ctx.font = `400 12.5px ${fontFamily}`;
+    const sampleLimit = Math.min(sortedEntries.length, 300);
+    const extraPad = col === "name" ? 42 : col === "sync_status" ? 38 : 22;
+    for (let i = 0; i < sampleLimit; i++) {
+      const text = getCellDisplayText(sortedEntries[i], col, dateFormat, sizeFormat, t);
+      const w = ctx.measureText(text).width + extraPad;
+      if (w > maxW) maxW = w;
+    }
+
+    return Math.max(meta.minWidth, Math.min(meta.maxWidth, Math.ceil(maxW)));
+  };
+
+  const autoFitColumn = (col: ColumnKey) => {
+    setColumnWidth(col, measureAutoFitWidth(col));
+  };
+
+  const autoFitAllColumns = () => {
+    const next = { ...columnWidths };
+    for (const col of visibleColumns) {
+      next[col] = measureAutoFitWidth(col);
+    }
+    setColumnWidths(next);
+  };
+
+  const effectiveColWidth = (col: ColumnKey): number => {
+    if (activeResize) {
+      if (col === activeResize.col) return activeResize.width;
+      return col === "name" ? activeResize.lockNameWidth : colWidth(col);
+    }
+    return col === "name" ? Math.max(160, colWidth("name")) : colWidth(col);
+  };
+
+  const gridTemplate = activeResize
+    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
+    : visibleColumns
+        .map((col, idx) =>
+          idx === 0
+            ? `minmax(${Math.max(160, colWidth("name"))}px, 1fr)`
+            : `${colWidth(col)}px`
+        )
+        .join(" ");
+
+  const baseMinWidth =
+    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
+
+  const containerMinWidth = activeResize
+    ? Math.max(baseMinWidth, activeResize.lockScrollWidth)
+    : baseMinWidth;
+
+  return {
+    activeResize,
+    dragCol,
+    gridTemplate,
+    containerMinWidth,
+    suppressNextSortClickRef,
+    startResize,
+    startColumnReorder,
+    autoFitColumn,
+    autoFitAllColumns,
+  };
+}

@@ -1,0 +1,52 @@
+import { normalizeFolderKey } from "../../lib/folderPrefs";
+import type { AppSlice, AppState } from "../types";
+
+let toastSeq = 0;
+
+export type OverlaySlice = Pick<
+  AppState,
+  | "previewTarget"
+  | "contextMenu"
+  | "renamingPath"
+  | "dragState"
+  | "toastMessage"
+  | "fsRevision"
+  | "lastFsChangedPath"
+  | "setPreviewTarget"
+  | "setContextMenu"
+  | "setRenamingPath"
+  | "setDragState"
+  | "showToast"
+  | "notifyFsChanged"
+>;
+
+export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
+  previewTarget: null,
+  contextMenu: null,
+  renamingPath: null,
+  dragState: null,
+  toastMessage: null,
+  fsRevision: 0,
+  lastFsChangedPath: null,
+
+  setPreviewTarget: (previewTarget) => set({ previewTarget }),
+  setContextMenu: (contextMenu) => set({ contextMenu }),
+  setRenamingPath: (renamingPath) => set({ renamingPath }),
+  setDragState: (dragState) => set({ dragState }),
+  showToast: (text, kind = "info") => {
+    const id = ++toastSeq;
+    set({ toastMessage: { id, text, kind } });
+    window.setTimeout(() => {
+      if (get().toastMessage?.id === id) {
+        set({ toastMessage: null });
+      }
+    }, 3000);
+  },
+  notifyFsChanged: (changedPath = null) =>
+    set((s) => ({
+      fsRevision: s.fsRevision + 1,
+      lastFsChangedPath: changedPath
+        ? normalizeFolderKey(changedPath) || null
+        : null,
+    })),
+});

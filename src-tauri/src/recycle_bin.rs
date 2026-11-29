@@ -1,7 +1,8 @@
 use crate::drives::list_local_drive_paths;
 use crate::models::RecycleBinEntry;
 use crate::win_util::{
-    create_shell_item, filetime_i64_to_unix_ms, run_sta, to_wide, utf16_bytes_to_string,
+    create_shell_item, filetime_i64_to_unix_ms, run_file_operation, run_sta, to_wide,
+    utf16_bytes_to_string,
 };
 use std::cmp::Reverse;
 use std::fs::File;
@@ -9,10 +10,8 @@ use std::io::Read;
 use std::path::Path;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, SHEmptyRecycleBinW, FOF_SILENT, SHERB_NOCONFIRMATION,
-    SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    SHEmptyRecycleBinW, FOF_SILENT, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
 };
 
 fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
@@ -104,11 +103,7 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-                .map_err(|e| format!("IFileOperation init failed: {}", e.message()))?;
-            let _ = op.SetOperationFlags(FOF_SILENT);
-
+        let meta_to_remove = run_file_operation(FOF_SILENT, "Restore", move |op| unsafe {
             let mut meta_to_remove = Vec::new();
 
             for item in &items {
@@ -135,14 +130,13 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
                 }
             }
 
-            op.PerformOperations()
-                .map_err(|e| format!("Restore failed: {}", e.message()))?;
+            Ok(meta_to_remove)
+        })?;
 
-            for meta in meta_to_remove {
-                let _ = std::fs::remove_file(meta);
-            }
-            Ok(())
-        })
+        for meta in meta_to_remove {
+            let _ = std::fs::remove_file(meta);
+        }
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
