@@ -1,11 +1,28 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { marked } from "marked";
+import { Marked } from "marked";
 import { ExternalLink, Maximize2, Minimize2, X, File as FileIcon } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { formatBytes, formatDateTime } from "../../lib/format";
+import { sanitizeHtml } from "../../lib/sanitizeHtml";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { FileEntry, PreviewData } from "../../types";
+
+const ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+const safeMarkdown = new Marked({
+  renderer: {
+    html({ text }) {
+      return text.replace(/[&<>"']/g, (ch) => ESCAPE_MAP[ch] ?? ch);
+    },
+  },
+});
 
 interface QuickPreviewProps {
   onStepEntry: (delta: -1 | 1) => void;
@@ -90,8 +107,8 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
     if (!data || data.kind !== "text" || !data.isMarkdown || !renderMarkdown) {
       return "";
     }
-    const raw = marked.parse(data.content, { async: false }) as string;
-    return raw.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "");
+    const raw = safeMarkdown.parse(data.content, { async: false }) as string;
+    return sanitizeHtml(raw);
   }, [data, renderMarkdown]);
 
   if (!entry) return null;
