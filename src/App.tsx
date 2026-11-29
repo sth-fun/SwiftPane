@@ -62,19 +62,12 @@ export function App() {
     return () => mq.removeEventListener("change", apply);
   }, [theme]);
 
-  // Reveal main window once initial themed frame has painted
+  // Reveal main window immediately after first commit without waiting on throttled hidden rAF ticks
   useEffect(() => {
-    let raf1 = 0;
-    let raf2 = 0;
-    raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        void api.revealMainWindow().catch(() => {});
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
+    const timer = window.setTimeout(() => {
+      void api.revealMainWindow().catch(() => {});
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // Initial system sidebar load & sync backend settings
