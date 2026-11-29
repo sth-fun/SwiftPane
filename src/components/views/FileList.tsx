@@ -188,14 +188,23 @@ export const FileList: React.FC<FileListProps> = ({
   // Inline rename state
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const sortedEntriesRef = useRef(sortedEntries);
+  sortedEntriesRef.current = sortedEntries;
   const isRenamingThisPane = renamingPath?.paneId === paneId;
 
   useEffect(() => {
     if (!isRenamingThisPane || !renamingPath) return;
-    const target = entries.find((e) => e.path === renamingPath.path);
-    if (!target) return;
+    const target = entriesRef.current.find((e) => e.path === renamingPath.path);
+    const idx = sortedEntriesRef.current.findIndex((e) => e.path === renamingPath.path);
+    if (!target || idx < 0) {
+      setRenamingPath(null);
+      return;
+    }
+    virtualizer.scrollToIndex(idx, { align: "auto" });
     setRenameDraft(target.name);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       const input = renameInputRef.current;
       if (!input) return;
       input.focus();
@@ -207,8 +216,16 @@ export const FileList: React.FC<FileListProps> = ({
         }
       }
       input.select();
-    }, 10);
-  }, [isRenamingThisPane, renamingPath, entries]);
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [isRenamingThisPane, renamingPath, virtualizer, setRenamingPath]);
+
+  useEffect(() => {
+    if (!isRenamingThisPane || !renamingPath) return;
+    if (!sortedEntries.some((e) => e.path === renamingPath.path)) {
+      setRenamingPath(null);
+    }
+  }, [isRenamingThisPane, renamingPath, sortedEntries, setRenamingPath]);
 
   const commitRename = useCallback(
     async (entry: FileEntry) => {
