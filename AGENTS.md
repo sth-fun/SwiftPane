@@ -117,8 +117,9 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 
 npm test
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 npm run tauri build -- --no-bundle   # stop any running swift-pane.exe first
 ```
 
