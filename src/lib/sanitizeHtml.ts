@@ -54,23 +54,50 @@ const BLOCKED_TAGS = new Set([
   "noscript",
 ]);
 
+const BLOCKED_INTERNAL_HOSTS = new Set([
+  "swifticon.localhost",
+  "swiftthumb.localhost",
+  "tauri.localhost",
+  "ipc.localhost",
+]);
+
 function isSafeUrl(raw: string, allowMailto: boolean, allowSwiftfile: boolean): boolean {
-  const cleaned = raw.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
-  if (!cleaned) return false;
-  if (cleaned.startsWith("#") || cleaned.startsWith("/") || cleaned.startsWith("./") || cleaned.startsWith("../")) {
-    return !cleaned.startsWith("//");
+  const compact = raw.replace(/[\u0000-\u0020]+/g, "");
+  if (!compact) return false;
+  if (compact.startsWith("//") || compact.startsWith("/\\") || compact.startsWith("\\")) {
+    return false;
   }
-  if (cleaned.startsWith("http://swiftfile.localhost/")) {
-    return allowSwiftfile;
+  if (compact.startsWith("#")) return true;
+  if (/^https?:/i.test(compact) && !/^https?:\/\//i.test(compact)) {
+    return false;
   }
-  if (cleaned.startsWith("https:") || cleaned.startsWith("http:")) {
-    return true;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(compact, "https://swiftpane.invalid/");
+  } catch {
+    return false;
   }
-  if (allowMailto && cleaned.startsWith("mailto:")) {
-    return true;
+
+  const protocol = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+
+  if (parsed.origin === "https://swiftpane.invalid") {
+    return !/^[a-z][a-z0-9+.-]*:/i.test(compact);
   }
-  // Allow plain relative filenames without scheme
-  return !/^[a-z][a-z0-9+.-]*:/i.test(cleaned);
+  if (protocol === "mailto:") {
+    return allowMailto;
+  }
+  if (protocol !== "http:" && protocol !== "https:") {
+    return false;
+  }
+  if (BLOCKED_INTERNAL_HOSTS.has(host) || host.endsWith(".tauri.localhost")) {
+    return false;
+  }
+  if (host === "swiftfile.localhost") {
+    return allowSwiftfile && protocol === "http:";
+  }
+  return true;
 }
 
 function sanitizeNodeChildren(parent: Node): void {

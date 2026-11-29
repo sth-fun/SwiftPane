@@ -1,6 +1,8 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::models::ClipboardState;
-use crate::win_util::{to_wide, wide_to_string};
+use crate::win_util::{
+    is_invalid_win_filename_char, is_reserved_dos_name, to_wide, wide_to_string,
+};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
@@ -108,7 +110,14 @@ fn sanitize_relative_path(raw: &str) -> Result<Vec<String>, String> {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." || seg.contains(':') {
+        let trimmed_tail = seg.trim_end_matches(['.', ' ']);
+        if seg.ends_with(['.', ' '])
+            || trimmed_tail.is_empty()
+            || trimmed_tail == "."
+            || trimmed_tail == ".."
+            || seg.chars().any(is_invalid_win_filename_char)
+            || is_reserved_dos_name(seg)
+        {
             return Err(format!("Rejected unsafe clipboard path segment: '{}'", raw));
         }
         parts.push(seg.to_string());
@@ -244,9 +253,10 @@ pub async fn clipboard_set_files(paths: Vec<String>, is_cut: bool) -> Result<(),
             let set1 = SetClipboardData(CF_HDROP.0 as u32, HANDLE(hmem_guard.handle().0));
             if set1.is_ok() {
                 hmem_guard.disarm();
-            }
-            if eff_fmt != 0 && SetClipboardData(eff_fmt, HANDLE(heff_guard.handle().0)).is_ok() {
-                heff_guard.disarm();
+                if eff_fmt != 0 && SetClipboardData(eff_fmt, HANDLE(heff_guard.handle().0)).is_ok()
+                {
+                    heff_guard.disarm();
+                }
             }
             let _ = CloseClipboard();
 
@@ -525,4 +535,50 @@ pub async fn clipboard_paste_virtual_files(dest_dir: String) -> Result<usize, St
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_relative_path;
+
+    #[test]
+    fn sanitize_relative_path_allows_valid_nested_paths() {
+        assert_eq!(
+            sanitize_relative_path(r"folder\sub\report.txt").unwrap(),
+            vec!["folder", "sub", "report.txt"]
+        );
+        assert_eq!(
+            sanitize_relative_path("./docs/README.md").unwrap(),
+            vec!["docs", "README.md"]
+        );
+    }
+
+    #[test]
+    fn sanitize_relative_path_rejects_traversal_and_invalid_segments() {
+        for bad in [
+            "",
+            ".",
+            "..",
+            r".. \payload.txt",
+            r"a\..\b",
+            r"a\.. \b",
+            r"a\file.",
+            r"a\file ",
+            r"C:\evil.txt",
+            r"a\b:c",
+            "a\\bad*name.txt",
+            "a\\bad\0name.txt",
+            "CON",
+            "con.txt",
+            r"sub\NUL.bin",
+            r"sub\COM1",
+            r"sub\lpt9.log",
+        ] {
+            assert!(
+                sanitize_relative_path(bad).is_err(),
+                "expected rejection for '{}'",
+                bad
+            );
+        }
+    }
 }

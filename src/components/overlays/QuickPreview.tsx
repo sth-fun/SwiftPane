@@ -113,6 +113,26 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
     return sanitizeHtml(raw);
   }, [data, renderMarkdown]);
 
+  const handleMarkdownClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const anchor = (e.target as HTMLElement | null)?.closest("a[href]");
+    if (!(anchor instanceof HTMLAnchorElement)) return;
+    const href = anchor.getAttribute("href")?.trim();
+    if (!href) return;
+    e.preventDefault();
+    if (/^https?:\/\//i.test(href)) {
+      void api.openExternalUrl(href).catch((err) => showToast(String(err), "error"));
+    } else if (href.startsWith("#")) {
+      const id = href.slice(1);
+      if (id) {
+        const escaped =
+          typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(id)
+            : id.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+        e.currentTarget.querySelector(`[id="${escaped}"]`)?.scrollIntoView({ behavior: "smooth" });
+      }
+    }
+  };
+
   if (!entry) return null;
 
   return (
@@ -236,6 +256,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
               )}
               {data.isMarkdown && renderMarkdown ? (
                 <div
+                  onClick={handleMarkdownClick}
                   className="flex-1 overflow-auto px-7 py-5 md-preview text-[13.5px] select-text"
                   dangerouslySetInnerHTML={{ __html: renderedHtml }}
                 />

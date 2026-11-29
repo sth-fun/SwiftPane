@@ -16,6 +16,7 @@ use models::AppInfo;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
 use std::io::Read;
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -264,13 +265,23 @@ pub fn run() {
                 let resp = if mime == "application/octet-stream" {
                     build_response(403, None, None, Vec::new())
                 } else {
-                    match std::fs::File::open(&path) {
-                        Ok(file) => {
-                            let is_file = file.metadata().map(|m| m.is_file()).unwrap_or(false);
-                            if !is_file {
-                                build_response(404, None, None, Vec::new())
-                            } else {
-                                let mut data = Vec::new();
+                    match std::fs::metadata(&path) {
+                        Ok(meta) if !meta.is_file() => build_response(404, None, None, Vec::new()),
+                        Ok(meta)
+                            if crate::win_util::is_cloud_placeholder_attrs(
+                                meta.file_attributes(),
+                            ) =>
+                        {
+                            build_response(403, None, None, Vec::new())
+                        }
+                        Ok(meta) if meta.len() > MAX_SWIFTFILE_BYTES => {
+                            build_response(413, None, None, Vec::new())
+                        }
+                        Ok(meta) => match std::fs::File::open(&path) {
+                            Ok(file) => {
+                                let mut data = Vec::with_capacity(
+                                    (meta.len() as usize).min(MAX_SWIFTFILE_BYTES as usize),
+                                );
                                 match file.take(MAX_SWIFTFILE_BYTES + 1).read_to_end(&mut data) {
                                     Ok(_) if (data.len() as u64) > MAX_SWIFTFILE_BYTES => {
                                         build_response(413, None, None, Vec::new())
@@ -279,7 +290,8 @@ pub fn run() {
                                     Err(_) => build_response(404, None, None, Vec::new()),
                                 }
                             }
-                        }
+                            Err(_) => build_response(404, None, None, Vec::new()),
+                        },
                         Err(_) => build_response(404, None, None, Vec::new()),
                     }
                 };

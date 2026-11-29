@@ -1,6 +1,9 @@
 use crate::drives::is_internal_wsl_distro;
 use crate::fs_scan::normalize_dir_path;
-use crate::win_util::{create_shell_item, run_file_operation, run_sta, to_wide};
+use crate::win_util::{
+    create_shell_item, is_invalid_win_filename_char, is_reserved_dos_name, run_file_operation,
+    run_sta, to_wide,
+};
 use serde::Serialize;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
@@ -82,10 +85,7 @@ pub async fn delete_items(paths: Vec<String>, permanent: bool) -> Result<(), Str
 
 #[tauri::command]
 pub async fn rename_item(path: String, new_name: String) -> Result<(), String> {
-    let trimmed = new_name.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("File name cannot be empty".to_string());
-    }
+    let trimmed = validate_entry_name(&new_name, "File")?;
     tokio::task::spawn_blocking(move || {
         run_file_operation(FOF_ALLOWUNDO, "Rename", move |op| unsafe {
             let item = create_shell_item(&path)?;
@@ -107,14 +107,17 @@ fn validate_entry_name(name: &str, kind: &str) -> Result<String, String> {
     if trimmed == "." || trimmed == ".." {
         return Err(format!("Invalid {} name", kind.to_ascii_lowercase()));
     }
-    if trimmed
-        .chars()
-        .any(|c| matches!(c, '\\' | '/' | ':' | '\0'))
-    {
-        return Err(format!("{} name cannot contain path separators", kind));
+    if trimmed.chars().any(is_invalid_win_filename_char) {
+        return Err(format!(
+            "{} name contains invalid characters (< > : \" / \\ | ? *)",
+            kind
+        ));
     }
-    if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+    if trimmed.ends_with(['.', ' ']) {
         return Err(format!("{} name cannot end with a dot or space", kind));
+    }
+    if is_reserved_dos_name(trimmed) {
+        return Err(format!("{} name is a reserved Windows device name", kind));
     }
     Ok(trimmed.to_string())
 }
@@ -386,9 +389,12 @@ fn can_use_wt(arg: &str) -> bool {
 
 fn is_safe_cmd_inline_path(path: &str) -> bool {
     can_use_wt(path)
-        && !path
-            .chars()
-            .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')' | '!'))
+        && !path.chars().any(|c| {
+            matches!(
+                c,
+                '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')' | '!' | ',' | '='
+            )
+        })
 }
 
 fn spawn_cmd_in_dir(clean: &str) -> Result<(), String> {
@@ -470,7 +476,14 @@ fn spawn_powershell_in_dir(clean: &str) -> Result<(), String> {
     spawn_cmd_in_dir(clean)
 }
 
+fn is_valid_wsl_distro_arg(distro: &str) -> bool {
+    !distro.is_empty() && !distro.starts_with('-') && !distro.chars().any(char::is_control)
+}
+
 fn spawn_wsl_in_dir(clean: &str, distro: &str) -> bool {
+    if !is_valid_wsl_distro_arg(distro) {
+        return false;
+    }
     let cd_target = resolve_wsl_cd_target(clean, distro);
     let mut wsl_args = vec!["-d", distro];
     if let Some(ref target) = cd_target {
@@ -481,7 +494,7 @@ fn spawn_wsl_in_dir(clean: &str, distro: &str) -> bool {
         wsl_args.push(target);
     }
 
-    let wt_safe = cd_target.as_deref().is_none_or(can_use_wt);
+    let wt_safe = can_use_wt(distro) && cd_target.as_deref().is_none_or(can_use_wt);
     if wt_safe {
         let mut wt_args = vec!["--", "wsl.exe"];
         wt_args.extend(wsl_args.iter().copied());
@@ -564,7 +577,8 @@ pub async fn filter_directories(paths: Vec<String>) -> Vec<String> {
 mod tests {
     use super::{
         can_use_wt, has_control_chars, is_internal_wsl_distro, is_safe_cmd_inline_path,
-        parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name, validate_external_url,
+        is_valid_wsl_distro_arg, parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
+        validate_external_url,
     };
 
     #[test]
@@ -628,6 +642,13 @@ mod tests {
         assert!(validate_entry_name("D:foo", "File").is_err());
         assert!(validate_entry_name("bad\0name", "File").is_err());
         assert!(validate_entry_name("trailing.", "File").is_err());
+        for bad in ["bad<name", "bad*name", "bad?name", "CON", "nul.txt", "COM1"] {
+            assert!(
+                validate_entry_name(bad, "File").is_err(),
+                "expected err: {}",
+                bad
+            );
+        }
     }
 
     #[test]
@@ -637,6 +658,12 @@ mod tests {
         assert!(has_control_chars("line1\rline2"));
         assert!(has_control_chars("bad\0path"));
 
+        assert!(is_valid_wsl_distro_arg("Ubuntu-24.04"));
+        assert!(!is_valid_wsl_distro_arg(""));
+        assert!(!is_valid_wsl_distro_arg("-d"));
+        assert!(!is_valid_wsl_distro_arg("Ubuntu\n"));
+        assert!(!can_use_wt("Ubuntu ; calc.exe"));
+
         assert!(can_use_wt(r"D:\My Folder\foo"));
         assert!(!can_use_wt(r"D:\foo;calc.exe"));
         assert!(!can_use_wt(r#"D:\foo"bar"#));
@@ -645,6 +672,7 @@ mod tests {
         assert!(is_safe_cmd_inline_path(r"\\server\share\My Folder"));
         for bad in [
             "a&b", "a|b", "a<b", "a>b", "a^b", "%TEMP%", "a(b)", "a!b", "a;b", "a\"b", "a\nb",
+            "a,b", "a=b",
         ] {
             assert!(!is_safe_cmd_inline_path(bad), "expected unsafe: {}", bad);
         }

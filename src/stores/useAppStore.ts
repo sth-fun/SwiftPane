@@ -13,7 +13,19 @@ import { createPaneSlice } from "./slices/paneSlice";
 import { createSettingsSlice } from "./slices/settingsSlice";
 import { createSidebarSlice } from "./slices/sidebarSlice";
 import { makeTab } from "./storeHelpers";
-import { VIRTUAL_HOME, type PaneId, type TabState, type ToolbarItem } from "../types";
+import {
+  VIRTUAL_HOME,
+  type DateFormatMode,
+  type DensityMode,
+  type LocaleCode,
+  type PaneId,
+  type PinnedCustomItem,
+  type SizeFormatMode,
+  type TabState,
+  type ThemeMode,
+  type ToolbarDisplayMode,
+  type ToolbarItem,
+} from "../types";
 import type { AppState } from "./types";
 
 export type { DragOperationState } from "./types";
@@ -55,11 +67,66 @@ export function sanitizePaneTabs(
   return cleaned.length > 0 ? cleaned : [makeTab(VIRTUAL_HOME)];
 }
 
+const THEME_MODES: readonly ThemeMode[] = ["system", "light", "dark"];
+const DENSITY_MODES: readonly DensityMode[] = ["comfortable", "compact"];
+const LOCALE_CODES: readonly LocaleCode[] = ["en"];
+const DATE_FORMAT_MODES: readonly DateFormatMode[] = ["standard", "seconds", "relative"];
+const SIZE_FORMAT_MODES: readonly SizeFormatMode[] = ["auto", "kb", "bytes"];
+const TOOLBAR_DISPLAY_MODES: readonly ToolbarDisplayMode[] = ["icons", "icons-labels"];
+
+function pickEnum<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof raw === "string" && (allowed as readonly string[]).includes(raw)
+    ? (raw as T)
+    : fallback;
+}
+
+function pickBoolean(raw: unknown, fallback: boolean): boolean {
+  return typeof raw === "boolean" ? raw : fallback;
+}
+
+function pickClampedNumber(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+  round = false
+): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  const val = round ? Math.round(raw) : raw;
+  return Math.max(min, Math.min(max, val));
+}
+
+function sanitizeCustomPinned(raw: unknown): PinnedCustomItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: PinnedCustomItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const candidate = item as Partial<PinnedCustomItem>;
+    if (
+      typeof candidate.id === "string" &&
+      candidate.id.trim() &&
+      typeof candidate.name === "string" &&
+      candidate.name.trim() &&
+      typeof candidate.path === "string" &&
+      candidate.path.trim()
+    ) {
+      items.push({
+        id: candidate.id,
+        name: candidate.name,
+        path: candidate.path,
+      });
+    }
+  }
+  return items;
+}
+
 export function mergePersistedState(
   persistedState: unknown,
   currentState: AppState
 ): AppState {
-  const persisted = (persistedState as Partial<AppState> | undefined) ?? {};
+  const persisted = (
+    persistedState && typeof persistedState === "object" ? persistedState : {}
+  ) as Partial<AppState>;
   const defaultSortField =
     persisted.defaultSortField && persisted.defaultSortField in COLUMN_MAP
       ? persisted.defaultSortField
@@ -77,23 +144,32 @@ export function mergePersistedState(
     persisted.defaultTerminal.trim()
       ? persisted.defaultTerminal
       : currentState.defaultTerminal;
-  const isDualPane =
-    typeof persisted.isDualPane === "boolean"
-      ? persisted.isDualPane
-      : currentState.isDualPane;
+  const isDualPane = pickBoolean(persisted.isDualPane, currentState.isDualPane);
   const activePane: PaneId = isDualPane
     ? persisted.activePane === "right"
       ? "right"
       : "left"
     : "left";
-  const splitRatio =
-    typeof persisted.splitRatio === "number" && Number.isFinite(persisted.splitRatio)
-      ? Math.max(0.22, Math.min(0.78, persisted.splitRatio))
-      : currentState.splitRatio;
-  const recentLimit =
-    typeof persisted.recentLimit === "number" && Number.isFinite(persisted.recentLimit)
-      ? Math.max(1, Math.min(50, Math.round(persisted.recentLimit)))
-      : currentState.recentLimit;
+  const splitRatio = pickClampedNumber(persisted.splitRatio, 0.22, 0.78, currentState.splitRatio);
+  const sidebarWidth = pickClampedNumber(
+    persisted.sidebarWidth,
+    160,
+    420,
+    currentState.sidebarWidth,
+    true
+  );
+  const recentLimit = pickClampedNumber(
+    persisted.recentLimit,
+    1,
+    50,
+    currentState.recentLimit,
+    true
+  );
+  const recentPaths = Array.isArray(persisted.recentPaths)
+    ? persisted.recentPaths
+        .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+        .slice(0, recentLimit)
+    : currentState.recentPaths;
   const toolbarItems = Array.isArray(persisted.toolbarItems)
     ? persisted.toolbarItems.filter(
         (item): item is ToolbarItem =>
@@ -111,25 +187,54 @@ export function mergePersistedState(
     : rightTabs[0].id;
   return {
     ...currentState,
-    ...persisted,
+    theme: pickEnum(persisted.theme, THEME_MODES, currentState.theme),
+    density: pickEnum(persisted.density, DENSITY_MODES, currentState.density),
+    locale: pickEnum(persisted.locale, LOCALE_CODES, currentState.locale),
     isDualPane,
     activePane,
     splitRatio,
-    recentLimit,
-    toolbarItems,
-    tabs: { left: leftTabs, right: rightTabs },
-    activeTabId: { left: leftActiveId, right: rightActiveId },
+    sidebarWidth,
+    showHidden: pickBoolean(persisted.showHidden, currentState.showHidden),
+    foldersFirst: pickBoolean(persisted.foldersFirst, currentState.foldersFirst),
+    doubleClickBlankToGoUp: pickBoolean(
+      persisted.doubleClickBlankToGoUp,
+      currentState.doubleClickBlankToGoUp
+    ),
+    minimizeToTray: pickBoolean(persisted.minimizeToTray, currentState.minimizeToTray),
+    globalShortcut:
+      typeof persisted.globalShortcut === "string"
+        ? persisted.globalShortcut
+        : currentState.globalShortcut,
     defaultTerminal,
-    hiddenKnownIds,
     visibleColumns: sanitizeVisibleColumns(
       persisted.visibleColumns ?? currentState.visibleColumns
     ),
     columnWidths: mergeColumnWidths(
       persisted.columnWidths ?? currentState.columnWidths
     ),
+    dateFormat: pickEnum(persisted.dateFormat, DATE_FORMAT_MODES, currentState.dateFormat),
+    sizeFormat: pickEnum(persisted.sizeFormat, SIZE_FORMAT_MODES, currentState.sizeFormat),
+    rememberFolderSort: pickBoolean(
+      persisted.rememberFolderSort,
+      currentState.rememberFolderSort
+    ),
     defaultSortField,
     defaultSortDirection,
     folderPrefs: sanitizeFolderPrefs(persisted.folderPrefs),
+    customPinned: sanitizeCustomPinned(persisted.customPinned),
+    hiddenKnownIds,
+    recentEnabled: pickBoolean(persisted.recentEnabled, currentState.recentEnabled),
+    recentLimit,
+    recentPaths,
+    toolbarEnabled: pickBoolean(persisted.toolbarEnabled, currentState.toolbarEnabled),
+    toolbarDisplayMode: pickEnum(
+      persisted.toolbarDisplayMode,
+      TOOLBAR_DISPLAY_MODES,
+      currentState.toolbarDisplayMode
+    ),
+    toolbarItems,
+    tabs: { left: leftTabs, right: rightTabs },
+    activeTabId: { left: leftActiveId, right: rightActiveId },
   };
 }
 

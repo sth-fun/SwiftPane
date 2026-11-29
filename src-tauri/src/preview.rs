@@ -178,21 +178,21 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
         let size = meta.len();
         let file_type = describe_file_type(&ext, false);
 
-        if is_image_ext(&ext) {
-            let encoded = utf8_percent_encode(&path, NON_ALPHANUMERIC).to_string();
-            return Ok(PreviewData::Image {
-                url: format!("http://swiftfile.localhost/file?path={}", encoded),
-                size,
-                file_type,
-            });
-        }
-
         if is_cloud_placeholder_attrs(meta.file_attributes()) {
             return Ok(PreviewData::Binary {
                 size,
                 created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
                 modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
                 file_type: format!("{} (Cloud placeholder)", file_type),
+            });
+        }
+
+        if is_image_ext(&ext) {
+            let encoded = utf8_percent_encode(&path, NON_ALPHANUMERIC).to_string();
+            return Ok(PreviewData::Image {
+                url: format!("http://swiftfile.localhost/file?path={}", encoded),
+                size,
+                file_type,
             });
         }
 

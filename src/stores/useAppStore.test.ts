@@ -113,6 +113,49 @@ describe("useAppStore", () => {
     expect(merged.tabs.right).toHaveLength(1);
   });
 
+  it("ignores corrupted runtime keys, actions, and invalid persisted settings in mergePersistedState", () => {
+    const base = useAppStore.getState();
+    const merged = mergePersistedState(
+      {
+        navigatePane: "pwned",
+        paneRuntime: null,
+        drives: "not-an-array",
+        theme: "neon",
+        density: "huge",
+        locale: "xx",
+        dateFormat: "unix",
+        sizeFormat: "tb",
+        toolbarDisplayMode: "broken",
+        sidebarWidth: 9999,
+        showHidden: "yes",
+        customPinned: [
+          null,
+          { id: "p1", name: "", path: "C:\\Bad" },
+          { id: "p2", name: "Work", path: "D:\\Work" },
+        ],
+        recentLimit: 2,
+        recentPaths: [123, "", "C:\\One", "D:\\Two", "E:\\Three"],
+        globalShortcut: 42,
+      },
+      base
+    );
+
+    expect(typeof merged.navigatePane).toBe("function");
+    expect(merged.paneRuntime).toBe(base.paneRuntime);
+    expect(merged.drives).toBe(base.drives);
+    expect(merged.theme).toBe(base.theme);
+    expect(merged.density).toBe(base.density);
+    expect(merged.locale).toBe(base.locale);
+    expect(merged.dateFormat).toBe(base.dateFormat);
+    expect(merged.sizeFormat).toBe(base.sizeFormat);
+    expect(merged.toolbarDisplayMode).toBe(base.toolbarDisplayMode);
+    expect(merged.sidebarWidth).toBe(420);
+    expect(merged.showHidden).toBe(base.showHidden);
+    expect(merged.customPinned).toEqual([{ id: "p2", name: "Work", path: "D:\\Work" }]);
+    expect(merged.recentPaths).toEqual(["C:\\One", "D:\\Two"]);
+    expect(merged.globalShortcut).toBe(base.globalShortcut);
+  });
+
   it("forces activePane to left when disabling dual pane", () => {
     useAppStore.setState({ isDualPane: true, activePane: "right" });
     useAppStore.getState().setIsDualPane(false);
