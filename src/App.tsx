@@ -80,10 +80,8 @@ export function App() {
   // Initial system sidebar load & sync backend settings
   useEffect(() => {
     void loadSystemSidebar();
-    void api.setMinimizeToTray(minimizeToTray);
-    if (globalShortcut) {
-      void api.setGlobalShortcut(globalShortcut).catch(() => {});
-    }
+    void api.setMinimizeToTray(minimizeToTray).catch(() => {});
+    void api.setGlobalShortcut(globalShortcut).catch(() => {});
   }, []);
 
   // Listen to backend ReadDirectoryChangesW fs:changed events
@@ -207,6 +205,7 @@ export function App() {
   const handleCreateItem = async (name: string) => {
     const mode = newItemDialog;
     setNewItemDialog(null);
+    if (!mode) return;
     const store = useAppStore.getState();
     const paneId = store.activePane;
     const tab = store.getActiveTab(paneId);

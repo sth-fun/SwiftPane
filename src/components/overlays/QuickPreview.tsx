@@ -75,7 +75,17 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   useEffect(() => {
     if (!entry) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === " ") {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setPreviewTarget(null);
+      } else if (e.key === " ") {
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest("button, a, input, textarea, select")
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         setPreviewTarget(null);
@@ -236,14 +246,14 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
               {error}
             </div>
           ) : data?.kind === "image" ? (
-            <div className="flex-1 overflow-auto flex items-center justify-center p-4 bg-[radial-gradient(circle,rgba(128,128,128,0.08)_1px,transparent_1px)] [background-size:16px_16px]">
+            <div className="flex-1 overflow-auto flex p-4 bg-[radial-gradient(circle,rgba(128,128,128,0.08)_1px,transparent_1px)] [background-size:16px_16px]">
               <img
                 src={data.url}
                 alt={entry.name}
                 className={
                   actualSize
-                    ? "max-w-none max-h-none"
-                    : "max-w-full max-h-full object-contain rounded shadow-sm"
+                    ? "m-auto max-w-none max-h-none"
+                    : "m-auto max-w-full max-h-full object-contain rounded shadow-sm"
                 }
               />
             </div>

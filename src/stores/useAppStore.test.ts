@@ -220,4 +220,47 @@ describe("useAppStore", () => {
     expect(updated.getActiveTab("left").history).toEqual(["D:\\Projects\\NewName\\docs"]);
     expect(updated.previewTarget).toBeNull();
   });
+
+  it("registers watcher on refreshPane, prunes hidden filter selections, and skips resolveEnvPath unless expandEnv=true", async () => {
+    const tab = makeTab("D:\\Work");
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, left: [tab] },
+      activeTabId: { ...s.activeTabId, left: tab.id },
+    }));
+    const alpha = makeEntry("alpha.txt", "D:\\Work\\alpha.txt");
+    const beta = makeEntry("beta.txt", "D:\\Work\\beta.txt");
+    mockedApi.scanDirectory.mockResolvedValueOnce({
+      path: "D:\\Work",
+      entries: [alpha, beta],
+      totalCount: 2,
+      totalSize: 84,
+    });
+
+    await useAppStore.getState().refreshPane("left");
+    expect(mockedApi.watchDirectory).toHaveBeenCalledWith("left", "D:\\Work");
+
+    useAppStore.getState().setSelection("left", [alpha.path, beta.path], alpha.path, alpha.path);
+    useAppStore.getState().setTabFilter("left", "beta");
+    expect(useAppStore.getState().paneRuntime.left.selectedPaths).toEqual([beta.path]);
+    expect(useAppStore.getState().paneRuntime.left.focusedPath).toBe(beta.path);
+
+    await useAppStore.getState().navigatePane("left", "D:\\Literal\\%TEMP%", true);
+    expect(mockedApi.resolveEnvPath).not.toHaveBeenCalled();
+
+    await useAppStore.getState().navigatePane("left", "%TEMP%", true, true);
+    expect(mockedApi.resolveEnvPath).toHaveBeenCalledWith("%TEMP%");
+  });
+
+  it("clears matching previewTarget and renamingPath in pruneDeletedPaths", () => {
+    useAppStore.setState({
+      previewTarget: {
+        paneId: "left",
+        entry: makeEntry("note.txt", "D:\\TrashMe\\note.txt"),
+      },
+      renamingPath: { paneId: "left", path: "D:\\TrashMe\\sub" },
+    });
+    useAppStore.getState().pruneDeletedPaths(["D:\\TrashMe"]);
+    expect(useAppStore.getState().previewTarget).toBeNull();
+    expect(useAppStore.getState().renamingPath).toBeNull();
+  });
 });

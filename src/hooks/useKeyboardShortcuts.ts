@@ -27,6 +27,13 @@ function isTypingTarget(el: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
 }
 
+function isInteractiveControl(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return Boolean(
+    el.closest('button, a[href], [role="button"], [role="menuitem"], [role="tab"]')
+  );
+}
+
 export function useKeyboardShortcuts({
   modalOpen,
   onFocusAddress,
@@ -37,6 +44,7 @@ export function useKeyboardShortcuts({
 }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey) return;
       const store = useAppStore.getState();
       if (
         modalOpen ||
@@ -153,10 +161,14 @@ export function useKeyboardShortcuts({
       if (ctrlOnly && keyLower === "a") {
         e.preventDefault();
         const sorted = getSorted();
+        const validFocused =
+          runtime.focusedPath && sorted.some((x) => x.path === runtime.focusedPath)
+            ? runtime.focusedPath
+            : sorted[0]?.path ?? null;
         store.setSelection(
           pane,
           sorted.map((x) => x.path),
-          runtime.focusedPath ?? sorted[0]?.path ?? null,
+          validFocused,
           sorted[0]?.path ?? null
         );
         return;
@@ -215,7 +227,10 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      const interactiveTarget = isInteractiveControl(e.target);
+
       if (e.key === " " && !e.ctrlKey && !e.altKey) {
+        if (interactiveTarget) return;
         const sorted = getSorted();
         const activePath = runtime.focusedPath ?? runtime.selectedPaths[0];
         const target = sorted.find((x) => x.path === activePath);
@@ -227,6 +242,7 @@ export function useKeyboardShortcuts({
       }
 
       if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) {
+        if (interactiveTarget) return;
         e.preventDefault();
         const p = getParentPath(tab.path);
         if (p) void store.navigatePane(pane, p, true);
@@ -234,6 +250,7 @@ export function useKeyboardShortcuts({
       }
 
       if (e.key === "Enter" && !e.ctrlKey && !e.altKey) {
+        if (interactiveTarget) return;
         const sorted = getSorted();
         const activePath = runtime.focusedPath ?? runtime.selectedPaths[0];
         const target = sorted.find((x) => x.path === activePath);
@@ -258,6 +275,7 @@ export function useKeyboardShortcuts({
         !e.ctrlKey &&
         !e.altKey
       ) {
+        if (interactiveTarget) return;
         const sorted = getSorted();
         if (sorted.length === 0) return;
         e.preventDefault();

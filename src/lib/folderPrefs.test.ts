@@ -25,11 +25,14 @@ describe("folderPrefs", () => {
     expect(isVirtualPath(VIRTUAL_HOME)).toBe(true);
     expect(isVirtualPath(VIRTUAL_RECYCLE_BIN)).toBe(true);
     expect(isVirtualPath("swiftpane://custom")).toBe(true);
+    expect(isVirtualPath("  swiftpane://home  ")).toBe(true);
     expect(isVirtualPath("C:\\Windows")).toBe(false);
 
     expect(normalizeFolderKey(VIRTUAL_HOME)).toBe("");
+    expect(normalizeFolderKey("  swiftpane://home  ")).toBe("");
     expect(normalizeFolderKey("c:")).toBe("c:\\");
     expect(normalizeFolderKey(" C:/Users/Test/ ")).toBe("c:\\users\\test");
+    expect(normalizeFolderKey("C:\\foo\\\\bar\\")).toBe("c:\\foo\\bar");
     expect(normalizeFolderKey("\\\\Server\\Share\\Sub\\")).toBe("\\\\server\\share\\sub");
   });
 

@@ -1,6 +1,6 @@
 import { formatMessage, getDictionary } from "../i18n";
-import { isVirtualPath } from "./folderPrefs";
-import { formatAttributes } from "./format";
+import { isVirtualPath, normalizeFolderKey } from "./folderPrefs";
+import { formatAttributes, getParentPath } from "./format";
 import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
 import type {
@@ -88,13 +88,41 @@ export function sortAndFilterEntries(
   return filtered;
 }
 
+function getUncSharePrefix(path: string): string | null {
+  if (!path.startsWith("\\\\")) return null;
+  const parts = path.slice(2).split("\\").filter(Boolean);
+  if (parts.length < 2) return null;
+  return `\\\\${parts[0].toLowerCase()}\\${parts[1].toLowerCase()}`;
+}
+
 export function isSameDrive(srcPath: string, destDir: string): boolean {
-  const s = srcPath.trim();
-  const d = destDir.trim();
+  const s = srcPath.trim().replace(/\//g, "\\");
+  const d = destDir.trim().replace(/\//g, "\\");
   if (s.length >= 2 && s[1] === ":" && d.length >= 2 && d[1] === ":") {
     return s[0].toUpperCase() === d[0].toUpperCase();
   }
-  return false;
+  const sUnc = getUncSharePrefix(s);
+  const dUnc = getUncSharePrefix(d);
+  return sUnc !== null && sUnc === dUnc;
+}
+
+export function filterValidTransferSources(
+  paths: string[],
+  destDir: string,
+  isMove: boolean
+): string[] {
+  const destKey = normalizeFolderKey(destDir);
+  if (!destKey) return [];
+  return paths.filter((src) => {
+    const srcKey = normalizeFolderKey(src);
+    if (!srcKey || srcKey === destKey) return false;
+    if (isMove) {
+      const parentKey = normalizeFolderKey(getParentPath(src) ?? "");
+      if (parentKey === destKey) return false;
+    }
+    const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
+    return !destKey.startsWith(srcPrefix);
+  });
 }
 
 export async function refreshBothPanes(): Promise<void> {
@@ -117,11 +145,13 @@ export async function performPaste(destDir: string): Promise<void> {
       }
       return;
     }
+    const validSources = filterValidTransferSources(clip.paths, destDir, clip.isCut);
+    if (validSources.length === 0) return;
     if (clip.isCut) {
-      await api.moveItems(clip.paths, destDir);
-      store.remapMovedPaths(clip.paths, destDir);
+      await api.moveItems(validSources, destDir);
+      store.remapMovedPaths(validSources, destDir);
     } else {
-      await api.copyItems(clip.paths, destDir);
+      await api.copyItems(validSources, destDir);
     }
     await refreshBothPanes();
   } catch (err) {
@@ -180,12 +210,19 @@ export async function transferToOtherPane(
     return;
   }
 
+  const validSources = filterValidTransferSources(
+    selected,
+    targetTab.path,
+    mode === "move"
+  );
+  if (validSources.length === 0) return;
+
   try {
     if (mode === "move") {
-      await api.moveItems(selected, targetTab.path);
-      store.remapMovedPaths(selected, targetTab.path);
+      await api.moveItems(validSources, targetTab.path);
+      store.remapMovedPaths(validSources, targetTab.path);
     } else {
-      await api.copyItems(selected, targetTab.path);
+      await api.copyItems(validSources, targetTab.path);
     }
     await refreshBothPanes();
   } catch (err) {

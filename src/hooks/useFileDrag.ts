@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { formatMessage, getDictionary } from "../i18n";
-import { isSameDrive, refreshBothPanes } from "../lib/fileActions";
+import {
+  filterValidTransferSources,
+  isSameDrive,
+  refreshBothPanes,
+} from "../lib/fileActions";
 import { isVirtualPath, normalizeFolderKey } from "../lib/folderPrefs";
-import { getParentPath, getTabTitle } from "../lib/format";
+import { getTabTitle } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
 import type { FileEntry, PaneId } from "../types";
@@ -36,20 +40,12 @@ async function transferDroppedItems(
   forceCopy = false,
   forceMove = false
 ): Promise<void> {
-  const destKey = normalizeFolderKey(destDir);
-  if (!destKey) return;
+  if (!normalizeFolderKey(destDir) || paths.length === 0) return;
 
-  const validSources = paths.filter((src) => {
-    const srcKey = normalizeFolderKey(src);
-    if (!srcKey || srcKey === destKey) return false;
-    const parentKey = normalizeFolderKey(getParentPath(src) ?? "");
-    if (parentKey === destKey) return false;
-    const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
-    return !destKey.startsWith(srcPrefix);
-  });
+  const shouldMove = forceMove || (!forceCopy && isSameDrive(paths[0], destDir));
+  const validSources = filterValidTransferSources(paths, destDir, shouldMove);
   if (validSources.length === 0) return;
 
-  const shouldMove = forceMove || (!forceCopy && isSameDrive(validSources[0], destDir));
   if (shouldMove) {
     await api.moveItems(validSources, destDir);
     useAppStore.getState().remapMovedPaths(validSources, destDir);
@@ -86,8 +82,12 @@ export function useFileDrag() {
         const store = useAppStore.getState();
 
         if (els.some((el) => el.getAttribute("data-drop-pinned") === "true")) {
-          const dirPaths = await api.filterDirectories(paths);
-          pinFolderList(dirPaths);
+          try {
+            const dirPaths = await api.filterDirectories(paths);
+            pinFolderList(dirPaths);
+          } catch (err) {
+            store.showToast(String(err), "error");
+          }
           return;
         }
 
@@ -145,9 +145,21 @@ export function useFileDrag() {
 
   // Pointer-based internal drag + automatic OS OLE handoff near window edge
   useEffect(() => {
+    const cancelDrag = () => {
+      pendingDragRef.current = null;
+      if (useAppStore.getState().dragState) {
+        setDragState(null);
+      }
+    };
+
     const onMove = (e: PointerEvent) => {
       const pending = pendingDragRef.current;
       const currentDrag = useAppStore.getState().dragState;
+
+      if ((pending || currentDrag) && e.buttons === 0) {
+        cancelDrag();
+        return;
+      }
 
       if (!currentDrag && pending) {
         const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
@@ -190,9 +202,11 @@ export function useFileDrag() {
       }
 
       const els = document.elementsFromPoint(e.clientX, e.clientY);
+      const dragKeys = currentDrag.paths.map((p) => normalizeFolderKey(p)).filter(Boolean);
       let hoverTargetPath: string | null = null;
       let hoverPane: PaneId | null = null;
       let hoverPinSection = false;
+      let hoveredBlockedFolder = false;
 
       for (const el of els) {
         if (el.getAttribute("data-drop-pinned") === "true") {
@@ -200,12 +214,23 @@ export function useFileDrag() {
           break;
         }
         const f = el.getAttribute("data-drop-folder");
-        if (f && !currentDrag.paths.includes(f)) {
-          hoverTargetPath = f;
+        if (f) {
+          const targetKey = normalizeFolderKey(f);
+          const blocked = dragKeys.some((srcKey) => {
+            const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
+            return targetKey === srcKey || targetKey.startsWith(srcPrefix);
+          });
+          if (blocked) {
+            hoveredBlockedFolder = true;
+          } else if (!hoverTargetPath && !hoveredBlockedFolder) {
+            hoverTargetPath = f;
+          }
         }
         const p = el.getAttribute("data-drop-pane") as PaneId | null;
         if (p) {
-          hoverPane = p;
+          if (hoverTargetPath || !hoveredBlockedFolder) {
+            hoverPane = p;
+          }
           break;
         }
       }
@@ -262,13 +287,6 @@ export function useFileDrag() {
         await transferDroppedItems(currentDrag.paths, destDir, e.ctrlKey, e.shiftKey);
       } catch (err) {
         store.showToast(String(err), "error");
-      }
-    };
-
-    const cancelDrag = () => {
-      pendingDragRef.current = null;
-      if (useAppStore.getState().dragState) {
-        setDragState(null);
       }
     };
 

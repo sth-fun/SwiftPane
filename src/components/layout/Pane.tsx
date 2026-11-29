@@ -134,7 +134,9 @@ export const Pane: React.FC<PaneProps> = ({
   const handleRefresh = useCallback(() => {
     triggerRefreshFeedback();
     setPaneRefreshSeq((n) => n + 1);
-    notifyFsChanged(currentTab.path);
+    if (currentTab.path !== VIRTUAL_RECYCLE_BIN) {
+      notifyFsChanged(currentTab.path);
+    }
     void refreshPane(paneId);
   }, [currentTab.path, notifyFsChanged, paneId, refreshPane, triggerRefreshFeedback]);
 
@@ -359,7 +361,7 @@ export const Pane: React.FC<PaneProps> = ({
                 e.stopPropagation();
                 if (e.key === "Enter") {
                   setEditingPath(false);
-                  void navigatePane(paneId, pathDraft, true);
+                  void navigatePane(paneId, pathDraft, true, true);
                 } else if (e.key === "Escape") {
                   setEditingPath(false);
                   setPathDraft(currentTab.path);

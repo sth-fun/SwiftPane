@@ -45,6 +45,13 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
 
   const isSelected = normalizeFolderKey(activePath) === normalizeFolderKey(path);
 
+  useEffect(
+    () => () => {
+      fetchSeqRef.current += 1;
+    },
+    []
+  );
+
   const fetchChildren = useCallback(
     async (showLoadingSpinner: boolean) => {
       const seq = ++fetchSeqRef.current;
@@ -59,7 +66,7 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
           setChildren([]);
         }
       } finally {
-        if (showLoadingSpinner && fetchSeqRef.current === seq) {
+        if (fetchSeqRef.current === seq) {
           setLoading(false);
         }
       }

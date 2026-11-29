@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "../types";
-import { isSameDrive, sortAndFilterEntries } from "./fileActions";
+import {
+  filterValidTransferSources,
+  isSameDrive,
+  sortAndFilterEntries,
+} from "./fileActions";
 
 function makeEntry(overrides: Partial<FileEntry>): FileEntry {
   return {
@@ -63,9 +67,30 @@ describe("fileActions pure helpers", () => {
     ).toEqual(["a.txt", "cloud.txt", "b.txt"]);
   });
 
-  it("detects same drive case-insensitively", () => {
+  it("detects same drive or UNC share case-insensitively", () => {
     expect(isSameDrive("c:\\foo.txt", "C:\\bar")).toBe(true);
     expect(isSameDrive("c:\\foo.txt", "D:\\bar")).toBe(false);
-    expect(isSameDrive("\\\\server\\a", "\\\\server\\a\\b")).toBe(false);
+    expect(isSameDrive("//server/share/a.txt", "\\\\SERVER\\Share\\sub")).toBe(true);
+    expect(isSameDrive("\\\\server\\share1\\a.txt", "\\\\server\\share2\\b")).toBe(false);
+  });
+
+  it("blocks self, descendant, and move-to-same-parent in filterValidTransferSources", () => {
+    const sources = [
+      "D:\\Work",
+      "D:\\Work\\sub",
+      "D:\\Other\\file.txt",
+    ];
+    expect(filterValidTransferSources(sources, "D:\\Work\\sub\\deep", true)).toEqual([
+      "D:\\Other\\file.txt",
+    ]);
+    expect(filterValidTransferSources(sources, "D:\\Other", true)).toEqual([
+      "D:\\Work",
+      "D:\\Work\\sub",
+    ]);
+    expect(filterValidTransferSources(sources, "D:\\Other", false)).toEqual([
+      "D:\\Work",
+      "D:\\Work\\sub",
+      "D:\\Other\\file.txt",
+    ]);
   });
 });

@@ -94,6 +94,7 @@ export const FileListRow = React.memo<FileListRowProps>(({
       data-drop-folder={entry.isDir ? entry.path : undefined}
       onClick={(e) => onRowClick(e, entry)}
       onDoubleClick={(e) => {
+        if (isRenaming) return;
         e.stopPropagation();
         onRowDoubleClick(entry);
       }}
@@ -114,7 +115,10 @@ export const FileListRow = React.memo<FileListRowProps>(({
           onRowPointerDragStart(e, entry, isSelected);
         }
       }}
-      onContextMenu={(e) => onRowContextMenu(e, entry)}
+      onContextMenu={(e) => {
+        if (isRenaming) return;
+        onRowContextMenu(e, entry);
+      }}
       style={{
         position: "absolute",
         top: 0,
@@ -162,6 +166,8 @@ export const FileListRow = React.memo<FileListRowProps>(({
                       type="text"
                       value={renameDraft}
                       onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onContextMenu={(e) => e.stopPropagation()}
                       onChange={(e) => onRenameDraftChange(e.target.value)}
                       onBlur={() => onCommitRename(entry)}
                       onKeyDown={(e) => {

@@ -39,6 +39,7 @@ function remapOpenTabs(
 }
 
 let drivesRefreshInFlight: Promise<void> | null = null;
+let drivesRefreshQueued = false;
 
 export type SidebarSlice = Pick<
   AppState,
@@ -122,8 +123,10 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
 
   refreshDrives: () => {
     if (drivesRefreshInFlight) {
+      drivesRefreshQueued = true;
       return drivesRefreshInFlight;
     }
+    drivesRefreshQueued = false;
     drivesRefreshInFlight = Promise.allSettled([
       api.getDrives(),
       api.getNetworkLocations(),
@@ -142,6 +145,10 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
       })
       .finally(() => {
         drivesRefreshInFlight = null;
+        if (drivesRefreshQueued) {
+          drivesRefreshQueued = false;
+          void get().refreshDrives();
+        }
       });
     return drivesRefreshInFlight;
   },
@@ -223,6 +230,10 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
       folderPrefs: Object.fromEntries(
         Object.entries(s.folderPrefs).filter(([k]) => !isDeleted(k))
       ),
+      previewTarget:
+        s.previewTarget && isDeleted(s.previewTarget.entry.path) ? null : s.previewTarget,
+      renamingPath:
+        s.renamingPath && isDeleted(s.renamingPath.path) ? null : s.renamingPath,
     }));
   },
 

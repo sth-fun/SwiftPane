@@ -12,25 +12,28 @@ import {
 export const MAX_FOLDER_PREFS = 300;
 
 export function isVirtualPath(path: string): boolean {
+  const trimmed = path.trim();
   return (
-    !path ||
-    path === VIRTUAL_HOME ||
-    path === VIRTUAL_RECYCLE_BIN ||
-    path.startsWith("swiftpane://")
+    !trimmed ||
+    trimmed === VIRTUAL_HOME ||
+    trimmed === VIRTUAL_RECYCLE_BIN ||
+    trimmed.startsWith("swiftpane://")
   );
 }
 
 export function normalizeFolderKey(rawPath: string): string {
   if (isVirtualPath(rawPath)) return "";
   let s = rawPath.trim().replace(/\//g, "\\");
-  if (/^[A-Za-z]:$/.test(s)) {
-    s = `${s}\\`;
-  }
   if (s.startsWith("\\\\")) {
-    while (s.endsWith("\\")) {
+    s = `\\\\${s.slice(2).replace(/\\+/g, "\\")}`;
+    while (s.endsWith("\\") && s.length > 2) {
       s = s.slice(0, -1);
     }
   } else {
+    s = s.replace(/\\+/g, "\\");
+    if (/^[A-Za-z]:$/.test(s)) {
+      s = `${s}\\`;
+    }
     while (s.endsWith("\\") && s.length > 3) {
       s = s.slice(0, -1);
     }

@@ -17,14 +17,17 @@ export function formatBytes(bytes: number, mode: SizeFormatMode = "auto"): strin
   }
   if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const idx = Math.max(
+    0,
+    Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  );
   const value = bytes / Math.pow(1024, idx);
   if (idx === 0) return `${bytes} B`;
   return `${value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)} ${units[idx]}`;
 }
 
 export function formatDateTime(ms: number, mode: DateFormatMode = "standard"): string {
-  if (!ms || ms <= 0) return "—";
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
   const d = new Date(ms);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -89,13 +92,13 @@ export function getTabTitle(path: string): string {
 
 export function getParentPath(path: string): string | null {
   if (isVirtualPath(path)) return null;
-  if (path.startsWith("\\\\")) {
-    const trimmed = path.replace(/\\+$/, "");
+  const normalized = path.trim().replace(/\//g, "\\");
+  if (normalized.startsWith("\\\\")) {
+    const trimmed = normalized.replace(/\\+$/, "");
     const parts = trimmed.slice(2).split("\\").filter(Boolean);
     if (parts.length <= 2) return null; // \\host\share root
     return "\\\\" + parts.slice(0, -1).join("\\");
   }
-  const normalized = path.replace(/\//g, "\\");
   if (/^[A-Za-z]:\\?$/.test(normalized)) {
     return null;
   }
@@ -119,8 +122,9 @@ export function getBreadcrumbSegments(path: string): BreadcrumbSegment[] {
   if (path === VIRTUAL_HOME) return [{ label: "Home", path: VIRTUAL_HOME }];
   if (path === VIRTUAL_RECYCLE_BIN) return [{ label: "Recycle Bin", path: VIRTUAL_RECYCLE_BIN }];
 
-  if (path.startsWith("\\\\")) {
-    const parts = path.replace(/\\+$/, "").slice(2).split("\\").filter(Boolean);
+  const normalized = path.trim().replace(/\//g, "\\").replace(/\\+$/, "");
+  if (normalized.startsWith("\\\\")) {
+    const parts = normalized.slice(2).split("\\").filter(Boolean);
     if (parts.length === 0) return [];
     const segments: BreadcrumbSegment[] = [];
     for (let i = 0; i < parts.length; i++) {
@@ -136,7 +140,6 @@ export function getBreadcrumbSegments(path: string): BreadcrumbSegment[] {
     return segments;
   }
 
-  const normalized = path.replace(/\//g, "\\").replace(/\\+$/, "");
   const parts = normalized.split("\\").filter(Boolean);
   if (parts.length === 0) return [];
   const segments: BreadcrumbSegment[] = [];

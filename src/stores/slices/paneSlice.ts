@@ -16,6 +16,57 @@ const lastPaneRefresh: Record<PaneId, { pathKey: string; at: number }> = {
   left: { pathKey: "", at: 0 },
   right: { pathKey: "", at: 0 },
 };
+const pendingFsRefresh: Record<PaneId, string | null> = { left: null, right: null };
+const pendingFsTimer: Record<PaneId, ReturnType<typeof setTimeout> | null> = {
+  left: null,
+  right: null,
+};
+
+function clearPendingFsTimer(pane: PaneId): void {
+  const timer = pendingFsTimer[pane];
+  if (timer !== null) {
+    clearTimeout(timer);
+    pendingFsTimer[pane] = null;
+  }
+}
+
+function scheduleTrailingFsRefresh(
+  pane: PaneId,
+  pathKey: string,
+  delayMs: number,
+  getState: () => AppState
+): void {
+  pendingFsRefresh[pane] = pathKey;
+  if (pendingFsTimer[pane] !== null) return;
+  pendingFsTimer[pane] = setTimeout(() => {
+    pendingFsTimer[pane] = null;
+    const expectedKey = pendingFsRefresh[pane];
+    pendingFsRefresh[pane] = null;
+    if (!expectedKey) return;
+    const cur = getState();
+    const tab = cur.getActiveTab(pane);
+    if (tab && normalizeFolderKey(tab.path) === expectedKey) {
+      void cur.refreshPane(pane);
+    }
+  }, delayMs);
+}
+
+function stripTrailingSlashes(path: string): string {
+  let s = path.replace(/\//g, "\\");
+  if (/^[A-Za-z]:$/.test(s)) {
+    return `${s}\\`;
+  }
+  if (s.startsWith("\\\\")) {
+    while (s.endsWith("\\") && s.length > 2) {
+      s = s.slice(0, -1);
+    }
+    return s;
+  }
+  while (s.endsWith("\\") && s.length > 3) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
 
 const initialLeftTab = makeTab(VIRTUAL_HOME);
 const initialRightTab = makeTab(VIRTUAL_HOME);
@@ -64,14 +115,16 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     return list.find((t) => t.id === state.activeTabId[pane]) ?? list[0];
   },
 
-  navigatePane: async (pane, rawPath, pushHistory = true) => {
+  navigatePane: async (pane, rawPath, pushHistory = true, expandEnv = false) => {
     let targetPath = rawPath.trim();
     if (!targetPath) return;
 
     const seq = ++paneScanSeq[pane];
+    pendingFsRefresh[pane] = null;
+    clearPendingFsTimer(pane);
 
     if (!targetPath.startsWith("swiftpane://")) {
-      if (targetPath.includes("%")) {
+      if (expandEnv && targetPath.includes("%")) {
         try {
           targetPath = await api.resolveEnvPath(targetPath);
         } catch {
@@ -79,10 +132,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         }
         if (paneScanSeq[pane] !== seq) return;
       }
-      targetPath = targetPath.replace(/\//g, "\\");
-      if (/^[A-Za-z]:$/.test(targetPath)) {
-        targetPath += "\\";
-      }
+      targetPath = stripTrailingSlashes(targetPath);
     }
 
     const state = get();
@@ -95,7 +145,11 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         if (tab.id !== currentTab.id) return tab;
         let nextHistory = tab.history;
         let nextIndex = tab.historyIndex;
-        if (pushHistory && tab.path !== targetPath) {
+        const sameLocation =
+          isVirtualPath(tab.path) || isVirtualPath(targetPath)
+            ? tab.path === targetPath
+            : normalizeFolderKey(tab.path) === normalizeFolderKey(targetPath);
+        if (pushHistory && !sameLocation) {
           nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), targetPath].slice(-40);
           nextIndex = nextHistory.length - 1;
         }
@@ -154,15 +208,9 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       };
     });
 
-    void api.watchDirectory(pane, targetPath);
+    void api.watchDirectory(pane, targetPath).catch(() => {});
 
     if (isVirtualPath(targetPath)) {
-      set((s) => ({
-        paneRuntime: {
-          ...s.paneRuntime,
-          [pane]: { ...emptyRuntime() },
-        },
-      }));
       return;
     }
 
@@ -171,8 +219,9 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== targetPath) {
         return;
       }
+      const pathKey = normalizeFolderKey(targetPath);
       lastPaneRefresh[pane] = {
-        pathKey: normalizeFolderKey(targetPath),
+        pathKey,
         at: Date.now(),
       };
       set((s) => ({
@@ -188,6 +237,10 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           },
         },
       }));
+      if (pendingFsRefresh[pane] === pathKey) {
+        pendingFsRefresh[pane] = null;
+        scheduleTrailingFsRefresh(pane, pathKey, 260, get);
+      }
     } catch (err) {
       if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== targetPath) {
         return;
@@ -205,6 +258,11 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           },
         },
       }));
+      const pathKey = normalizeFolderKey(targetPath);
+      if (pendingFsRefresh[pane] === pathKey) {
+        pendingFsRefresh[pane] = null;
+        scheduleTrailingFsRefresh(pane, pathKey, 260, get);
+      }
     }
   },
 
@@ -216,6 +274,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       return;
     }
 
+    void api.watchDirectory(pane, tab.path).catch(() => {});
     const seq = ++paneScanSeq[pane];
     set((s) => ({
       paneRuntime: {
@@ -229,8 +288,9 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== tab.path) {
         return;
       }
+      const pathKey = normalizeFolderKey(tab.path);
       lastPaneRefresh[pane] = {
-        pathKey: normalizeFolderKey(tab.path),
+        pathKey,
         at: Date.now(),
       };
       const existingSet = new Set(listing.entries.map((e) => e.path));
@@ -255,8 +315,14 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           },
         };
       });
+      if (pendingFsRefresh[pane] === pathKey) {
+        pendingFsRefresh[pane] = null;
+        scheduleTrailingFsRefresh(pane, pathKey, 260, get);
+      }
     } catch (err) {
-      if (paneScanSeq[pane] !== seq) return;
+      if (paneScanSeq[pane] !== seq || get().getActiveTab(pane).path !== tab.path) {
+        return;
+      }
       set((s) => ({
         paneRuntime: {
           ...s.paneRuntime,
@@ -270,6 +336,11 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           },
         },
       }));
+      const pathKey = normalizeFolderKey(tab.path);
+      if (pendingFsRefresh[pane] === pathKey) {
+        pendingFsRefresh[pane] = null;
+        scheduleTrailingFsRefresh(pane, pathKey, 260, get);
+      }
     }
   },
 
@@ -341,6 +412,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
       return;
     }
     const idx = list.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
     const nextList = list.filter((t) => t.id !== tabId);
     const wasActive = state.activeTabId[pane] === tabId;
     let nextActiveId = state.activeTabId[pane];
@@ -378,15 +450,61 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
   },
 
   setTabFilter: (pane, filter) => {
-    const activeId = get().activeTabId[pane];
-    set((s) => ({
-      tabs: {
-        ...s.tabs,
-        [pane]: s.tabs[pane].map((t) =>
-          t.id === activeId ? { ...t, filter } : t
-        ),
-      },
-    }));
+    set((s) => {
+      const activeId = s.activeTabId[pane];
+      const activeTab =
+        s.tabs[pane].find((t) => t.id === activeId) ?? s.tabs[pane][0];
+      if (!activeTab) return {};
+      const q = filter.trim().toLowerCase();
+      const prevRuntime = s.paneRuntime[pane];
+      let nextRuntime = prevRuntime;
+      if (q) {
+        const visibleSet = new Set(
+          prevRuntime.entries
+            .filter(
+              (e) =>
+                e.name.toLowerCase().includes(q) ||
+                e.fileType.toLowerCase().includes(q)
+            )
+            .map((e) => e.path)
+        );
+        const nextSelected = prevRuntime.selectedPaths.filter((p) =>
+          visibleSet.has(p)
+        );
+        const nextFocused =
+          prevRuntime.focusedPath && visibleSet.has(prevRuntime.focusedPath)
+            ? prevRuntime.focusedPath
+            : nextSelected[0] ?? null;
+        const nextAnchor =
+          prevRuntime.anchorPath && visibleSet.has(prevRuntime.anchorPath)
+            ? prevRuntime.anchorPath
+            : nextSelected[0] ?? null;
+        if (
+          nextSelected.length !== prevRuntime.selectedPaths.length ||
+          nextFocused !== prevRuntime.focusedPath ||
+          nextAnchor !== prevRuntime.anchorPath
+        ) {
+          nextRuntime = {
+            ...prevRuntime,
+            selectedPaths: nextSelected,
+            focusedPath: nextFocused,
+            anchorPath: nextAnchor,
+          };
+        }
+      }
+      return {
+        tabs: {
+          ...s.tabs,
+          [pane]: s.tabs[pane].map((t) =>
+            t.id === activeTab.id ? { ...t, filter } : t
+          ),
+        },
+        paneRuntime:
+          nextRuntime === prevRuntime
+            ? s.paneRuntime
+            : { ...s.paneRuntime, [pane]: nextRuntime },
+      };
+    });
   },
 
   setTabSort: (pane, field) => {
@@ -412,7 +530,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           tabs: {
             ...s.tabs,
             [pane]: s.tabs[pane].map((t) =>
-              t.id === activeId
+              t.id === activeTab.id
                 ? { ...t, sortField: field, sortDirection: direction }
                 : t
             ),
@@ -458,10 +576,16 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
 
   shouldHandleFsEvent: (pane, path) => {
     const state = get();
-    if (state.paneRuntime[pane]?.loading) return false;
-    const recent = lastPaneRefresh[pane];
     const key = normalizeFolderKey(path);
-    if (key && recent.pathKey === key && Date.now() - recent.at < 250) {
+    if (!key) return false;
+    if (state.paneRuntime[pane]?.loading) {
+      pendingFsRefresh[pane] = key;
+      return false;
+    }
+    const recent = lastPaneRefresh[pane];
+    const elapsed = Date.now() - recent.at;
+    if (recent.pathKey === key && elapsed < 250) {
+      scheduleTrailingFsRefresh(pane, key, Math.max(10, 260 - elapsed), get);
       return false;
     }
     return true;

@@ -15,6 +15,7 @@ describe("format helpers", () => {
   it("formats byte sizes across modes and handles invalid inputs", () => {
     expect(formatBytes(-1)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
+    expect(formatBytes(0.5)).toBe("0.5 B");
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.50 KB");
     expect(formatBytes(1024 * 1024 * 12.5)).toBe("12.5 MB");
@@ -25,6 +26,7 @@ describe("format helpers", () => {
 
   it("formats timestamps in standard, seconds, and relative modes", () => {
     expect(formatDateTime(0)).toBe("—");
+    expect(formatDateTime(Number.POSITIVE_INFINITY)).toBe("—");
     const localMs = new Date(2025, 0, 5, 9, 4, 3).getTime();
     expect(formatDateTime(localMs, "standard")).toBe("2025-01-05 09:04");
     expect(formatDateTime(localMs, "seconds")).toBe("2025-01-05 09:04:03");
@@ -53,7 +55,9 @@ describe("format helpers", () => {
     expect(getParentPath(VIRTUAL_HOME)).toBeNull();
     expect(getParentPath("C:\\")).toBeNull();
     expect(getParentPath("\\\\server\\share")).toBeNull();
+    expect(getParentPath("//server/share")).toBeNull();
     expect(getParentPath("\\\\server\\share\\sub")).toBe("\\\\server\\share");
+    expect(getParentPath("\\\\server\\share/sub")).toBe("\\\\server\\share");
     expect(getParentPath("C:\\Windows\\System32\\")).toBe("C:\\Windows");
     expect(getParentPath("C:\\Windows")).toBe("C:\\");
 
@@ -64,6 +68,10 @@ describe("format helpers", () => {
       { label: "App", path: "D:\\Work\\App" },
     ]);
     expect(getBreadcrumbSegments("\\\\nas\\media\\movies")).toEqual([
+      { label: "\\\\nas\\media", path: "\\\\nas\\media" },
+      { label: "movies", path: "\\\\nas\\media\\movies" },
+    ]);
+    expect(getBreadcrumbSegments("//nas/media/movies")).toEqual([
       { label: "\\\\nas\\media", path: "\\\\nas\\media" },
       { label: "movies", path: "\\\\nas\\media\\movies" },
     ]);

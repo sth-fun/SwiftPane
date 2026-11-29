@@ -123,7 +123,12 @@ export interface AppState {
   loadSystemSidebar: () => Promise<void>;
   refreshDrives: () => Promise<void>;
   getActiveTab: (pane: PaneId) => TabState;
-  navigatePane: (pane: PaneId, path: string, pushHistory?: boolean) => Promise<void>;
+  navigatePane: (
+    pane: PaneId,
+    path: string,
+    pushHistory?: boolean,
+    expandEnv?: boolean
+  ) => Promise<void>;
   refreshPane: (pane: PaneId) => Promise<void>;
   goBack: (pane: PaneId) => Promise<void>;
   goForward: (pane: PaneId) => Promise<void>;

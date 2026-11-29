@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../stores/useAppStore";
 import type { FileEntry } from "../../../types";
 
 const mockedApi = vi.hoisted(() => ({
@@ -81,5 +82,51 @@ describe("TreeBranch", () => {
       "true"
     );
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears loading spinner even when a silent fsRevision refresh supersedes the initial expand", async () => {
+    let resolveFirst!: (val: FileEntry[]) => void;
+    let resolveSecond!: (val: FileEntry[]) => void;
+    mockedApi.listSubfolders
+      .mockReturnValueOnce(
+        new Promise<FileEntry[]>((r) => {
+          resolveFirst = r;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise<FileEntry[]>((r) => {
+          resolveSecond = r;
+        })
+      );
+
+    render(
+      <TreeBranch
+        path={"D:\\Concurrent"}
+        label="Concurrent"
+        depth={0}
+        icon={<span />}
+        activePath={"C:\\"}
+        onSelect={vi.fn()}
+        onMiddleClick={vi.fn()}
+      />
+    );
+
+    const expandBtn = screen.getByRole("button", { name: "Expand" });
+    await act(async () => {
+      fireEvent.click(expandBtn);
+    });
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+
+    await act(async () => {
+      useAppStore.getState().notifyFsChanged("D:\\Concurrent");
+    });
+
+    await act(async () => {
+      resolveFirst([makeDir("StaleChild", "D:\\Concurrent\\StaleChild")]);
+      resolveSecond([makeDir("FreshChild", "D:\\Concurrent\\FreshChild")]);
+    });
+
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "FreshChild" })).toBeInTheDocument();
   });
 });

@@ -56,7 +56,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
   }, [clearSpinTimers]);
 
   useEffect(() => {
-    setOverlayModalOpen(confirmEmptyOpen);
+    if (!confirmEmptyOpen) return;
+    setOverlayModalOpen(true);
     return () => setOverlayModalOpen(false);
   }, [confirmEmptyOpen, setOverlayModalOpen]);
 
@@ -147,7 +148,6 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       await api.restoreRecycleItems(picked);
       await refreshBothPanes();
       showToast(formatMessage(t.toasts.restoredItems, { count: picked.length }));
-      await load();
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -159,7 +159,6 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       await api.emptyRecycleBin();
       useAppStore.getState().notifyFsChanged(VIRTUAL_RECYCLE_BIN);
       showToast(t.toasts.recycleEmptied);
-      await load();
     } catch (e) {
       showToast(String(e), "error");
     }
