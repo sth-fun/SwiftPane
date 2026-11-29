@@ -1,7 +1,7 @@
 export const en = {
   app: {
     name: "SwiftPane",
-    tagline: "Fast, native, open-source file explorer for Windows 10 & 11",
+    tagline: "Fast, native, open-source file explorer",
   },
   titlebar: {
     singlePane: "Single Pane",
