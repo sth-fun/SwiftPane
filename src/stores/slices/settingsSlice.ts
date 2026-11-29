@@ -97,22 +97,34 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
-  setIsDualPane: (isDualPane) =>
+  setIsDualPane: (isDualPane) => {
+    const wasDual = get().isDualPane;
     set((s) => ({
       isDualPane,
       activePane: isDualPane ? s.activePane : "left",
-    })),
-  toggleDualPane: () =>
+    }));
+    if (!wasDual && isDualPane) {
+      void get().refreshPane("right");
+    }
+  },
+  toggleDualPane: () => {
+    const nextDual = !get().isDualPane;
     set((s) => ({
-      isDualPane: !s.isDualPane,
-      activePane: !s.isDualPane ? s.activePane : "left",
-    })),
+      isDualPane: nextDual,
+      activePane: nextDual ? s.activePane : "left",
+    }));
+    if (nextDual) {
+      void get().refreshPane("right");
+    }
+  },
   setSplitRatio: (splitRatio) =>
     set({ splitRatio: Math.max(0.22, Math.min(0.78, splitRatio)) }),
   setShowHidden: (showHidden) => {
     set({ showHidden });
     void get().refreshPane("left");
-    void get().refreshPane("right");
+    if (get().isDualPane) {
+      void get().refreshPane("right");
+    }
   },
   setFoldersFirst: (foldersFirst) => set({ foldersFirst }),
   setDoubleClickBlankToGoUp: (doubleClickBlankToGoUp) =>

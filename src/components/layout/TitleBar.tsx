@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Columns2,
@@ -28,12 +28,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
+  const win = useMemo(() => getCurrentWindow(), []);
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
-    const win = getCurrentWindow();
     let cancelled = false;
     let unlisten: (() => void) | undefined;
+    let rafId: number | null = null;
     void win
       .isMaximized()
       .then((val) => {
@@ -41,13 +42,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
       })
       .catch(() => {});
     void win
-      .onResized(async () => {
-        try {
-          const val = await win.isMaximized();
-          if (!cancelled) setIsMaximized(val);
-        } catch {
-          // ignore
-        }
+      .onResized(() => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          void win
+            .isMaximized()
+            .then((val) => {
+              if (!cancelled) setIsMaximized(val);
+            })
+            .catch(() => {});
+        });
       })
       .then((fn) => {
         if (cancelled) {
@@ -58,9 +63,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
       });
     return () => {
       cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       if (unlisten) unlisten();
     };
-  }, []);
+  }, [win]);
 
   const cycleTheme = () => {
     if (theme === "system") setTheme("light");
@@ -75,8 +81,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
       : theme === "dark"
       ? t.titlebar.themeDark
       : t.titlebar.themeSystem;
-
-  const win = getCurrentWindow();
 
   return (
     <header

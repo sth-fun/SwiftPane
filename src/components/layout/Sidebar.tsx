@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
@@ -78,52 +78,85 @@ export const Sidebar: React.FC = () => {
     };
   }, [pinContextMenu]);
 
-  const navigateActive = (path: string) => {
-    void navigatePane(activePane, path, true);
-  };
+  const navigateActive = useCallback(
+    (path: string) => {
+      void navigatePane(useAppStore.getState().activePane, path, true);
+    },
+    [navigatePane]
+  );
 
-  const openInNewTabActive = (path: string) => {
-    void openNewTab(activePane, path, true);
-  };
+  const openInNewTabActive = useCallback(
+    (path: string) => {
+      void openNewTab(useAppStore.getState().activePane, path, true);
+    },
+    [openNewTab]
+  );
 
-  const refreshSidebarData = (targetPath?: string | null) => {
-    void refreshDrives();
-    void api
-      .getWslDistros()
-      .then((list) => useAppStore.setState({ wslDistros: list }))
-      .catch(() => {});
-    notifyFsChanged(targetPath ?? null);
-  };
+  const refreshSidebarData = useCallback(
+    (targetPath?: string | null) => {
+      void refreshDrives();
+      void api
+        .getWslDistros()
+        .then((list) => useAppStore.setState({ wslDistros: list }))
+        .catch(() => {});
+      notifyFsChanged(targetPath ?? null);
+    },
+    [notifyFsChanged, refreshDrives]
+  );
 
-  const openSidebarNativeMenu = (
-    targetPath: string,
-    clientX: number,
-    clientY: number
-  ) => {
-    openNativeMenuFromClient([targetPath], clientX, clientY, () =>
-      refreshSidebarData(targetPath)
-    );
-  };
+  const openSidebarNativeMenu = useCallback(
+    (targetPath: string, clientX: number, clientY: number) => {
+      openNativeMenuFromClient([targetPath], clientX, clientY, () =>
+        refreshSidebarData(targetPath)
+      );
+    },
+    [refreshSidebarData]
+  );
 
-  const openSidebarContextMenu = (
-    e: React.MouseEvent,
-    payload: Omit<SidebarContextMenuState, "x" | "y">
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.shiftKey && payload.path) {
-      setPinContextMenu(null);
-      openSidebarNativeMenu(payload.path, e.clientX, e.clientY);
-      return;
-    }
-    setPinContextMenu({
-      x: e.clientX,
-      y: e.clientY,
-      path: payload.path,
-      source: payload.source,
-      driveType: payload.driveType,
-    });
-  };
+  const openSidebarContextMenu = useCallback(
+    (e: React.MouseEvent, payload: Omit<SidebarContextMenuState, "x" | "y">) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey && payload.path) {
+        setPinContextMenu(null);
+        openSidebarNativeMenu(payload.path, e.clientX, e.clientY);
+        return;
+      }
+      setPinContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        path: payload.path,
+        source: payload.source,
+        driveType: payload.driveType,
+      });
+    },
+    [openSidebarNativeMenu]
+  );
+
+  const handleDriveRightClick = useCallback(
+    (e: React.MouseEvent, path: string, driveType: string) => {
+      openSidebarContextMenu(e, {
+        path,
+        source: "drive",
+        driveType: /^[a-zA-Z]:\\?$/.test(path) ? driveType : undefined,
+      });
+    },
+    [openSidebarContextMenu]
+  );
+
+  const handleNetworkRightClick = useCallback(
+    (e: React.MouseEvent, path: string) => {
+      openSidebarContextMenu(e, { path, source: "network" });
+    },
+    [openSidebarContextMenu]
+  );
+
+  const handleWslRightClick = useCallback(
+    (e: React.MouseEvent, path: string) => {
+      openSidebarContextMenu(e, { path, source: "wsl" });
+    },
+    [openSidebarContextMenu]
+  );
 
   const knownLabel = (id: string, fallback: string) => {
     switch (id) {
@@ -255,15 +288,10 @@ export const Sidebar: React.FC = () => {
                   depth={1}
                   icon={<DriveFluentIcon className="w-[17px] h-[17px]" isSystem={drive.isSystem} />}
                   activePath={activePath}
+                  activePathKey={activePathKey}
                   onSelect={navigateActive}
                   onMiddleClick={openInNewTabActive}
-                  onRightClick={(e, path) =>
-                    openSidebarContextMenu(e, {
-                      path,
-                      source: "drive",
-                      driveType: /^[a-zA-Z]:\\?$/.test(path) ? drive.driveType : undefined,
-                    })
-                  }
+                  onRightClick={(e, path) => handleDriveRightClick(e, path, drive.driveType)}
                 />
               ))}
           </div>
@@ -295,11 +323,10 @@ export const Sidebar: React.FC = () => {
                   depth={1}
                   icon={<DriveFluentIcon className="w-[17px] h-[17px]" />}
                   activePath={activePath}
+                  activePathKey={activePathKey}
                   onSelect={navigateActive}
                   onMiddleClick={openInNewTabActive}
-                  onRightClick={(e, path) =>
-                    openSidebarContextMenu(e, { path, source: "network" })
-                  }
+                  onRightClick={handleNetworkRightClick}
                 />
               ))
             ) : (
@@ -336,11 +363,10 @@ export const Sidebar: React.FC = () => {
                   depth={1}
                   icon={<WslFluentIcon className="w-[16px] h-[16px]" />}
                   activePath={activePath}
+                  activePathKey={activePathKey}
                   onSelect={navigateActive}
                   onMiddleClick={openInNewTabActive}
-                  onRightClick={(e, path) =>
-                    openSidebarContextMenu(e, { path, source: "wsl" })
-                  }
+                  onRightClick={handleWslRightClick}
                 />
               ))
             ) : (

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 use windows::core::{GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    ERROR_CANCELLED, ERROR_SUCCESS, HWND, LPARAM, LRESULT, MAX_PATH, WPARAM,
+    ERROR_CANCELLED, ERROR_CONNECTION_UNAVAIL, ERROR_SUCCESS, HWND, LPARAM, LRESULT, MAX_PATH,
+    WPARAM,
 };
 use windows::Win32::NetworkManagement::WNet::{
     WNetCancelConnection2W, WNetGetConnectionW, CONNECT_UPDATE_PROFILE,
@@ -22,8 +23,8 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-    REG_SZ, REG_VALUE_TYPE,
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
@@ -87,7 +88,16 @@ pub async fn get_known_folders() -> Vec<KnownFolderInfo> {
         .unwrap_or_default()
 }
 
-fn probe_single_drive(drive_path: String, sys_drive: String) -> DriveInfo {
+struct DriveMetadataStub {
+    drive_path: String,
+    dtype_raw: u32,
+    drive_type: &'static str,
+    letter: String,
+    is_system: bool,
+    fallback_label: &'static str,
+}
+
+fn describe_drive_stub(drive_path: String, sys_drive: &str) -> DriveMetadataStub {
     let wide = to_wide(&drive_path);
     let dtype_raw = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
     let drive_type = match dtype_raw {
@@ -116,65 +126,49 @@ fn probe_single_drive(drive_path: String, sys_drive: String) -> DriveInfo {
         _ => "Local Disk",
     };
 
-    // Probe volume label and free space in a bounded worker so sleeping HDDs or offline shares never stall
-    let (tx, rx) = mpsc::channel::<(String, u64, u64)>();
-    let path_for_thread = drive_path.clone();
-    std::thread::spawn(move || {
-        let wide_inner = to_wide(&path_for_thread);
-        let mut vol_buf = vec![0u16; MAX_PATH as usize + 1];
-        let mut label = String::new();
-        if unsafe {
-            GetVolumeInformationW(
-                PCWSTR(wide_inner.as_ptr()),
-                Some(&mut vol_buf),
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .is_ok()
-        {
-            label = wide_to_string(&vol_buf);
-        }
-
-        let mut free_avail: u64 = 0;
-        let mut total_bytes: u64 = 0;
-        let mut free_bytes: u64 = 0;
-        if dtype_raw != DRIVE_CDROM {
-            let _ = unsafe {
-                GetDiskFreeSpaceExW(
-                    PCWSTR(wide_inner.as_ptr()),
-                    Some(&mut free_avail),
-                    Some(&mut total_bytes),
-                    Some(&mut free_bytes),
-                )
-            };
-        }
-        let _ = tx.send((label, total_bytes, free_bytes));
-    });
-
-    let (label, total_bytes, free_bytes) = rx
-        .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
-        .unwrap_or_else(|_| (String::new(), 0, 0));
-
-    let effective_label = if label.is_empty() {
-        fallback_label.to_string()
-    } else {
-        label
-    };
-    let display_name = format!("{} ({}:)", effective_label, letter);
-
-    DriveInfo {
+    DriveMetadataStub {
+        drive_path,
+        dtype_raw,
+        drive_type,
         letter,
-        path: drive_path,
-        label: effective_label,
-        display_name,
         is_system,
-        drive_type: drive_type.to_string(),
-        total_bytes,
-        free_bytes,
+        fallback_label,
     }
+}
+
+fn probe_drive_volume_and_space(drive_path: &str, dtype_raw: u32) -> (String, u64, u64) {
+    let wide_inner = to_wide(drive_path);
+    let mut vol_buf = vec![0u16; MAX_PATH as usize + 1];
+    let mut label = String::new();
+    if unsafe {
+        GetVolumeInformationW(
+            PCWSTR(wide_inner.as_ptr()),
+            Some(&mut vol_buf),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .is_ok()
+    {
+        label = wide_to_string(&vol_buf);
+    }
+
+    let mut free_avail: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut free_bytes: u64 = 0;
+    if dtype_raw != DRIVE_CDROM {
+        let _ = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(wide_inner.as_ptr()),
+                Some(&mut free_avail),
+                Some(&mut total_bytes),
+                Some(&mut free_bytes),
+            )
+        };
+    }
+    (label, total_bytes, free_avail)
 }
 
 fn list_logical_drive_paths() -> Vec<String> {
@@ -219,16 +213,67 @@ pub fn get_drives_sync() -> Vec<DriveInfo> {
         .unwrap_or_else(|_| "C:".to_string())
         .to_uppercase();
 
-    // Probe all drives concurrently so worst-case timeout is ~700ms total rather than N * 700ms
-    let handles: Vec<_> = list_logical_drive_paths()
+    let stubs: Vec<DriveMetadataStub> = list_logical_drive_paths()
         .into_iter()
-        .map(|p| {
-            let sys = sys_drive.clone();
-            std::thread::spawn(move || probe_single_drive(p, sys))
-        })
+        .map(|p| describe_drive_stub(p, &sys_drive))
         .collect();
+    if stubs.is_empty() {
+        return Vec::new();
+    }
 
-    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    // Probe all drives concurrently under a shared deadline (N worker threads total).
+    let (tx, rx) = mpsc::channel::<(String, String, u64, u64)>();
+    for stub in &stubs {
+        let tx = tx.clone();
+        let drive_path = stub.drive_path.clone();
+        let dtype_raw = stub.dtype_raw;
+        std::thread::spawn(move || {
+            let (label, total_bytes, free_avail) =
+                probe_drive_volume_and_space(&drive_path, dtype_raw);
+            let _ = tx.send((drive_path, label, total_bytes, free_avail));
+        });
+    }
+    drop(tx);
+
+    let deadline = Instant::now() + Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS);
+    let mut resolved = HashMap::with_capacity(stubs.len());
+    for _ in 0..stubs.len() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok((drive_path, label, total_bytes, free_avail)) => {
+                resolved.insert(drive_path, (label, total_bytes, free_avail));
+            }
+            Err(_) => break,
+        }
+    }
+
+    stubs
+        .into_iter()
+        .map(|stub| {
+            let (label, total_bytes, free_bytes) = resolved
+                .remove(&stub.drive_path)
+                .unwrap_or_else(|| (String::new(), 0, 0));
+            let effective_label = if label.is_empty() {
+                stub.fallback_label.to_string()
+            } else {
+                label
+            };
+            let display_name = format!("{} ({}:)", effective_label, stub.letter);
+            DriveInfo {
+                letter: stub.letter,
+                path: stub.drive_path,
+                label: effective_label,
+                display_name,
+                is_system: stub.is_system,
+                drive_type: stub.drive_type.to_string(),
+                total_bytes,
+                free_bytes,
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -236,6 +281,57 @@ pub async fn get_drives() -> Vec<DriveInfo> {
     tokio::task::spawn_blocking(get_drives_sync)
         .await
         .unwrap_or_default()
+}
+
+fn windows_build_number() -> Option<u32> {
+    let subkey = to_wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let val_name = to_wide("CurrentBuildNumber");
+    let mut hkey = HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+    } != ERROR_SUCCESS
+    {
+        return None;
+    }
+
+    let mut val_type = REG_VALUE_TYPE::default();
+    let mut data_buf = vec![0u8; 64];
+    let mut data_len = data_buf.len() as u32;
+    let q_res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            Some(&mut val_type),
+            Some(data_buf.as_mut_ptr()),
+            Some(&mut data_len),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if q_res == ERROR_SUCCESS && val_type == REG_SZ && data_len >= 2 {
+        let text = utf16_bytes_to_string(&data_buf[..data_len as usize]);
+        return text.trim().parse::<u32>().ok();
+    }
+    None
+}
+
+fn wsl_unc_prefix() -> &'static str {
+    static PREFIX: OnceLock<&'static str> = OnceLock::new();
+    PREFIX.get_or_init(|| {
+        if windows_build_number().unwrap_or(22000) >= 22000 {
+            r"\\wsl.localhost\"
+        } else {
+            r"\\wsl$\"
+        }
+    })
 }
 
 pub fn is_internal_wsl_distro(name: &str) -> bool {
@@ -306,7 +402,7 @@ pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
                 let distro_name = utf16_bytes_to_string(&data_buf[..data_len as usize]);
                 if !distro_name.is_empty() && !is_internal_wsl_distro(&distro_name) {
                     distros.push(WslDistro {
-                        path: format!("\\\\wsl.localhost\\{}", distro_name),
+                        path: format!("{}{}", wsl_unc_prefix(), distro_name),
                         name: distro_name,
                     });
                 }
@@ -367,8 +463,13 @@ pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
                     &mut remote_len,
                 )
             };
-            let unc = if res == ERROR_SUCCESS {
-                wide_to_string(&remote_buf)
+            let unc = if res == ERROR_SUCCESS || res == ERROR_CONNECTION_UNAVAIL {
+                let s = wide_to_string(&remote_buf);
+                if s.is_empty() {
+                    path_for_thread.clone()
+                } else {
+                    s
+                }
             } else {
                 path_for_thread.clone()
             };
@@ -440,6 +541,14 @@ pub async fn resolve_env_path(input: String) -> String {
 
 const DBT_DEVICEARRIVAL: usize = 0x8000;
 const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+const DBT_DEVTYP_VOLUME: u32 = 0x0000_0002;
+
+#[repr(C)]
+struct DevBroadcastHdr {
+    dbch_size: u32,
+    dbch_devicetype: u32,
+    dbch_reserved: u32,
+}
 
 static DRIVE_CHANGE_TX: OnceLock<mpsc::Sender<()>> = OnceLock::new();
 
@@ -452,8 +561,17 @@ unsafe extern "system" fn drive_watch_wnd_proc(
     if msg == WM_DEVICECHANGE
         && (wparam.0 == DBT_DEVICEARRIVAL || wparam.0 == DBT_DEVICEREMOVECOMPLETE)
     {
-        if let Some(tx) = DRIVE_CHANGE_TX.get() {
-            let _ = tx.send(());
+        let is_volume = if lparam.0 == 0 {
+            true
+        } else {
+            let hdr = &*(lparam.0 as *const DevBroadcastHdr);
+            hdr.dbch_size >= std::mem::size_of::<DevBroadcastHdr>() as u32
+                && hdr.dbch_devicetype == DBT_DEVTYP_VOLUME
+        };
+        if is_volume {
+            if let Some(tx) = DRIVE_CHANGE_TX.get() {
+                let _ = tx.send(());
+            }
         }
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -542,12 +660,10 @@ pub async fn eject_drive(
 ) -> Result<(), String> {
     let (_local, root) =
         normalize_drive_root(&path).ok_or_else(|| format!("Invalid drive path '{}'", path))?;
-
-    if state.unwatch_prefix(&root) {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
+    let watch_mgr = state.inner().clone();
 
     tokio::task::spawn_blocking(move || {
+        watch_mgr.unwatch_prefix(&root);
         run_sta(move || unsafe {
             let verb = to_wide("eject");
             let target = to_wide(&root);
@@ -581,12 +697,10 @@ pub async fn disconnect_network_drive(
 ) -> Result<(), String> {
     let (local, root) =
         normalize_drive_root(&path).ok_or_else(|| format!("Invalid network drive '{}'", path))?;
-
-    if state.unwatch_prefix(&root) {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
+    let watch_mgr = state.inner().clone();
 
     tokio::task::spawn_blocking(move || {
+        watch_mgr.unwatch_prefix(&root);
         let local_wide = to_wide(&local);
         let res = unsafe {
             WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), CONNECT_UPDATE_PROFILE, false)

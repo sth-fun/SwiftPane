@@ -118,7 +118,9 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
     void get().loadAvailableTerminals();
 
     void get().refreshPane("left");
-    void get().refreshPane("right");
+    if (get().isDualPane) {
+      void get().refreshPane("right");
+    }
   },
 
   refreshDrives: () => {

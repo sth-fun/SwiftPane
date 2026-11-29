@@ -1,21 +1,22 @@
 use crate::fs_scan::normalize_dir_path;
-use crate::win_util::{create_shell_item, run_sta, to_wide};
+use crate::win_util::{create_shell_item, is_cloud_placeholder_attrs, run_sta, to_wide};
 use lru::LruCache;
 use std::ffi::c_void;
 use std::num::NonZeroUsize;
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDIBits, GetObjectW,
     SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
-    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+    SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DrawIconEx, GetIconInfo, DI_NORMAL, HICON, ICONINFO,
@@ -86,13 +87,14 @@ impl IconCache {
         ext_hint: Option<&str>,
     ) -> Option<Vec<u8>> {
         let clamped = size.clamp(16, 256);
+        let attr_size = if clamped <= 16 { 16 } else { 32 };
 
         let (key, use_attr_dir, attr_ext, norm_for_shell) = if is_dir_hint == Some(true) {
-            (format!("__dir__|{}", clamped), true, None, None)
+            (format!("__dir__|{}", attr_size), true, None, None)
         } else if let Some(eh) = ext_hint {
             let clean_ext = eh.trim().to_ascii_lowercase();
             (
-                format!("__ext__:{}|{}", clean_ext, clamped),
+                format!("__ext__:{}|{}", clean_ext, attr_size),
                 false,
                 Some(clean_ext),
                 None,
@@ -121,7 +123,7 @@ impl IconCache {
                 )
             } else {
                 (
-                    format!("__ext__:{}|{}", ext, clamped),
+                    format!("__ext__:{}|{}", ext, attr_size),
                     false,
                     Some(ext),
                     None,
@@ -144,7 +146,7 @@ impl IconCache {
             }
             let norm_clone = norm.clone();
             let png_bytes =
-                run_sta(move || Ok(render_shell_image_sync(&norm_clone, clamped, false)))
+                run_sta(move || Ok(render_shell_image_sync(&norm_clone, clamped, false, false)))
                     .ok()
                     .flatten()
                     .or_else(|| {
@@ -155,7 +157,7 @@ impl IconCache {
                         } else {
                             format!("file.{}", ext)
                         };
-                        run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, clamped)))
+                        run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, attr_size)))
                             .ok()
                             .flatten()
                     })?;
@@ -174,7 +176,7 @@ impl IconCache {
         }
 
         let png_bytes = if use_attr_dir {
-            run_sta(move || Ok(render_attr_icon_sync("folder", true, clamped)))
+            run_sta(move || Ok(render_attr_icon_sync("folder", true, attr_size)))
                 .ok()
                 .flatten()
         } else {
@@ -184,7 +186,7 @@ impl IconCache {
             } else {
                 format!("file.{}", ext)
             };
-            run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, clamped)))
+            run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, attr_size)))
                 .ok()
                 .flatten()
         }?;
@@ -198,7 +200,12 @@ impl IconCache {
     pub fn get_thumb_png(&self, path: &str, size: i32) -> Option<Vec<u8>> {
         let clamped = size.clamp(32, 512);
         let norm = normalize_dir_path(path);
-        let key = format!("{}|{}", norm.to_lowercase(), clamped);
+        let meta = std::fs::metadata(&norm).ok();
+        let mtime = meta.as_ref().map(|m| m.last_write_time()).unwrap_or(0);
+        let is_placeholder = meta
+            .as_ref()
+            .is_some_and(|m| is_cloud_placeholder_attrs(m.file_attributes()));
+        let key = format!("{}|{}|{}", norm.to_lowercase(), clamped, mtime);
 
         if let Ok(mut guard) = self.thumbs.lock() {
             if let Some(cached) = guard.get(&key) {
@@ -214,8 +221,11 @@ impl IconCache {
         }
         let norm_clone = norm.clone();
         let png_bytes = run_sta(move || {
-            Ok(render_shell_image_sync(&norm_clone, clamped, true)
-                .or_else(|| render_shell_image_sync(&norm_clone, clamped, false)))
+            Ok(
+                render_shell_image_sync(&norm_clone, clamped, true, is_placeholder).or_else(|| {
+                    render_shell_image_sync(&norm_clone, clamped, false, is_placeholder)
+                }),
+            )
         })
         .ok()
         .flatten()?;
@@ -233,6 +243,8 @@ fn encode_rgba_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         let mut encoder = png::Encoder::new(&mut out, w, h);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_filter(png::FilterType::NoFilter);
         let mut writer = encoder.write_header().ok()?;
         writer.write_image_data(rgba).ok()?;
     }
@@ -406,8 +418,10 @@ fn draw_icon_fallback(hicon: HICON, size: i32) -> Option<Vec<u8>> {
         std::ptr::write_bytes(bits as *mut u8, 0, len);
 
         let _ = DrawIconEx(hdc_mem.0, 0, 0, hicon, size, size, 0, None, DI_NORMAL);
+        let _ = GdiFlush();
 
         let mut rgba = std::slice::from_raw_parts(bits as *const u8, len).to_vec();
+        fix_opaque_bgra_alpha(&mut rgba);
         bgra_to_rgba(&mut rgba);
 
         SelectObject(hdc_mem.0, old);
@@ -487,15 +501,23 @@ fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
     encode_rgba_png(w as u32, h as u32, &bgra)
 }
 
-fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Option<Vec<u8>> {
+fn render_shell_image_sync(
+    path: &str,
+    size: i32,
+    thumbnail_only: bool,
+    cache_only: bool,
+) -> Option<Vec<u8>> {
     unsafe {
         let item = create_shell_item(path).ok()?;
         let factory: IShellItemImageFactory = item.cast().ok()?;
-        let flags = if thumbnail_only {
+        let mut flags = if thumbnail_only {
             SIIGBF_THUMBNAILONLY | SIIGBF_RESIZETOFIT
         } else {
             SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK
         };
+        if cache_only {
+            flags |= SIIGBF_INCACHEONLY;
+        }
         let hbmp = factory.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
 
         let _guard = HbmpGuard(hbmp);

@@ -278,7 +278,10 @@ export const useAppStore = create<AppState>()(
         toolbarDisplayMode: state.toolbarDisplayMode,
         toolbarItems: state.toolbarItems,
         activePane: state.activePane,
-        tabs: state.tabs,
+        tabs: {
+          left: state.tabs.left.map((tab) => ({ ...tab, filter: "" })),
+          right: state.tabs.right.map((tab) => ({ ...tab, filter: "" })),
+        },
         activeTabId: state.activeTabId,
       }),
       merge: mergePersistedState,

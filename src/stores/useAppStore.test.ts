@@ -263,4 +263,29 @@ describe("useAppStore", () => {
     expect(useAppStore.getState().previewTarget).toBeNull();
     expect(useAppStore.getState().renamingPath).toBeNull();
   });
+
+  it("strips tab filter from persisted localStorage and skips scanning right pane when single-pane", async () => {
+    const leftTab = makeTab("D:\\Left");
+    const rightTab = makeTab("D:\\Right");
+    useAppStore.setState({
+      isDualPane: false,
+      activePane: "left",
+      tabs: { left: [leftTab], right: [rightTab] },
+      activeTabId: { left: leftTab.id, right: rightTab.id },
+    });
+
+    vi.clearAllMocks();
+    useAppStore.getState().setTabFilter("left", "secret-filter");
+    const persisted = JSON.parse(localStorage.getItem("swiftpane-storage-v1") ?? "{}") as {
+      state?: { tabs?: { left?: Array<{ filter?: string }> } };
+    };
+    expect(persisted.state?.tabs?.left?.[0]?.filter).toBe("");
+
+    await useAppStore.getState().loadSystemSidebar();
+    expect(mockedApi.scanDirectory).toHaveBeenCalledWith("D:\\Left", false);
+    expect(mockedApi.scanDirectory).not.toHaveBeenCalledWith("D:\\Right", false);
+
+    useAppStore.getState().setIsDualPane(true);
+    expect(mockedApi.scanDirectory).toHaveBeenCalledWith("D:\\Right", false);
+  });
 });

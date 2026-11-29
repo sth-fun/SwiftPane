@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translations } from "../../../i18n/en";
 import { COLUMN_MAP } from "../../../lib/columns";
 import type {
@@ -53,6 +53,22 @@ export function useFileListColumns({
   const colDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressNextSortClickRef = useRef(false);
   const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const latestRef = useRef({
+    visibleColumns,
+    columnWidths,
+    dateFormat,
+    sizeFormat,
+    sortedEntries,
+    t,
+  });
+  latestRef.current = {
+    visibleColumns,
+    columnWidths,
+    dateFormat,
+    sizeFormat,
+    sortedEntries,
+    t,
+  };
 
   const [activeResize, setActiveResize] = useState<ActiveResizeState | null>(null);
   const [dragCol, setDragCol] = useState<DragColumnState | null>(null);
@@ -67,25 +83,27 @@ export function useFileListColumns({
   const colWidth = (col: ColumnKey): number =>
     columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
 
-  const startResize = (
+  const startResize = useCallback((
     col: ColumnKey,
     startX: number,
     cellEl: HTMLElement | null
   ) => {
     resizeCleanupRef.current?.();
+    const { visibleColumns: cols, columnWidths: widths } = latestRef.current;
+    const widthFor = (c: ColumnKey) => widths[c] ?? COLUMN_MAP[c].defaultWidth;
 
     const meta = COLUMN_MAP[col];
     const initW = cellEl
       ? Math.round(cellEl.getBoundingClientRect().width)
-      : colWidth(col);
+      : widthFor(col);
     const nameCellEl =
       headerRowRef.current?.querySelector<HTMLElement>('[data-col="name"]') ?? null;
     const lockNameWidth = nameCellEl
       ? Math.round(nameCellEl.getBoundingClientRect().width)
-      : Math.max(160, colWidth("name"));
+      : Math.max(160, widthFor("name"));
     const fallbackMinWidth =
-      visibleColumns.reduce(
-        (sum, c, idx) => sum + (idx === 0 ? Math.max(160, colWidth("name")) : colWidth(c)),
+      cols.reduce(
+        (sum, c, idx) => sum + (idx === 0 ? Math.max(160, widthFor("name")) : widthFor(c)),
         0
       ) + 20;
     const lockScrollWidth = scrollParentRef.current
@@ -149,9 +167,9 @@ export function useFileListColumns({
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onFinish);
     window.addEventListener("blur", onFinish);
-  };
+  }, [headerRowRef, scrollParentRef, setColumnWidth]);
 
-  const startColumnReorder = (
+  const startColumnReorder = useCallback((
     col: ColumnKey,
     fromIdx: number,
     startX: number
@@ -166,7 +184,7 @@ export function useFileListColumns({
 
     const findTargetIdx = (clientX: number): number | null => {
       const header = headerRowRef.current;
-      if (!header || visibleColumns.length <= 2) return null;
+      if (!header || latestRef.current.visibleColumns.length <= 2) return null;
       const cells = Array.from(
         header.querySelectorAll<HTMLElement>("[data-col]")
       );
@@ -202,6 +220,7 @@ export function useFileListColumns({
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
       window.removeEventListener("blur", onEnd);
       if (dragging) {
         document.body.style.cursor = prevCursor;
@@ -228,10 +247,17 @@ export function useFileListColumns({
     colDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
     window.addEventListener("blur", onEnd);
-  };
+  }, [headerRowRef, reorderColumn]);
 
-  const measureAutoFitWidth = (col: ColumnKey): number => {
+  const measureAutoFitWidth = useCallback((col: ColumnKey): number => {
+    const {
+      dateFormat: df,
+      sizeFormat: sf,
+      sortedEntries: entries,
+      t: dict,
+    } = latestRef.current;
     const meta = COLUMN_MAP[col];
     if (!measureCtxRef.current) {
       const canvas = document.createElement("canvas");
@@ -245,31 +271,32 @@ export function useFileListColumns({
       : '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
 
     ctx.font = '500 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
-    let maxW = ctx.measureText(t.columns[col]).width + 36;
+    let maxW = ctx.measureText(dict.columns[col]).width + 36;
 
     ctx.font = `400 12.5px ${fontFamily}`;
-    const sampleLimit = Math.min(sortedEntries.length, 300);
+    const sampleLimit = Math.min(entries.length, 300);
     const extraPad = col === "name" ? 42 : col === "sync_status" ? 38 : 22;
     for (let i = 0; i < sampleLimit; i++) {
-      const text = getCellDisplayText(sortedEntries[i], col, dateFormat, sizeFormat, t);
+      const text = getCellDisplayText(entries[i], col, df, sf, dict);
       const w = ctx.measureText(text).width + extraPad;
       if (w > maxW) maxW = w;
     }
 
     return Math.max(meta.minWidth, Math.min(meta.maxWidth, Math.ceil(maxW)));
-  };
+  }, []);
 
-  const autoFitColumn = (col: ColumnKey) => {
+  const autoFitColumn = useCallback((col: ColumnKey) => {
     setColumnWidth(col, measureAutoFitWidth(col));
-  };
+  }, [measureAutoFitWidth, setColumnWidth]);
 
-  const autoFitAllColumns = () => {
-    const next = { ...columnWidths };
-    for (const col of visibleColumns) {
+  const autoFitAllColumns = useCallback(() => {
+    const { visibleColumns: cols, columnWidths: widths } = latestRef.current;
+    const next = { ...widths };
+    for (const col of cols) {
       next[col] = measureAutoFitWidth(col);
     }
     setColumnWidths(next);
-  };
+  }, [measureAutoFitWidth, setColumnWidths]);
 
   const effectiveColWidth = (col: ColumnKey): number => {
     if (activeResize) {

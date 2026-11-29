@@ -110,12 +110,16 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const toolbarDisplayMode = useAppStore((s) => s.toolbarDisplayMode);
   const toolbarItems = useAppStore((s) => s.toolbarItems);
   const showHidden = useAppStore((s) => s.showHidden);
-  const isDualPane = useAppStore((s) => s.isDualPane);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
 
   const otherPane: PaneId = paneId === "left" ? "right" : "left";
-  const otherTabs = useAppStore((s) => s.tabs[otherPane]);
-  const otherActiveTabId = useAppStore((s) => s.activeTabId[otherPane]);
+  const canTransferOther = useAppStore((s) => {
+    if (!s.isDualPane) return false;
+    const list = s.tabs[otherPane];
+    const id = s.activeTabId[otherPane];
+    const tab = list.find((tb) => tb.id === id) ?? list[0];
+    return Boolean(tab) && !isVirtualPath(tab.path);
+  });
 
   const setActivePane = useAppStore((s) => s.setActivePane);
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
@@ -193,11 +197,6 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   }, [runtime.entries, runtime.selectedPaths]);
 
   const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
-  const otherTab = otherTabs.find((tb) => tb.id === otherActiveTabId) ?? otherTabs[0];
-  const canTransferOther =
-    isDualPane &&
-    Boolean(otherTab) &&
-    !isVirtualPath(otherTab.path);
   const activeTerminalLabel =
     availableTerminals.find((item) => item.id === defaultTerminal)?.label ??
     "Windows PowerShell";

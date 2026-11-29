@@ -13,17 +13,19 @@ export interface TreeBranchProps {
   depth: number;
   icon: React.ReactNode;
   activePath: string;
+  activePathKey?: string;
   onSelect: (path: string) => void;
   onMiddleClick: (path: string) => void;
   onRightClick?: (e: React.MouseEvent, path: string) => void;
 }
 
-export const TreeBranch: React.FC<TreeBranchProps> = ({
+export const TreeBranch: React.FC<TreeBranchProps> = React.memo(({
   path,
   label,
   depth,
   icon,
   activePath,
+  activePathKey,
   onSelect,
   onMiddleClick,
   onRightClick,
@@ -43,7 +45,8 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
   const lastAppliedRevRef = useRef(fsRevision);
   const lastShowHiddenRef = useRef(showHidden);
 
-  const isSelected = normalizeFolderKey(activePath) === normalizeFolderKey(path);
+  const resolvedActiveKey = activePathKey ?? normalizeFolderKey(activePath);
+  const isSelected = resolvedActiveKey === normalizeFolderKey(path);
 
   useEffect(
     () => () => {
@@ -184,6 +187,7 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
                     )
                   }
                   activePath={activePath}
+                  activePathKey={resolvedActiveKey}
                   onSelect={onSelect}
                   onMiddleClick={onMiddleClick}
                   onRightClick={onRightClick}
@@ -202,4 +206,4 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
       )}
     </div>
   );
-};
+});

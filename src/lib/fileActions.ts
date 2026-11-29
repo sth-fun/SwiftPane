@@ -37,6 +37,17 @@ export function sortAndFilterEntries(
     : [...entries];
 
   const dirMul = sortDirection === "asc" ? 1 : -1;
+  const attrCache =
+    sortField === "attributes" ? new Map<number, string>() : null;
+  const getAttrShort = (attrs: number): string => {
+    if (!attrCache) return "";
+    let cached = attrCache.get(attrs);
+    if (cached === undefined) {
+      cached = formatAttributes(attrs).short;
+      attrCache.set(attrs, cached);
+    }
+    return cached;
+  };
 
   filtered.sort((a, b) => {
     if (foldersFirst && a.isDir !== b.isDir) {
@@ -68,8 +79,8 @@ export function sortAndFilterEntries(
         break;
       case "attributes":
         cmp = collator.compare(
-          formatAttributes(a.attributes ?? 0).short,
-          formatAttributes(b.attributes ?? 0).short
+          getAttrShort(a.attributes ?? 0),
+          getAttrShort(b.attributes ?? 0)
         );
         break;
       case "sync_status":
@@ -79,7 +90,7 @@ export function sortAndFilterEntries(
         break;
     }
 
-    if (cmp === 0) {
+    if (cmp === 0 && sortField !== "name") {
       cmp = collator.compare(a.name, b.name);
     }
     return cmp * dirMul;
@@ -128,7 +139,11 @@ export function filterValidTransferSources(
 export async function refreshBothPanes(): Promise<void> {
   const store = useAppStore.getState();
   store.notifyFsChanged(null);
-  await Promise.all([store.refreshPane("left"), store.refreshPane("right")]);
+  if (store.isDualPane) {
+    await Promise.all([store.refreshPane("left"), store.refreshPane("right")]);
+  } else {
+    await store.refreshPane("left");
+  }
 }
 
 export async function performPaste(destDir: string): Promise<void> {

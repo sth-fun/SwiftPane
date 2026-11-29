@@ -52,7 +52,6 @@ export const FileList: React.FC<FileListProps> = ({
   const toggleColumn = useAppStore((s) => s.toggleColumn);
   const knownFolders = useAppStore((s) => s.knownFolders);
   const rememberFolderSort = useAppStore((s) => s.rememberFolderSort);
-  const folderPrefs = useAppStore((s) => s.folderPrefs);
   const resetFolderSort = useAppStore((s) => s.resetFolderSort);
   const setDefaultSort = useAppStore((s) => s.setDefaultSort);
 
@@ -71,9 +70,13 @@ export const FileList: React.FC<FileListProps> = ({
     return list.find((tb) => tb.id === id) ?? list[0];
   });
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
-  const renamingPath = useAppStore((s) => s.renamingPath);
+  const renamingItemPath = useAppStore((s) =>
+    s.renamingPath?.paneId === paneId ? s.renamingPath.path : null
+  );
   const dragHoverPath = useAppStore((s) =>
-    s.dragState?.active ? s.dragState.hoverTargetPath : null
+    s.dragState?.active && s.dragState.hoverPane === paneId
+      ? s.dragState.hoverTargetPath
+      : null
   );
 
   const remapRenamedPath = useAppStore((s) => s.remapRenamedPath);
@@ -114,14 +117,19 @@ export const FileList: React.FC<FileListProps> = ({
     virtualizer.scrollToOffset(0);
   }, [cwd, currentTab.id, virtualizer]);
 
-  // Scroll focused item into view when using keyboard navigation
+  // Scroll focused item into view only when focusedPath changes
+  const lastFocusedPathRef = useRef<string | null>(null);
   useEffect(() => {
+    if (runtime.focusedPath === lastFocusedPathRef.current) return;
+    lastFocusedPathRef.current = runtime.focusedPath;
     if (!runtime.focusedPath) return;
-    const idx = sortedEntries.findIndex((e) => e.path === runtime.focusedPath);
+    const idx = sortedEntriesRef.current.findIndex(
+      (e) => e.path === runtime.focusedPath
+    );
     if (idx >= 0) {
       virtualizer.scrollToIndex(idx, { align: "auto" });
     }
-  }, [runtime.focusedPath, sortedEntries, virtualizer]);
+  }, [runtime.focusedPath, virtualizer]);
 
   // Header column menu
   const [colMenu, setColMenu] = useState<{
@@ -187,12 +195,12 @@ export const FileList: React.FC<FileListProps> = ({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const sortedEntriesRef = useRef(sortedEntries);
   sortedEntriesRef.current = sortedEntries;
-  const isRenamingThisPane = renamingPath?.paneId === paneId;
+  const isRenamingThisPane = renamingItemPath !== null;
 
   useEffect(() => {
-    if (!isRenamingThisPane || !renamingPath) return;
+    if (!renamingItemPath) return;
     const idx = sortedEntriesRef.current.findIndex(
-      (e) => e.path === renamingPath.path
+      (e) => e.path === renamingItemPath
     );
     const target = idx >= 0 ? sortedEntriesRef.current[idx] : undefined;
     if (!target || idx < 0) {
@@ -215,14 +223,14 @@ export const FileList: React.FC<FileListProps> = ({
       input.select();
     }, 20);
     return () => window.clearTimeout(timer);
-  }, [isRenamingThisPane, renamingPath, virtualizer, setRenamingPath]);
+  }, [renamingItemPath, virtualizer, setRenamingPath]);
 
   useEffect(() => {
-    if (!isRenamingThisPane || !renamingPath) return;
-    if (!sortedEntries.some((e) => e.path === renamingPath.path)) {
+    if (!renamingItemPath) return;
+    if (!sortedEntries.some((e) => e.path === renamingItemPath)) {
       setRenamingPath(null);
     }
-  }, [isRenamingThisPane, renamingPath, sortedEntries, setRenamingPath]);
+  }, [renamingItemPath, sortedEntries, setRenamingPath]);
 
   const commitRename = useCallback(
     async (entry: FileEntry) => {
@@ -256,7 +264,7 @@ export const FileList: React.FC<FileListProps> = ({
     [runtime.selectedPaths]
   );
 
-  const { marqueeBox, suppressNextClickRef, startMarquee } = useFileListMarquee({
+  const { marqueeRef, suppressNextClickRef, startMarquee } = useFileListMarquee({
     paneId,
     scrollParentRef,
     headerRowRef,
@@ -398,6 +406,15 @@ export const FileList: React.FC<FileListProps> = ({
     [commitRename]
   );
 
+  const handleColumnContextMenu = useCallback(
+    (e: React.MouseEvent, col: ColumnKey) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setColMenu({ x: e.clientX, y: e.clientY, targetCol: col });
+    },
+    []
+  );
+
   const renderConnectingFallback = () => (
     <>
       <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
@@ -494,11 +511,7 @@ export const FileList: React.FC<FileListProps> = ({
             onAutoFitColumn={autoFitColumn}
             onStartResize={startResize}
             onStartColumnReorder={startColumnReorder}
-            onColumnContextMenu={(e, col) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setColMenu({ x: e.clientX, y: e.clientY, targetCol: col });
-            }}
+            onColumnContextMenu={handleColumnContextMenu}
           />
 
           {sortedEntries.length > 0 && (
@@ -511,8 +524,7 @@ export const FileList: React.FC<FileListProps> = ({
             >
               {virtualizer.getVirtualItems().map((vRow) => {
                 const entry = sortedEntries[vRow.index];
-                const isRenaming =
-                  isRenamingThisPane && renamingPath?.path === entry.path;
+                const isRenaming = renamingItemPath === entry.path;
                 const knownFolderId = entry.isDir
                   ? knownFolderMap.get(normalizeFolderKey(entry.path))
                   : undefined;
@@ -555,18 +567,16 @@ export const FileList: React.FC<FileListProps> = ({
             </div>
           )}
 
-          {marqueeBox && (
-            <div
-              style={{
-                position: "absolute",
-                left: marqueeBox.left,
-                top: marqueeBox.top,
-                width: marqueeBox.width,
-                height: marqueeBox.height,
-              }}
-              className="pointer-events-none z-[15] border border-[var(--accent)] bg-[var(--accent)]/15 rounded-[2px]"
-            />
-          )}
+          <div
+            ref={marqueeRef}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              display: "none",
+            }}
+            className="pointer-events-none z-[15] border border-[var(--accent)] bg-[var(--accent)]/15 rounded-[2px]"
+          />
         </div>
 
         {/* Empty / Loading States */}
@@ -612,7 +622,6 @@ export const FileList: React.FC<FileListProps> = ({
           cwd={cwd}
           visibleColumns={visibleColumns}
           rememberFolderSort={rememberFolderSort}
-          folderPrefs={folderPrefs}
           sortField={currentTab.sortField}
           sortDirection={currentTab.sortDirection}
           t={t}

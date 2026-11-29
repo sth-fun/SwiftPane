@@ -30,6 +30,26 @@ import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
 import type { PaneId, SettingsTab } from "./types";
 
+const DragBadge: React.FC = React.memo(() => {
+  const dragState = useAppStore((s) => s.dragState);
+  if (!dragState?.active || dragState.handedOffToOs) return null;
+  return (
+    <div
+      id="swiftpane-drag-badge"
+      style={{
+        left: 0,
+        top: 0,
+        transform: `translate3d(${dragState.x + 14}px, ${dragState.y + 14}px, 0)`,
+      }}
+      className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium shadow-lg"
+    >
+      {dragState.hoverPinSection
+        ? `Pin ${dragState.paths.length} item(s)`
+        : `${dragState.paths.length} item(s)`}
+    </div>
+  );
+});
+
 export function App() {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
@@ -42,9 +62,9 @@ export function App() {
   const globalShortcut = useAppStore((s) => s.globalShortcut);
   const loadSystemSidebar = useAppStore((s) => s.loadSystemSidebar);
   const previewTarget = useAppStore((s) => s.previewTarget);
-  const dragState = useAppStore((s) => s.dragState);
   const toastMessage = useAppStore((s) => s.toastMessage);
 
+  const [draftSplitRatio, setDraftSplitRatio] = useState<number | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
@@ -144,6 +164,10 @@ export function App() {
   const onFocusFilter = useCallback(() => setFocusFilterSignal((n) => n + 1), []);
   const onRefreshPane = useCallback(() => setRefreshSignal((n) => n + 1), []);
   const onOpenNewFolder = useCallback(() => setNewItemDialog("folder"), []);
+  const onOpenNewFile = useCallback(() => setNewItemDialog("file"), []);
+  const onOpenSettings = useCallback(() => setSettingsTab("general"), []);
+  const onCustomizeToolbar = useCallback(() => setSettingsTab("toolbar"), []);
+  const onCustomizeColumns = useCallback(() => setSettingsTab("columns"), []);
   const onRequestPermanentDelete = useCallback(
     (paths: string[]) => setPermDeletePaths(paths),
     []
@@ -165,22 +189,43 @@ export function App() {
     if (!container) return;
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0) return;
+
+    let latestRatio = splitRatio;
+    let rafId: number | null = null;
+
     const onMove = (ev: MouseEvent) => {
-      setSplitRatio((ev.clientX - rect.left) / rect.width);
+      latestRatio = Math.max(0.22, Math.min(0.78, (ev.clientX - rect.left) / rect.width));
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setDraftSplitRatio(latestRatio);
+        });
+      }
     };
     const cleanup = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", cleanup);
-      window.removeEventListener("blur", cleanup);
+      window.removeEventListener("mouseup", onFinish);
+      window.removeEventListener("blur", onFinish);
       if (splitResizeCleanupRef.current === cleanup) {
         splitResizeCleanupRef.current = null;
       }
+      setDraftSplitRatio(null);
+    };
+    const onFinish = () => {
+      cleanup();
+      setSplitRatio(latestRatio);
     };
     splitResizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", cleanup);
-    window.addEventListener("blur", cleanup);
+    window.addEventListener("mouseup", onFinish);
+    window.addEventListener("blur", onFinish);
   };
+
+  const activeSplitRatio = draftSplitRatio ?? splitRatio;
 
   const stepPreviewEntry = useCallback((delta: -1 | 1) => {
     const store = useAppStore.getState();
@@ -233,24 +278,24 @@ export function App() {
       }}
       className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]"
     >
-      <TitleBar onOpenSettings={() => setSettingsTab("general")} />
+      <TitleBar onOpenSettings={onOpenSettings} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar />
 
         <div ref={containerRef} className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
           <div
-            style={{ width: isDualPane ? `${splitRatio * 100}%` : "100%" }}
+            style={{ width: isDualPane ? `${activeSplitRatio * 100}%` : "100%" }}
             className="flex min-w-0 min-h-0"
           >
             <Pane
               paneId="left"
               onStartPointerDrag={handleStartPointerDrag}
-              onRequestNewFolder={() => setNewItemDialog("folder")}
-              onRequestNewFile={() => setNewItemDialog("file")}
+              onRequestNewFolder={onOpenNewFolder}
+              onRequestNewFile={onOpenNewFile}
               onRequestPermanentDelete={onRequestPermanentDelete}
-              onCustomizeToolbar={() => setSettingsTab("toolbar")}
-              onCustomizeColumns={() => setSettingsTab("columns")}
+              onCustomizeToolbar={onCustomizeToolbar}
+              onCustomizeColumns={onCustomizeColumns}
               focusAddressSignal={focusAddressSignal}
               focusFilterSignal={focusFilterSignal}
               refreshSignal={refreshSignal}
@@ -264,17 +309,17 @@ export function App() {
                 className="w-[5px] shrink-0 cursor-col-resize bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-x border-[var(--border-subtle)] transition-colors"
               />
               <div
-                style={{ width: `${(1 - splitRatio) * 100}%` }}
+                style={{ width: `${(1 - activeSplitRatio) * 100}%` }}
                 className="flex min-w-0 min-h-0"
               >
                 <Pane
                   paneId="right"
                   onStartPointerDrag={handleStartPointerDrag}
-                  onRequestNewFolder={() => setNewItemDialog("folder")}
-                  onRequestNewFile={() => setNewItemDialog("file")}
+                  onRequestNewFolder={onOpenNewFolder}
+                  onRequestNewFile={onOpenNewFile}
                   onRequestPermanentDelete={onRequestPermanentDelete}
-                  onCustomizeToolbar={() => setSettingsTab("toolbar")}
-                  onCustomizeColumns={() => setSettingsTab("columns")}
+                  onCustomizeToolbar={onCustomizeToolbar}
+                  onCustomizeColumns={onCustomizeColumns}
                   focusAddressSignal={focusAddressSignal}
                   focusFilterSignal={focusFilterSignal}
                   refreshSignal={refreshSignal}
@@ -286,8 +331,8 @@ export function App() {
       </div>
 
       <ContextMenu
-        onRequestNewFolder={() => setNewItemDialog("folder")}
-        onRequestNewFile={() => setNewItemDialog("file")}
+        onRequestNewFolder={onOpenNewFolder}
+        onRequestNewFile={onOpenNewFile}
         onRequestPermanentDelete={onRequestPermanentDelete}
       />
 
@@ -338,21 +383,7 @@ export function App() {
         onClose={() => setPermDeletePaths(null)}
       />
 
-      {dragState?.active && !dragState.handedOffToOs && (
-        <div
-          id="swiftpane-drag-badge"
-          style={{
-            left: 0,
-            top: 0,
-            transform: `translate3d(${dragState.x + 14}px, ${dragState.y + 14}px, 0)`,
-          }}
-          className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium shadow-lg"
-        >
-          {dragState.hoverPinSection
-            ? `Pin ${dragState.paths.length} item(s)`
-            : `${dragState.paths.length} item(s)`}
-        </div>
-      )}
+      <DragBadge />
 
       {toastMessage && (
         <div

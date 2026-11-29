@@ -1,12 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { FileEntry, PaneId } from "../../../types";
-
-export interface MarqueeBox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
 
 interface UseFileListMarqueeOptions {
   paneId: PaneId;
@@ -36,9 +29,11 @@ export function useFileListMarquee({
   setActivePane,
   setSelection,
 }: UseFileListMarqueeOptions) {
+  const marqueeRef = useRef<HTMLDivElement | null>(null);
   const marqueeCleanupRef = useRef<(() => void) | null>(null);
   const suppressNextClickRef = useRef(false);
-  const [marqueeBox, setMarqueeBox] = useState<MarqueeBox | null>(null);
+  const sortedEntriesRef = useRef(sortedEntries);
+  sortedEntriesRef.current = sortedEntries;
 
   useEffect(() => {
     return () => {
@@ -47,7 +42,7 @@ export function useFileListMarquee({
   }, []);
 
   const startMarquee = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || isRenamingThisPane || sortedEntries.length === 0) {
+    if (e.button !== 0 || isRenamingThisPane || sortedEntriesRef.current.length === 0) {
       return;
     }
     const el = scrollParentRef.current;
@@ -124,13 +119,15 @@ export function useFileListMarquee({
       const right = Math.max(startContentX, currContentX);
       const bottom = Math.max(startContentY, currContentY);
 
-      setMarqueeBox({
-        left,
-        top,
-        width: right - left,
-        height: bottom - top,
-      });
+      const boxEl = marqueeRef.current;
+      if (boxEl) {
+        boxEl.style.display = "block";
+        boxEl.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+        boxEl.style.width = `${right - left}px`;
+        boxEl.style.height = `${bottom - top}px`;
+      }
 
+      const entries = sortedEntriesRef.current;
       const rowTop = top - HEADER_HEIGHT;
       const rowBottom = bottom - HEADER_HEIGHT;
       let firstIdx = -1;
@@ -138,7 +135,7 @@ export function useFileListMarquee({
       if (rowBottom > rowTop && rowBottom > 0) {
         firstIdx = Math.max(0, Math.floor(rowTop / rowHeight));
         lastIdx = Math.min(
-          sortedEntries.length - 1,
+          entries.length - 1,
           Math.floor((rowBottom - 0.5) / rowHeight)
         );
       }
@@ -148,7 +145,7 @@ export function useFileListMarquee({
         lastRangeKey = rangeKey;
         const intersected =
           firstIdx <= lastIdx
-            ? sortedEntries.slice(firstIdx, lastIdx + 1).map((x) => x.path)
+            ? entries.slice(firstIdx, lastIdx + 1).map((x) => x.path)
             : [];
 
         let nextPaths: string[];
@@ -230,7 +227,9 @@ export function useFileListMarquee({
       if (marqueeCleanupRef.current === cleanup) {
         marqueeCleanupRef.current = null;
       }
-      setMarqueeBox(null);
+      if (marqueeRef.current) {
+        marqueeRef.current.style.display = "none";
+      }
     };
 
     const onEnd = () => {
@@ -245,7 +244,7 @@ export function useFileListMarquee({
   };
 
   return {
-    marqueeBox,
+    marqueeRef,
     suppressNextClickRef,
     startMarquee,
   };

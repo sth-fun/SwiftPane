@@ -3,9 +3,9 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import type { Translations } from "../../../i18n/en";
 import { ALL_COLUMNS, COLUMN_MAP } from "../../../lib/columns";
 import { hasCustomFolderSort } from "../../../lib/folderPrefs";
+import { useAppStore } from "../../../stores/useAppStore";
 import type {
   ColumnKey,
-  FolderViewPrefs,
   PaneId,
   SortDirection,
   SortField,
@@ -30,7 +30,7 @@ interface FileListHeaderProps {
   onColumnContextMenu: (e: React.MouseEvent, col: ColumnKey) => void;
 }
 
-export const FileListHeader: React.FC<FileListHeaderProps> = ({
+export const FileListHeader: React.FC<FileListHeaderProps> = React.memo(({
   headerRowRef,
   paneId,
   visibleColumns,
@@ -141,7 +141,7 @@ export const FileListHeader: React.FC<FileListHeaderProps> = ({
       })}
     </div>
   );
-};
+});
 
 interface FileListColumnMenuProps {
   x: number;
@@ -150,7 +150,6 @@ interface FileListColumnMenuProps {
   cwd: string;
   visibleColumns: ColumnKey[];
   rememberFolderSort: boolean;
-  folderPrefs: Record<string, FolderViewPrefs>;
   sortField: SortField;
   sortDirection: SortDirection;
   t: Translations;
@@ -172,7 +171,6 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
   cwd,
   visibleColumns,
   rememberFolderSort,
-  folderPrefs,
   sortField,
   sortDirection,
   t,
@@ -186,6 +184,7 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
   onCustomizeColumns,
   onClose,
 }) => {
+  const folderPrefs = useAppStore((s) => s.folderPrefs);
   const isCustomSort = rememberFolderSort && hasCustomFolderSort(cwd, folderPrefs);
 
   return (

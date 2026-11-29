@@ -1,3 +1,4 @@
+use crate::fs_scan::normalize_dir_path;
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -14,10 +15,15 @@ pub struct FsChangePayload {
     pub path: String,
 }
 
+enum WatchMsg {
+    Event,
+    Stop(Option<mpsc::SyncSender<()>>),
+}
+
 struct DirWatcherEntry {
     session_id: u64,
     panes: HashSet<String>,
-    stop_tx: mpsc::Sender<()>,
+    stop_tx: mpsc::Sender<WatchMsg>,
 }
 
 #[derive(Default)]
@@ -27,7 +33,7 @@ struct WatchState {
     dir_watchers: HashMap<String, DirWatcherEntry>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct WatchManager {
     state: Arc<Mutex<WatchState>>,
 }
@@ -57,7 +63,7 @@ impl WatchManager {
                 entry.panes.remove(pane_id);
                 if entry.panes.is_empty() {
                     if let Some(removed) = guard.dir_watchers.remove(&prev_key) {
-                        let _ = removed.stop_tx.send(());
+                        let _ = removed.stop_tx.send(WatchMsg::Stop(None));
                     }
                 }
             }
@@ -69,8 +75,9 @@ impl WatchManager {
             self.unwatch(&pane_id);
             return;
         }
-        let dir_key = normalize_watch_key(&path);
-        if dir_key.is_empty() {
+        let clean_path = normalize_dir_path(&path);
+        let dir_key = normalize_watch_key(&clean_path);
+        if clean_path.is_empty() || dir_key.is_empty() {
             self.unwatch(&pane_id);
             return;
         }
@@ -95,7 +102,7 @@ impl WatchManager {
             } else {
                 guard.next_session_id += 1;
                 let session_id = guard.next_session_id;
-                let (stop_tx, stop_rx) = mpsc::channel::<()>();
+                let (msg_tx, msg_rx) = mpsc::channel::<WatchMsg>();
                 let mut panes = HashSet::new();
                 panes.insert(pane_id);
                 guard.dir_watchers.insert(
@@ -103,20 +110,20 @@ impl WatchManager {
                     DirWatcherEntry {
                         session_id,
                         panes,
-                        stop_tx,
+                        stop_tx: msg_tx.clone(),
                     },
                 );
-                Some((session_id, stop_rx))
+                Some((session_id, msg_tx, msg_rx))
             }
         };
 
-        let Some((session_id, stop_rx)) = session_and_rx else {
+        let Some((session_id, msg_tx, msg_rx)) = session_and_rx else {
             return;
         };
 
         let state_arc = Arc::clone(&self.state);
         let dir_key_clone = dir_key;
-        let path_clone = path;
+        let path_clone = clean_path;
 
         // Check is_dir() and initialize watcher strictly on background thread so sleeping HDD/WSL never blocks UI/IPC
         std::thread::spawn(move || {
@@ -133,15 +140,29 @@ impl WatchManager {
                 }
             };
 
-            if !Path::new(&path_clone).is_dir() || stop_rx.try_recv().is_ok() {
+            let mut stop_ack: Option<mpsc::SyncSender<()>> = None;
+            let mut stopped = false;
+            while let Ok(msg) = msg_rx.try_recv() {
+                if let WatchMsg::Stop(ack) = msg {
+                    stop_ack = ack;
+                    stopped = true;
+                    break;
+                }
+            }
+            if stopped || !Path::new(&path_clone).is_dir() {
+                if let Some(tx) = stop_ack {
+                    let _ = tx.send(());
+                }
                 cleanup_session();
                 return;
             }
 
-            let (ev_tx, ev_rx) = mpsc::channel::<notify::Result<Event>>();
+            let ev_tx = msg_tx;
             let mut watcher = match RecommendedWatcher::new(
-                move |res| {
-                    let _ = ev_tx.send(res);
+                move |res: notify::Result<Event>| {
+                    if res.is_ok() {
+                        let _ = ev_tx.send(WatchMsg::Event);
+                    }
                 },
                 Config::default(),
             ) {
@@ -156,29 +177,50 @@ impl WatchManager {
                 .watch(Path::new(&path_clone), RecursiveMode::NonRecursive)
                 .is_err()
             {
+                drop(watcher);
                 cleanup_session();
                 return;
             }
 
+            let mut first_dirty: Option<Instant> = None;
             let mut last_dirty: Option<Instant> = None;
             let debounce = Duration::from_millis(140);
+            let max_wait = Duration::from_millis(500);
 
             loop {
-                if stop_rx.try_recv().is_ok() {
-                    break;
-                }
-
-                match ev_rx.recv_timeout(Duration::from_millis(70)) {
-                    Ok(Ok(_event)) => {
-                        last_dirty = Some(Instant::now());
+                let msg_res = match (first_dirty, last_dirty) {
+                    (Some(first), Some(last)) => {
+                        let deb_rem = debounce.saturating_sub(last.elapsed());
+                        let max_rem = max_wait.saturating_sub(first.elapsed());
+                        let wait = deb_rem.min(max_rem);
+                        if wait.is_zero() {
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        } else {
+                            msg_rx.recv_timeout(wait)
+                        }
                     }
-                    Ok(Err(_)) => {}
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
+                    _ => msg_rx
+                        .recv()
+                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                };
 
-                if let Some(t) = last_dirty {
-                    if t.elapsed() >= debounce {
+                match msg_res {
+                    Ok(WatchMsg::Event) => {
+                        let now = Instant::now();
+                        if first_dirty.is_none() {
+                            first_dirty = Some(now);
+                        }
+                        last_dirty = Some(now);
+                    }
+                    Ok(WatchMsg::Stop(ack)) => {
+                        drop(watcher);
+                        if let Some(tx) = ack {
+                            let _ = tx.send(());
+                        }
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        first_dirty = None;
                         last_dirty = None;
                         let pane_ids: Vec<String> = state_arc
                             .lock()
@@ -201,6 +243,7 @@ impl WatchManager {
                             );
                         }
                     }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
             cleanup_session();
@@ -219,6 +262,7 @@ impl WatchManager {
             return false;
         }
         let mut removed_any = false;
+        let mut ack_rxs = Vec::new();
         if let Ok(mut guard) = self.state.lock() {
             let matching_dirs: Vec<String> = guard
                 .dir_watchers
@@ -231,10 +275,21 @@ impl WatchManager {
                     for pane_id in entry.panes {
                         guard.pane_to_dir.remove(&pane_id);
                     }
-                    let _ = entry.stop_tx.send(());
+                    let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(1);
+                    if entry.stop_tx.send(WatchMsg::Stop(Some(ack_tx))).is_ok() {
+                        ack_rxs.push(ack_rx);
+                    }
                     removed_any = true;
                 }
             }
+        }
+        let deadline = Instant::now() + Duration::from_millis(250);
+        for ack_rx in ack_rxs {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let _ = ack_rx.recv_timeout(remaining);
         }
         removed_any
     }
