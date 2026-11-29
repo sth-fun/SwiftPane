@@ -123,6 +123,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D w
 npm run tauri build -- --no-bundle   # stop any running swift-pane.exe first
 ```
 
+- Releases follow [CHANGELOG.md](CHANGELOG.md): move notes under `## [X.Y.Z] - YYYY-MM-DD` before tagging `vX.Y.Z` so `.github/workflows/release.yml` attaches the changelog and portable `amd64` + `arm64` single-file executables (`--no-bundle`).
 - For backend or startup-lifecycle changes, run a brief Release binary smoke launch to verify clean startup.
 - Keep commits small and atomic (one logical fix or refactor per commit).
 - Keep `.cargo/config.toml`, `GEMINI.md`, `node_modules/`, `dist/`, and `src-tauri/target/` untracked.

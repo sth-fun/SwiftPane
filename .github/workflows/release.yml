@@ -5,17 +5,25 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching CHANGELOG.md (e.g. v0.1.0; leave empty to dry-run builds without publishing)"
+        required: false
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  verify:
+    name: Verify Frontend & Changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -26,25 +34,74 @@ jobs:
           node-version: "24"
           cache: "npm"
 
+      - name: Validate CHANGELOG entry
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          TAG="${INPUT_TAG:-}"
+          if [ -z "$TAG" ] && [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [ -n "$TAG" ]; then
+            node scripts/extract-changelog.mjs --tag "$TAG"
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Typecheck & build frontend
+        run: npm run build
+
+  build:
+    name: Build Windows (${{ matrix.arch }})
+    needs: [verify]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Exclude workspace from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, (Join-Path $env:USERPROFILE ".cargo") -ErrorAction SilentlyContinue
+          } catch {}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.target }}
           components: clippy, rustfmt
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
+          shared-key: windows-${{ matrix.arch }}
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Run frontend unit tests
-        run: npm test
-
-      - name: Typecheck & build frontend
-        run: npm run build
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
@@ -55,14 +112,98 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - name: Build Tauri release & installer
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build portable executable
+        run: npm run tauri build -- --no-bundle --target ${{ matrix.target }}
+
+      - name: Stage portable executable
+        shell: pwsh
+        run: |
+          $src = "src-tauri/target/${{ matrix.target }}/release/swift-pane.exe"
+          if (-not (Test-Path $src)) {
+            throw "Expected portable binary not found at $src"
+          }
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $dest = "release-assets/swift-pane-windows-${{ matrix.arch }}.exe"
+          Copy-Item -Force $src $dest
+          $item = Get-Item $dest
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "Staged $dest ($($item.Length) bytes, sha256=$hash)"
+
+      - name: Upload portable executable artifact
+        uses: actions/upload-artifact@v6
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "SwiftPane ${{ github.ref_name }}"
-          releaseBody: "Windows x64 portable executable (`swift-pane.exe`) and NSIS installer."
-          releaseDraft: true
-          prerelease: false
-          args: --target x86_64-pc-windows-msvc
+          name: swift-pane-windows-${{ matrix.arch }}
+          path: release-assets/swift-pane-windows-${{ matrix.arch }}.exe
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Download built executables
+        uses: actions/download-artifact@v7
+        with:
+          pattern: swift-pane-windows-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare release notes and verify assets
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          for arch in amd64 arm64; do
+            file="release-assets/swift-pane-windows-${arch}.exe"
+            if [ ! -f "$file" ]; then
+              echo "Missing expected asset: $file" >&2
+              exit 1
+            fi
+          done
+
+          node scripts/extract-changelog.mjs --tag "$TAG" --out release-notes.md
+          {
+            echo ""
+            echo "### Downloads & Checksums (SHA-256)"
+            echo ""
+            echo '```text'
+            (cd release-assets && sha256sum swift-pane-windows-amd64.exe swift-pane-windows-arm64.exe)
+            echo '```'
+          } >> release-notes.md
+
+      - name: Create or update Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "SwiftPane $TAG" \
+              --notes-file release-notes.md
+            gh release upload "$TAG" \
+              release-assets/swift-pane-windows-amd64.exe \
+              release-assets/swift-pane-windows-arm64.exe \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/swift-pane-windows-amd64.exe \
+              release-assets/swift-pane-windows-arm64.exe \
+              --title "SwiftPane $TAG" \
+              --notes-file release-notes.md \
+              --draft
+          fi
