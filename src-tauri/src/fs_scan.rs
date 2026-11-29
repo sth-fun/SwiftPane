@@ -1,8 +1,9 @@
 use crate::models::{DirectoryListing, FileEntry};
 use crate::win_util::{filetime_to_unix_ms, is_cloud_placeholder_attrs, wide_to_string};
 use std::ffi::c_void;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HANDLE;
+use std::path::Path;
+use windows::core::{HRESULT, PCWSTR};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
@@ -11,46 +12,122 @@ use windows::Win32::Storage::FileSystem::{
 
 pub fn normalize_dir_path(raw: &str) -> String {
     let mut s = raw.trim().replace('/', "\\");
-    if s.len() == 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {
+    let b = s.as_bytes();
+    if b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
         s.push('\\');
     }
-    // Strip trailing backslashes except for drive root "C:\" or UNC root
-    while s.ends_with('\\') && s.len() > 3 && !s.starts_with("\\\\") {
-        s.pop();
-    }
-    if s.starts_with("\\\\") {
-        while s.ends_with('\\') {
+    if s.starts_with(r"\\?\") {
+        let rest = &s[4..];
+        let rb = rest.as_bytes();
+        let is_ext_drive_root =
+            rb.len() == 3 && rb[0].is_ascii_alphabetic() && rb[1] == b':' && rb[2] == b'\\';
+        if !is_ext_drive_root {
+            while s.ends_with('\\') && s.len() > 4 {
+                s.pop();
+            }
+        }
+        let rb_after = &s.as_bytes()[4..];
+        if rb_after.len() == 2 && rb_after[0].is_ascii_alphabetic() && rb_after[1] == b':' {
+            s.push('\\');
+        }
+    } else if s.starts_with(r"\\") {
+        while s.ends_with('\\') && s.len() > 2 {
+            s.pop();
+        }
+    } else {
+        while s.ends_with('\\') && s.len() > 3 {
             s.pop();
         }
     }
     s
 }
 
-fn to_search_pattern(dir: &str) -> Vec<u16> {
-    let clean = normalize_dir_path(dir);
-    let pattern = if clean.starts_with("\\\\?\\") {
-        if clean.ends_with('\\') {
-            format!("{}*", clean)
-        } else {
-            format!("{}\\*", clean)
-        }
-    } else if clean.starts_with("\\\\") {
-        // UNC path e.g. \\wsl.localhost\Ubuntu or \\server\share
-        if clean.ends_with('\\') {
-            format!("{}*", clean)
-        } else {
-            format!("{}\\*", clean)
-        }
-    } else if clean.len() >= 2 && clean.as_bytes()[1] == b':' {
-        if clean.ends_with('\\') {
-            format!("\\\\?\\{}*", clean)
-        } else {
-            format!("\\\\?\\{}\\*", clean)
-        }
-    } else if clean.ends_with('\\') {
-        format!("{}*", clean)
+fn collapse_duplicate_slashes(s: &str) -> String {
+    let prefix_len = if s.starts_with(r"\\?\") {
+        4
+    } else if s.starts_with(r"\\") {
+        2
     } else {
-        format!("{}\\*", clean)
+        0
+    };
+    let mut out = String::with_capacity(s.len());
+    out.push_str(&s[..prefix_len]);
+    let mut prev_slash = false;
+    for ch in s[prefix_len..].chars() {
+        if ch == '\\' {
+            if !prev_slash {
+                out.push('\\');
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn resolve_drive_dot_segments(path: &str) -> String {
+    let b = path.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return path.to_string();
+    }
+    let prefix = &path[..3];
+    let rest = &path[3..];
+    if !rest.split('\\').any(|seg| seg == "." || seg == "..") {
+        return path.to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('\\') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            parts.pop();
+        } else {
+            parts.push(seg);
+        }
+    }
+    if parts.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{}{}", prefix, parts.join("\\"))
+    }
+}
+
+fn to_search_pattern(dir: &str) -> Vec<u16> {
+    let clean = collapse_duplicate_slashes(&normalize_dir_path(dir));
+    let pattern = if clean.starts_with(r"\\?\") {
+        if clean.ends_with('\\') {
+            format!("{}*", clean)
+        } else {
+            format!("{}\\*", clean)
+        }
+    } else if let Some(unc_tail) = clean.strip_prefix(r"\\") {
+        let base = if clean.len() > 240 {
+            format!(r"\\?\UNC\{}", unc_tail)
+        } else {
+            clean.clone()
+        };
+        if base.ends_with('\\') {
+            format!("{}*", base)
+        } else {
+            format!("{}\\*", base)
+        }
+    } else {
+        let b = clean.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            let resolved = resolve_drive_dot_segments(&clean);
+            if resolved.ends_with('\\') {
+                format!("\\\\?\\{}*", resolved)
+            } else {
+                format!("\\\\?\\{}\\*", resolved)
+            }
+        } else if clean.ends_with('\\') {
+            format!("{}*", clean)
+        } else {
+            format!("{}\\*", clean)
+        }
     };
     pattern.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -119,6 +196,13 @@ fn join_child_path(parent: &str, name: &str) -> String {
     }
 }
 
+fn is_dot_or_dotdot_wide(buf: &[u16]) -> bool {
+    (buf.first() == Some(&(b'.' as u16)) && buf.get(1) == Some(&0))
+        || (buf.first() == Some(&(b'.' as u16))
+            && buf.get(1) == Some(&(b'.' as u16))
+            && buf.get(2) == Some(&0))
+}
+
 pub fn scan_dir_internal(
     path: &str,
     show_hidden: bool,
@@ -128,7 +212,7 @@ pub fn scan_dir_internal(
     let pattern = to_search_pattern(&clean_path);
 
     let mut find_data = WIN32_FIND_DATAW::default();
-    let handle: HANDLE = unsafe {
+    let handle: HANDLE = match unsafe {
         FindFirstFileExW(
             PCWSTR(pattern.as_ptr()),
             FindExInfoBasic,
@@ -137,8 +221,26 @@ pub fn scan_dir_internal(
             None,
             FIND_FIRST_EX_LARGE_FETCH,
         )
-    }
-    .map_err(|e| format!("Failed to access '{}': {}", clean_path, e.message()))?;
+    } {
+        Ok(h) => h,
+        Err(e) => {
+            if e.code() == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0)
+                && Path::new(&clean_path).is_dir()
+            {
+                return Ok(DirectoryListing {
+                    path: clean_path,
+                    entries: Vec::new(),
+                    total_count: 0,
+                    total_size: 0,
+                });
+            }
+            return Err(format!(
+                "Failed to access '{}': {}",
+                clean_path,
+                e.message()
+            ));
+        }
+    };
 
     struct FindGuard(HANDLE);
     impl Drop for FindGuard {
@@ -154,14 +256,14 @@ pub fn scan_dir_internal(
     let mut total_size: u64 = 0;
 
     loop {
-        let name = wide_to_string(&find_data.cFileName);
-        if name != "." && name != ".." {
+        if !is_dot_or_dotdot_wide(&find_data.cFileName) {
             let attrs = find_data.dwFileAttributes;
             let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
             let is_hidden = (attrs & FILE_ATTRIBUTE_HIDDEN.0) != 0;
             let is_system = (attrs & FILE_ATTRIBUTE_SYSTEM.0) != 0;
 
             if (!dirs_only || is_dir) && (show_hidden || (!is_hidden && !is_system)) {
+                let name = wide_to_string(&find_data.cFileName);
                 let size = if is_dir {
                     0
                 } else {
@@ -199,7 +301,14 @@ pub fn scan_dir_internal(
             }
         }
 
-        if unsafe { FindNextFileW(handle, &mut find_data) }.is_err() {
+        if let Err(e) = unsafe { FindNextFileW(handle, &mut find_data) } {
+            if e.code() != HRESULT::from_win32(ERROR_NO_MORE_FILES.0) {
+                return Err(format!(
+                    "Failed while reading '{}': {}",
+                    clean_path,
+                    e.message()
+                ));
+            }
             break;
         }
     }
@@ -237,7 +346,8 @@ pub async fn list_subfolders(path: String, show_hidden: bool) -> Result<Vec<File
 mod tests {
     use super::{
         describe_file_type, describe_sync_status, join_child_path, normalize_dir_path,
-        to_search_pattern, FILE_ATTRIBUTE_PINNED_FLAG, FILE_ATTRIBUTE_UNPINNED_FLAG,
+        scan_dir_internal, to_search_pattern, FILE_ATTRIBUTE_PINNED_FLAG,
+        FILE_ATTRIBUTE_UNPINNED_FLAG,
     };
     use crate::win_util::{wide_to_string, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG};
 
@@ -253,6 +363,10 @@ mod tests {
             normalize_dir_path(r"\\wsl.localhost\Ubuntu///"),
             r"\\wsl.localhost\Ubuntu"
         );
+        assert_eq!(normalize_dir_path(r"\\?\C:\"), r"\\?\C:\");
+        assert_eq!(normalize_dir_path(r"\\?\C:"), r"\\?\C:\");
+        assert_eq!(normalize_dir_path(r"\\?\C:\foo\\"), r"\\?\C:\foo");
+        assert_eq!(normalize_dir_path(r"\\"), r"\\");
         // Non-ASCII 2-byte UTF-8 inputs must never be treated as drive letters.
         assert_eq!(normalize_dir_path("ab"), "ab");
         assert_eq!(normalize_dir_path("É"), "É");
@@ -269,6 +383,23 @@ mod tests {
             wide_to_string(&to_search_pattern(r"\\wsl.localhost\Ubuntu\")),
             r"\\wsl.localhost\Ubuntu\*"
         );
+        assert_eq!(
+            wide_to_string(&to_search_pattern(r"C:\Users\\Public\..\Windows")),
+            r"\\?\C:\Users\Windows\*"
+        );
+        let long_unc = format!(r"\\server\share\{}", "a".repeat(250));
+        assert!(wide_to_string(&to_search_pattern(&long_unc)).starts_with(r"\\?\UNC\server\share\"));
+    }
+
+    #[test]
+    fn scan_dir_internal_handles_empty_directory() {
+        let dir = std::env::temp_dir().join(format!("swiftpane_empty_scan_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let listing = scan_dir_internal(&dir.to_string_lossy(), false, false).unwrap();
+        assert!(listing.entries.is_empty());
+        assert_eq!(listing.total_count, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

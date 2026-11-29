@@ -136,11 +136,11 @@ fn set_global_shortcut(
     shortcut: String,
 ) -> Result<(), String> {
     let trimmed = shortcut.trim().to_string();
-    let prev = state
+    let mut guard = state
         .current_shortcut
         .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+        .map_err(|_| "Shortcut state lock poisoned".to_string())?;
+    let prev = guard.clone();
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     if !trimmed.is_empty() {
@@ -151,9 +151,7 @@ fn set_global_shortcut(
             return Err(format!("Failed to register shortcut '{}': {}", trimmed, e));
         }
     }
-    if let Ok(mut guard) = state.current_shortcut.lock() {
-        *guard = trimmed;
-    }
+    *guard = trimmed;
     Ok(())
 }
 

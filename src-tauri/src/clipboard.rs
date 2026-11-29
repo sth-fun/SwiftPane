@@ -1,7 +1,7 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::models::ClipboardState;
 use crate::win_util::{
-    is_invalid_win_filename_char, is_reserved_dos_name, to_wide, wide_to_string,
+    is_invalid_win_filename_char, is_reserved_dos_name, to_wide, wide_to_string, OleGuard,
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -21,36 +21,11 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
-use windows::Win32::System::Ole::{
-    OleGetClipboard, OleInitialize, OleUninitialize, ReleaseStgMedium, CF_HDROP,
-};
+use windows::Win32::System::Ole::{OleGetClipboard, ReleaseStgMedium, CF_HDROP};
 use windows::Win32::UI::Shell::{
     DragQueryFileW, DROPFILES, FD_ATTRIBUTES, FD_FILESIZE, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW,
     HDROP,
 };
-
-struct OleGuard {
-    should_uninit: bool,
-}
-
-impl OleGuard {
-    fn init() -> Self {
-        let hr = unsafe { OleInitialize(None) };
-        Self {
-            should_uninit: hr.is_ok(),
-        }
-    }
-}
-
-impl Drop for OleGuard {
-    fn drop(&mut self) {
-        if self.should_uninit {
-            unsafe {
-                OleUninitialize();
-            }
-        }
-    }
-}
 
 struct StgMediumGuard(STGMEDIUM);
 

@@ -8,6 +8,7 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
 };
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::UI::Shell::{
     FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName, FILEOPERATION_FLAGS,
 };
@@ -58,6 +59,29 @@ impl Drop for ComGuard {
         if self.should_uninit {
             unsafe {
                 CoUninitialize();
+            }
+        }
+    }
+}
+
+pub struct OleGuard {
+    should_uninit: bool,
+}
+
+impl OleGuard {
+    pub fn init() -> Self {
+        let hr = unsafe { OleInitialize(None) };
+        Self {
+            should_uninit: hr.is_ok(),
+        }
+    }
+}
+
+impl Drop for OleGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe {
+                OleUninitialize();
             }
         }
     }

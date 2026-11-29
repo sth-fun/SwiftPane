@@ -156,9 +156,21 @@ fn decode_text_bytes(bytes: &[u8], truncated: bool) -> (String, String) {
     }
 
     // Fallback to GB18030 / GBK for Chinese Windows legacy text files
-    let (cow, _, had_errors) = GB18030.decode(bytes);
-    if !had_errors {
-        return (cow.into_owned(), "GB18030 / GBK".to_string());
+    if truncated {
+        let mut decoder = GB18030.new_decoder();
+        let cap = decoder
+            .max_utf8_buffer_length_without_replacement(bytes.len())
+            .unwrap_or_else(|| bytes.len().saturating_mul(3));
+        let mut out = String::with_capacity(cap);
+        let (res, _) = decoder.decode_to_string_without_replacement(bytes, &mut out, false);
+        if matches!(res, encoding_rs::DecoderResult::InputEmpty) {
+            return (out, "GB18030 / GBK".to_string());
+        }
+    } else {
+        let (cow, _, had_errors) = GB18030.decode(bytes);
+        if !had_errors {
+            return (cow.into_owned(), "GB18030 / GBK".to_string());
+        }
     }
     let (lossy, _, _) = UTF_8.decode(bytes);
     (lossy.into_owned(), "UTF-8 (lossy)".to_string())
@@ -196,28 +208,52 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
             });
         }
 
+        let is_known_text = is_known_text_ext(&ext);
+        if !is_known_text && size > 4 * 1024 * 1024 {
+            return Ok(PreviewData::Binary {
+                size,
+                created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
+                modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
+                file_type,
+            });
+        }
+
         let mut file = File::open(p).map_err(|e| format!("Cannot open file: {}", e))?;
-        let mut buf = vec![0u8; MAX_TEXT_PREVIEW_BYTES.min(size as usize + 1)];
+        let target_len = MAX_TEXT_PREVIEW_BYTES.min(size as usize + 1);
+        let mut buf = vec![0u8; target_len];
+        let initial_cap = if is_known_text {
+            target_len
+        } else {
+            target_len.min(4096)
+        };
         let mut read_total = 0usize;
-        while read_total < MAX_TEXT_PREVIEW_BYTES {
+        while read_total < initial_cap {
             let n = file
-                .read(&mut buf[read_total..])
+                .read(&mut buf[read_total..initial_cap])
                 .map_err(|e| format!("Read error: {}", e))?;
             if n == 0 {
                 break;
             }
             read_total += n;
-            if read_total == buf.len() {
-                break;
-            }
         }
-        buf.truncate(read_total);
 
         let check_len = read_total.min(4096);
-        let has_utf16_bom = buf.starts_with(&[0xFF, 0xFE]) || buf.starts_with(&[0xFE, 0xFF]);
+        let has_utf16_bom = buf[..read_total].starts_with(&[0xFF, 0xFE])
+            || buf[..read_total].starts_with(&[0xFE, 0xFF]);
         let has_nul = !has_utf16_bom && buf[..check_len].contains(&0);
 
-        if is_known_text_ext(&ext) || (!has_nul && size <= 4 * 1024 * 1024) {
+        if is_known_text || !has_nul {
+            while read_total < target_len {
+                let n = file
+                    .read(&mut buf[read_total..])
+                    .map_err(|e| format!("Read error: {}", e))?;
+                if n == 0 {
+                    break;
+                }
+                read_total += n;
+            }
+            buf.truncate(read_total);
+
             let truncated = size > MAX_TEXT_PREVIEW_BYTES as u64;
             let (content, encoding) = decode_text_bytes(&buf, truncated);
             return Ok(PreviewData::Text {
@@ -269,6 +305,14 @@ mod tests {
     fn non_truncated_gb18030_falls_back_cleanly() {
         let gb_bytes = [0xC4, 0xE3, 0xBA, 0xC3];
         let (text, encoding) = decode_text_bytes(&gb_bytes, false);
+        assert_eq!(encoding, "GB18030 / GBK");
+        assert_eq!(text, "你好");
+    }
+
+    #[test]
+    fn truncated_gb18030_trailing_byte_decodes_cleanly() {
+        let gb_bytes = [0xC4, 0xE3, 0xBA, 0xC3, 0xC4];
+        let (text, encoding) = decode_text_bytes(&gb_bytes, true);
         assert_eq!(encoding, "GB18030 / GBK");
         assert_eq!(text, "你好");
     }

@@ -5,37 +5,121 @@ use crate::win_util::{
     utf16_bytes_to_string,
 };
 use std::cmp::Reverse;
+use std::ffi::c_void;
 use std::fs::File;
 use std::io::Read;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Security::{
+    GetSidIdentifierAuthority, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+    IsValidSid, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER,
+};
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{
     SHEmptyRecycleBinW, FOF_SILENT, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
 };
 
 const MAX_RECYCLE_METADATA_BYTES: u64 = 64 * 1024;
 
+struct HandleGuard(HANDLE);
+
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+unsafe fn format_sid(sid: PSID) -> Option<String> {
+    if sid.is_invalid() || !IsValidSid(sid).as_bool() {
+        return None;
+    }
+    let auth = &*GetSidIdentifierAuthority(sid);
+    let sub_count = *GetSidSubAuthorityCount(sid) as u32;
+    let mut out = String::from("S-1-");
+    if auth.Value[0] == 0 && auth.Value[1] == 0 {
+        let val = u32::from_be_bytes([auth.Value[2], auth.Value[3], auth.Value[4], auth.Value[5]]);
+        out.push_str(&val.to_string());
+    } else {
+        let val = ((auth.Value[0] as u64) << 40)
+            | ((auth.Value[1] as u64) << 32)
+            | ((auth.Value[2] as u64) << 24)
+            | ((auth.Value[3] as u64) << 16)
+            | ((auth.Value[4] as u64) << 8)
+            | (auth.Value[5] as u64);
+        out.push_str(&format!("0x{:x}", val));
+    }
+    for i in 0..sub_count {
+        let sub = *GetSidSubAuthority(sid, i);
+        out.push('-');
+        out.push_str(&sub.to_string());
+    }
+    Some(out)
+}
+
+fn current_user_sid_string() -> Option<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let _token_guard = HandleGuard(token);
+
+        let mut needed: u32 = 0;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+        if needed == 0 {
+            return None;
+        }
+
+        let mut buf = vec![0u8; needed as usize];
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            needed,
+            &mut needed,
+        )
+        .ok()?;
+        let token_user = &*(buf.as_ptr() as *const TOKEN_USER);
+        format_sid(token_user.User.Sid)
+    }
+}
+
+fn collect_recycle_metadata_from_dir(dir: &Path, paths: &mut Vec<PathBuf>) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|fname| fname.starts_with("$I"))
+            {
+                paths.push(p);
+            }
+        }
+    }
+}
+
 fn collect_recycle_metadata_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
+    let user_sid = current_user_sid_string();
     for drive_path in list_local_drive_paths() {
         let bin_root = Path::new(&drive_path).join("$Recycle.Bin");
+        if let Some(ref sid) = user_sid {
+            let sid_dir = bin_root.join(sid);
+            if std::fs::symlink_metadata(&sid_dir).is_ok_and(|m| m.is_dir()) {
+                collect_recycle_metadata_from_dir(&sid_dir, &mut paths);
+            }
+            continue;
+        }
         if let Ok(sid_dirs) = std::fs::read_dir(&bin_root) {
             for sid_entry in sid_dirs.flatten() {
                 let sid_path = sid_entry.path();
-                if !sid_path.is_dir() {
-                    continue;
-                }
-                if let Ok(entries) = std::fs::read_dir(&sid_path) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p.file_name()
-                            .and_then(|s| s.to_str())
-                            .is_some_and(|fname| fname.starts_with("$I"))
-                        {
-                            paths.push(p);
-                        }
-                    }
+                if std::fs::symlink_metadata(&sid_path).is_ok_and(|m| m.is_dir()) {
+                    collect_recycle_metadata_from_dir(&sid_path, &mut paths);
                 }
             }
         }
@@ -83,11 +167,11 @@ fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
     let i_name = i_path.file_name()?.to_string_lossy();
     let suffix = i_name.strip_prefix("$I")?;
     let r_path = i_path.with_file_name(format!("$R{}", suffix));
-    if !r_path.exists() {
+    let Ok(r_meta) = std::fs::symlink_metadata(&r_path) else {
         return None;
-    }
+    };
 
-    let is_dir = r_path.is_dir();
+    let is_dir = (r_meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
     let name = Path::new(&orig_path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -129,7 +213,7 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
             for item in &items {
                 let r_path = Path::new(&item.recycle_path);
                 let orig_path = Path::new(&item.original_path);
-                if !r_path.exists() {
+                if std::fs::symlink_metadata(r_path).is_err() {
                     continue;
                 }
                 if let Some(parent) = orig_path.parent() {
@@ -157,7 +241,7 @@ pub async fn restore_recycle_items(items: Vec<RecycleBinEntry>) -> Result<(), St
         })?;
 
         for (r_path, meta) in meta_to_remove {
-            if !r_path.exists() {
+            if std::fs::symlink_metadata(&r_path).is_err() {
                 let _ = std::fs::remove_file(meta);
             }
         }
@@ -177,7 +261,10 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
             );
             if let Err(err) = hr {
-                let remaining = collect_recycle_metadata_paths().len();
+                let remaining = collect_recycle_metadata_paths()
+                    .into_iter()
+                    .filter_map(|p| parse_recycle_metadata(&p))
+                    .count();
                 if remaining > 0 {
                     return Err(format!("Empty recycle bin failed: {}", err.message()));
                 }
@@ -191,7 +278,7 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_recycle_metadata_bytes;
+    use super::{current_user_sid_string, parse_recycle_metadata_bytes};
 
     fn make_header(version: u64, size: i64, deleted_ticks: i64) -> Vec<u8> {
         let mut buf = Vec::new();
@@ -250,5 +337,11 @@ mod tests {
             parse_recycle_metadata_bytes(&overflow_v2),
             Some((128, 0, r"C:\ok.txt".to_string()))
         );
+    }
+
+    #[test]
+    fn current_user_sid_has_valid_prefix() {
+        let sid = current_user_sid_string().expect("current process user SID");
+        assert!(sid.starts_with("S-1-5-"));
     }
 }

@@ -1,6 +1,7 @@
 use crate::fs_scan::normalize_dir_path;
-use crate::win_util::{create_shell_item, run_sta, to_wide};
+use crate::win_util::{create_shell_item, to_wide, OleGuard};
 use std::ffi::c_void;
+use tauri::{AppHandle, Manager};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -13,9 +14,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetWindowLongPtrW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenuEx,
-    CS_DBLCLKS, GWLP_USERDATA, HMENU, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM,
-    WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    GetWindowLongPtrW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
+    TrackPopupMenuEx, CS_DBLCLKS, GWLP_USERDATA, HMENU, SW_SHOWNORMAL, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
@@ -72,7 +74,11 @@ unsafe extern "system" fn menu_host_wnd_proc(
                     }
                 } else if let Some(cm2) = &state.cm2 {
                     if cm2.HandleMenuMsg(msg, wparam, lparam).is_ok() {
-                        return LRESULT(0);
+                        return if msg == WM_INITMENUPOPUP {
+                            LRESULT(0)
+                        } else {
+                            LRESULT(1)
+                        };
                     }
                 }
             }
@@ -94,12 +100,24 @@ unsafe extern "system" fn menu_host_wnd_proc(
 }
 
 #[tauri::command]
-pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Result<(), String> {
+pub async fn show_native_context_menu(
+    app: AppHandle,
+    paths: Vec<String>,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
+    let owner_hwnd_raw = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize)
+        .unwrap_or(0);
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
+        // Isolate third-party shell extensions on a dedicated one-shot STA thread.
+        std::thread::spawn(move || unsafe {
+            let _ole = OleGuard::init();
             let context_menu: IContextMenu = if paths.len() == 1 {
                 let item = create_shell_item(&paths[0])?;
                 item.BindToHandler(None, &BHID_SFUIObject)
@@ -194,13 +212,20 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
                 host_hwnd.0,
                 None,
             );
+            let _ = PostMessageW(host_hwnd.0, WM_NULL, WPARAM(0), LPARAM(0));
 
             if cmd.as_bool() && (cmd.0 as u32) >= ID_MIN {
                 let id_offset = (cmd.0 as u32) - ID_MIN;
+                let owner_hwnd = HWND(owner_hwnd_raw as *mut c_void);
+                let invoke_hwnd = if !owner_hwnd.0.is_null() {
+                    owner_hwnd
+                } else {
+                    host_hwnd.0
+                };
                 let invoke = CMINVOKECOMMANDINFOEX {
                     cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
                     fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
-                    hwnd: host_hwnd.0,
+                    hwnd: invoke_hwnd,
                     lpVerb: windows::core::PCSTR(id_offset as usize as *const u8),
                     lpVerbW: PCWSTR(id_offset as usize as *const u16),
                     nShow: SW_SHOWNORMAL.0,
@@ -213,6 +238,8 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
 
             Ok(())
         })
+        .join()
+        .map_err(|_| "Context menu thread panicked".to_string())?
     })
     .await
     .map_err(|e| e.to_string())?
