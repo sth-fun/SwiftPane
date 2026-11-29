@@ -16,6 +16,10 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 
 [Overview](#overview) · [Highlights](#highlights) · [Installation](#installation) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
+<br />
+
+<img src="docs/assets/hero-showcase.png" alt="SwiftPane Light and Dark Theme Interface" width="100%" />
+
 </div>
 
 ---
@@ -46,13 +50,13 @@ Download the latest portable executable from [**GitHub Releases**](https://githu
 
 | Architecture | Artifact | Target Triple |
 | :--- | :--- | :--- |
-| Windows x64 (Intel / AMD) | `swift-pane-windows-amd64.exe` | `x86_64-pc-windows-msvc` |
-| Windows ARM64 (Snapdragon / Copilot+ PC) | `swift-pane-windows-arm64.exe` | `aarch64-pc-windows-msvc` |
+| Windows x64 (Intel / AMD) | `swift-pane-v<version>-build<N>-windows-amd64.exe` | `x86_64-pc-windows-msvc` |
+| Windows ARM64 (Snapdragon / Copilot+ PC) | `swift-pane-v<version>-build<N>-windows-arm64.exe` | `aarch64-pc-windows-msvc` |
 
 Verify the download checksum in PowerShell:
 
 ```powershell
-Get-FileHash .\swift-pane-windows-amd64.exe -Algorithm SHA256
+Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 ```
 
 **Requirements**: Windows 10 (1809+) or Windows 11 (x64 / ARM64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; available via Edge or the WebView2 Runtime installer on Windows 10).

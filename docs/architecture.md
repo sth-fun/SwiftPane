@@ -21,15 +21,18 @@
 
 ```text
 swift-pane/
+├── .agents/skills/release/     # Project-level autonomous release runbook (SKILL.md)
 ├── .github/workflows/
 │   ├── ci.yml                  # Frontend (test + build) & Windows (fmt, clippy, cargo test, exe)
-│   └── release.yml             # Cross-arch Windows (amd64 + arm64) Draft Release pipeline
+│   └── release.yml             # Cross-arch Windows (amd64 + arm64) direct Release pipeline
 ├── docs/
+│   ├── assets/                 # README hero showcase graphic (hero-showcase.png)
 │   ├── user-guide.md           # End-user guide & shortcut reference
 │   ├── architecture.md         # System design, Win32 engine & security overview
 │   └── development.md          # Build, verification & release workflow
 ├── scripts/
-│   └── extract-changelog.mjs   # Release notes validator & extractor for CHANGELOG.md
+│   ├── extract-changelog.mjs   # Release notes extractor for CHANGELOG.md
+│   └── release-meta.mjs        # Manifest version checker/bumper & build-number resolver
 ├── src/                        # React 19 + TypeScript + Tailwind CSS v4 frontend
 │   ├── components/
 │   │   ├── common/             # Shared UI primitives (PopupMenu)
@@ -44,7 +47,7 @@ swift-pane/
 │   └── types.ts                # Shared frontend/backend domain types
 ├── src-tauri/                  # Rust + Win32 native backend
 │   ├── icons/                  # Application icon assets (PNG & multi-frame ICO)
-│   ├── build.rs                # Tauri build script (tracks icons/icon.ico for PE embedding)
+│   ├── build.rs                # Embeds icons/icon.ico & commit-count SWIFTPANE_BUILD_NUMBER
 │   ├── Cargo.toml              # Rust dependencies & release optimization profile
 │   ├── tauri.conf.json         # Tauri window config, CSP, and bundle metadata
 │   └── src/
