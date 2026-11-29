@@ -1,10 +1,11 @@
 use crate::fs_watch::WatchManager;
 use crate::models::{DriveInfo, KnownFolderInfo, NetworkEntry, WslDistro};
 use crate::win_util::{run_sta, to_wide, utf16_bytes_to_string, wide_to_string};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::{mpsc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use windows::core::{GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -240,6 +241,11 @@ pub async fn get_drives() -> Vec<DriveInfo> {
         .unwrap_or_default()
 }
 
+pub fn is_internal_wsl_distro(name: &str) -> bool {
+    name.eq_ignore_ascii_case("docker-desktop")
+        || name.eq_ignore_ascii_case("docker-desktop-data")
+}
+
 pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
     let mut distros = Vec::new();
     let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss");
@@ -295,7 +301,7 @@ pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
             }
             if q_res == ERROR_SUCCESS && val_type == REG_SZ && data_len >= 2 {
                 let distro_name = utf16_bytes_to_string(&data_buf[..data_len as usize]);
-                if !distro_name.is_empty() {
+                if !distro_name.is_empty() && !is_internal_wsl_distro(&distro_name) {
                     distros.push(WslDistro {
                         path: format!("\\\\wsl.localhost\\{}", distro_name),
                         name: distro_name,
@@ -308,6 +314,7 @@ pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
     unsafe {
         let _ = RegCloseKey(hkey);
     }
+    distros.sort_by_key(|d| d.name.to_ascii_lowercase());
     distros
 }
 
@@ -319,21 +326,33 @@ pub async fn get_wsl_distros() -> Vec<WslDistro> {
 }
 
 pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
-    let mut entries = Vec::new();
-    for drive_path in list_logical_drive_paths() {
-        let wide = to_wide(&drive_path);
-        if unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } != DRIVE_REMOTE {
-            continue;
-        }
-        let letter = drive_path
-            .chars()
-            .next()
-            .unwrap_or('Z')
-            .to_ascii_uppercase()
-            .to_string();
+    let remote_drives: Vec<(String, String)> = list_logical_drive_paths()
+        .into_iter()
+        .filter(|drive_path| {
+            let wide = to_wide(drive_path);
+            unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) == DRIVE_REMOTE }
+        })
+        .map(|drive_path| {
+            let letter = drive_path
+                .chars()
+                .next()
+                .unwrap_or('Z')
+                .to_ascii_uppercase()
+                .to_string();
+            (letter, drive_path)
+        })
+        .collect();
+
+    if remote_drives.is_empty() {
+        return Vec::new();
+    }
+
+    let (tx, rx) = mpsc::channel::<NetworkEntry>();
+    let count = remote_drives.len();
+    for (letter, drive_path) in &remote_drives {
+        let tx = tx.clone();
         let letter_for_thread = letter.clone();
-        let fallback_path = drive_path.clone();
-        let (tx, rx) = mpsc::channel::<String>();
+        let path_for_thread = drive_path.clone();
         std::thread::spawn(move || {
             let local = to_wide(&format!("{}:", letter_for_thread));
             let mut remote_buf = vec![0u16; 1024];
@@ -348,19 +367,43 @@ pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
             let unc = if res == ERROR_SUCCESS {
                 wide_to_string(&remote_buf)
             } else {
-                fallback_path
+                path_for_thread.clone()
             };
-            let _ = tx.send(unc);
-        });
-        let unc = rx
-            .recv_timeout(Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS))
-            .unwrap_or_else(|_| drive_path.clone());
-        entries.push(NetworkEntry {
-            name: format!("{} ({}:)", unc, letter),
-            path: drive_path,
-            kind: "mapped".to_string(),
+            let _ = tx.send(NetworkEntry {
+                name: format!("{} ({}:)", unc, letter_for_thread),
+                path: path_for_thread,
+                kind: "mapped".to_string(),
+            });
         });
     }
+    drop(tx);
+
+    let deadline = Instant::now() + Duration::from_millis(DRIVE_PROBE_TIMEOUT_MS);
+    let mut resolved = HashMap::new();
+    for _ in 0..count {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(entry) => {
+                resolved.insert(entry.path.clone(), entry);
+            }
+            Err(_) => break,
+        }
+    }
+
+    let mut entries: Vec<NetworkEntry> = remote_drives
+        .into_iter()
+        .map(|(letter, drive_path)| {
+            resolved.remove(&drive_path).unwrap_or_else(|| NetworkEntry {
+                name: format!("{} ({}:)", drive_path, letter),
+                path: drive_path,
+                kind: "mapped".to_string(),
+            })
+        })
+        .collect();
+    entries.sort_by_key(|e| e.path.to_ascii_lowercase());
     entries
 }
 
@@ -446,7 +489,7 @@ pub fn start_drive_watcher(app: tauri::AppHandle) {
         };
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

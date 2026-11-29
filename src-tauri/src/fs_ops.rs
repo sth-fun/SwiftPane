@@ -1,3 +1,4 @@
+use crate::drives::is_internal_wsl_distro;
 use crate::fs_scan::normalize_dir_path;
 use crate::win_util::{create_shell_item, run_file_operation, run_sta, to_wide};
 use serde::Serialize;
@@ -268,11 +269,6 @@ fn parse_wsl_unc_path(path: &str) -> Option<(String, String)> {
         format!("/{}", sub.join("/"))
     };
     Some((distro, linux_dir))
-}
-
-fn is_internal_wsl_distro(name: &str) -> bool {
-    name.eq_ignore_ascii_case("docker-desktop")
-        || name.eq_ignore_ascii_case("docker-desktop-data")
 }
 
 fn resolve_wsl_cd_target(clean_dir: &str, target_distro: &str) -> Option<String> {
