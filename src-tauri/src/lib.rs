@@ -375,3 +375,49 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running SwiftPane");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{build_response, mime_for_path, parse_query_params};
+
+    #[test]
+    fn parse_query_params_decodes_and_ignores_malformed_pairs() {
+        assert!(parse_query_params(None).is_empty());
+        assert!(parse_query_params(Some("")).is_empty());
+
+        let parsed = parse_query_params(Some("path=D%3A%5C%E6%B5%8B%E8%AF%95%20dir&size=24&broken"));
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.get("path").map(String::as_str), Some(r"D:\测试 dir"));
+        assert_eq!(parsed.get("size").map(String::as_str), Some("24"));
+        assert!(!parsed.contains_key("broken"));
+    }
+
+    #[test]
+    fn mime_for_path_maps_supported_images_and_rejects_unknown() {
+        assert_eq!(mime_for_path("C:\\a\\photo.PNG"), "image/png");
+        assert_eq!(mime_for_path("pic.jpg"), "image/jpeg");
+        assert_eq!(mime_for_path("pic.JPEG"), "image/jpeg");
+        assert_eq!(mime_for_path("vec.svg"), "image/svg+xml");
+        assert_eq!(mime_for_path("hero.avif"), "image/avif");
+        assert_eq!(mime_for_path("app.ico"), "image/x-icon");
+        assert_eq!(mime_for_path("notes.txt"), "application/octet-stream");
+        assert_eq!(mime_for_path("README"), "application/octet-stream");
+    }
+
+    #[test]
+    fn build_response_sets_security_and_optional_headers() {
+        let resp = build_response(200, Some("image/png"), Some("max-age=3600"), vec![1, 2, 3]);
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.headers()["access-control-allow-origin"], "*");
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(resp.headers()["content-type"], "image/png");
+        assert_eq!(resp.headers()["cache-control"], "max-age=3600");
+        assert_eq!(resp.body(), &vec![1, 2, 3]);
+
+        let err = build_response(403, None, None, Vec::new());
+        assert_eq!(err.status().as_u16(), 403);
+        assert_eq!(err.headers()["x-content-type-options"], "nosniff");
+        assert!(!err.headers().contains_key("content-type"));
+        assert!(!err.headers().contains_key("cache-control"));
+    }
+}

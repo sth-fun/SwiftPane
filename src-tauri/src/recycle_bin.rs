@@ -43,12 +43,7 @@ fn collect_recycle_metadata_paths() -> Vec<PathBuf> {
     paths
 }
 
-fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
-    let f = File::open(i_path).ok()?;
-    let mut buf = Vec::new();
-    f.take(MAX_RECYCLE_METADATA_BYTES)
-        .read_to_end(&mut buf)
-        .ok()?;
+fn parse_recycle_metadata_bytes(buf: &[u8]) -> Option<(u64, i64, String)> {
     if buf.len() < 24 {
         return None;
     }
@@ -59,7 +54,10 @@ fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
 
     let orig_path = if version == 2 && buf.len() >= 28 {
         let char_count = u32::from_le_bytes(buf[24..28].try_into().ok()?) as usize;
-        let end = (28 + char_count * 2).min(buf.len());
+        let end = char_count
+            .saturating_mul(2)
+            .saturating_add(28)
+            .min(buf.len());
         utf16_bytes_to_string(&buf[28..end])
     } else if version == 1 && buf.len() >= 544 {
         utf16_bytes_to_string(&buf[24..544])
@@ -70,6 +68,17 @@ fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
     if orig_path.is_empty() {
         return None;
     }
+
+    Some((size, deleted_ms, orig_path))
+}
+
+fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
+    let f = File::open(i_path).ok()?;
+    let mut buf = Vec::new();
+    f.take(MAX_RECYCLE_METADATA_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let (size, deleted_ms, orig_path) = parse_recycle_metadata_bytes(&buf)?;
 
     let i_name = i_path.file_name()?.to_string_lossy();
     let suffix = i_name.strip_prefix("$I")?;
@@ -178,4 +187,68 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_recycle_metadata_bytes;
+
+    fn make_header(version: u64, size: i64, deleted_ticks: i64) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&version.to_le_bytes());
+        buf.extend_from_slice(&size.to_le_bytes());
+        buf.extend_from_slice(&deleted_ticks.to_le_bytes());
+        buf
+    }
+
+    #[test]
+    fn parses_v2_and_v1_metadata_safely() {
+        let ticks = 116_444_736_000_000_000i64 + 5_000 * 10_000;
+        let path_v2 = r"C:\测试\report.txt";
+        let utf16: Vec<u16> = path_v2.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut v2 = make_header(2, 4096, ticks);
+        v2.extend_from_slice(&(utf16.len() as u32).to_le_bytes());
+        for u in utf16 {
+            v2.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(
+            parse_recycle_metadata_bytes(&v2),
+            Some((4096, 5_000, path_v2.to_string()))
+        );
+
+        let mut v1 = make_header(1, -50, ticks);
+        v1.resize(544, 0);
+        for (idx, u) in r"D:\old.bin".encode_utf16().enumerate() {
+            let bytes = u.to_le_bytes();
+            v1[24 + idx * 2] = bytes[0];
+            v1[24 + idx * 2 + 1] = bytes[1];
+        }
+        assert_eq!(
+            parse_recycle_metadata_bytes(&v1),
+            Some((0, 5_000, r"D:\old.bin".to_string()))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_overflow_metadata() {
+        assert_eq!(parse_recycle_metadata_bytes(&[0u8; 23]), None);
+        assert_eq!(parse_recycle_metadata_bytes(&make_header(2, 10, 0)), None);
+        assert_eq!(parse_recycle_metadata_bytes(&make_header(1, 10, 0)), None);
+        assert_eq!(parse_recycle_metadata_bytes(&make_header(99, 10, 0)), None);
+
+        let mut empty_v2 = make_header(2, 10, 0);
+        empty_v2.extend_from_slice(&1u32.to_le_bytes());
+        empty_v2.extend_from_slice(&0u16.to_le_bytes());
+        assert_eq!(parse_recycle_metadata_bytes(&empty_v2), None);
+
+        let mut overflow_v2 = make_header(2, 128, 0);
+        overflow_v2.extend_from_slice(&u32::MAX.to_le_bytes());
+        for u in r"C:\ok.txt".encode_utf16().chain(std::iter::once(0)) {
+            overflow_v2.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(
+            parse_recycle_metadata_bytes(&overflow_v2),
+            Some((128, 0, r"C:\ok.txt".to_string()))
+        );
+    }
 }

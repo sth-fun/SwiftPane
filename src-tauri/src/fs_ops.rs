@@ -512,7 +512,8 @@ pub async fn filter_directories(paths: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_internal_wsl_distro, parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
+        can_use_wt, has_control_chars, is_internal_wsl_distro, is_safe_cmd_inline_path,
+        parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
     };
 
     #[test]
@@ -573,5 +574,25 @@ mod tests {
         assert!(validate_entry_name("D:foo", "File").is_err());
         assert!(validate_entry_name("bad\0name", "File").is_err());
         assert!(validate_entry_name("trailing.", "File").is_err());
+    }
+
+    #[test]
+    fn terminal_safety_helpers_cases() {
+        assert!(!has_control_chars(r"D:\Projects\SwiftPane"));
+        assert!(has_control_chars("line1\nline2"));
+        assert!(has_control_chars("line1\rline2"));
+        assert!(has_control_chars("bad\0path"));
+
+        assert!(can_use_wt(r"D:\My Folder\foo"));
+        assert!(!can_use_wt(r"D:\foo;calc.exe"));
+        assert!(!can_use_wt(r#"D:\foo"bar"#));
+        assert!(!can_use_wt("D:\\foo\ncmd"));
+
+        assert!(is_safe_cmd_inline_path(r"\\server\share\My Folder"));
+        for bad in [
+            "a&b", "a|b", "a<b", "a>b", "a^b", "%TEMP%", "a(b)", "a!b", "a;b", "a\"b", "a\nb",
+        ] {
+            assert!(!is_safe_cmd_inline_path(bad), "expected unsafe: {}", bad);
+        }
     }
 }

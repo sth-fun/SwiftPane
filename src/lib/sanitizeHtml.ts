@@ -60,10 +60,10 @@ function isSafeUrl(raw: string, allowMailto: boolean, allowSwiftfile: boolean): 
   if (cleaned.startsWith("#") || cleaned.startsWith("/") || cleaned.startsWith("./") || cleaned.startsWith("../")) {
     return !cleaned.startsWith("//");
   }
+  if (cleaned.startsWith("http://swiftfile.localhost/")) {
+    return allowSwiftfile;
+  }
   if (cleaned.startsWith("https:") || cleaned.startsWith("http:")) {
-    if (allowSwiftfile && cleaned.startsWith("http://swiftfile.localhost/")) {
-      return true;
-    }
     return true;
   }
   if (allowMailto && cleaned.startsWith("mailto:")) {

@@ -1,5 +1,5 @@
 use crate::models::{DirectoryListing, FileEntry};
-use crate::win_util::{filetime_to_unix_ms, wide_to_string};
+use crate::win_util::{filetime_to_unix_ms, is_cloud_placeholder_attrs, wide_to_string};
 use std::ffi::c_void;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HANDLE;
@@ -11,7 +11,7 @@ use windows::Win32::Storage::FileSystem::{
 
 pub fn normalize_dir_path(raw: &str) -> String {
     let mut s = raw.trim().replace('/', "\\");
-    if s.len() == 2 && s.as_bytes()[1] == b':' {
+    if s.len() == 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {
         s.push('\\');
     }
     // Strip trailing backslashes except for drive root "C:\" or UNC root
@@ -96,19 +96,11 @@ pub fn describe_file_type(ext: &str, is_dir: bool) -> String {
     }
 }
 
-const FILE_ATTRIBUTE_OFFLINE_FLAG: u32 = 0x0000_1000;
-const FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG: u32 = 0x0004_0000;
 const FILE_ATTRIBUTE_PINNED_FLAG: u32 = 0x0008_0000;
 const FILE_ATTRIBUTE_UNPINNED_FLAG: u32 = 0x0010_0000;
-const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG: u32 = 0x0040_0000;
 
 fn describe_sync_status(attrs: u32) -> String {
-    if (attrs
-        & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG
-            | FILE_ATTRIBUTE_OFFLINE_FLAG))
-        != 0
-    {
+    if is_cloud_placeholder_attrs(attrs) {
         "cloud".to_string()
     } else if (attrs & FILE_ATTRIBUTE_PINNED_FLAG) != 0 {
         "pinned".to_string()
@@ -235,4 +227,60 @@ pub async fn list_subfolders(path: String, show_hidden: bool) -> Result<Vec<File
     })
     .await
     .map_err(|e| format!("Subfolder task panicked: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        describe_file_type, describe_sync_status, join_child_path, normalize_dir_path,
+        to_search_pattern, FILE_ATTRIBUTE_PINNED_FLAG, FILE_ATTRIBUTE_UNPINNED_FLAG,
+    };
+    use crate::win_util::{wide_to_string, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG};
+
+    #[test]
+    fn normalize_dir_path_cases() {
+        assert_eq!(normalize_dir_path("C:"), r"C:\");
+        assert_eq!(normalize_dir_path(" c:/ "), r"c:\");
+        assert_eq!(normalize_dir_path(r"D:\Projects\SwiftPane\\"), r"D:\Projects\SwiftPane");
+        assert_eq!(normalize_dir_path(r"\\wsl.localhost\Ubuntu///"), r"\\wsl.localhost\Ubuntu");
+        // Non-ASCII 2-byte UTF-8 inputs must never be treated as drive letters.
+        assert_eq!(normalize_dir_path("ab"), "ab");
+        assert_eq!(normalize_dir_path("É"), "É");
+    }
+
+    #[test]
+    fn to_search_pattern_cases() {
+        assert_eq!(wide_to_string(&to_search_pattern("C:")), r"\\?\C:\*");
+        assert_eq!(
+            wide_to_string(&to_search_pattern(r"D:\Projects\SwiftPane\")),
+            r"\\?\D:\Projects\SwiftPane\*"
+        );
+        assert_eq!(
+            wide_to_string(&to_search_pattern(r"\\wsl.localhost\Ubuntu\")),
+            r"\\wsl.localhost\Ubuntu\*"
+        );
+    }
+
+    #[test]
+    fn file_type_sync_and_join_helpers() {
+        assert_eq!(describe_file_type("txt", true), "Folder");
+        assert_eq!(describe_file_type("", false), "File");
+        assert_eq!(describe_file_type("png", false), "PNG Image");
+        assert_eq!(describe_file_type("rs", false), "Rust Source");
+        assert_eq!(describe_file_type("xyz", false), "XYZ File");
+
+        assert_eq!(
+            describe_sync_status(FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG),
+            "cloud"
+        );
+        assert_eq!(describe_sync_status(FILE_ATTRIBUTE_PINNED_FLAG), "pinned");
+        assert_eq!(
+            describe_sync_status(FILE_ATTRIBUTE_UNPINNED_FLAG),
+            "available"
+        );
+        assert_eq!(describe_sync_status(0), "");
+
+        assert_eq!(join_child_path(r"C:\", "foo.txt"), r"C:\foo.txt");
+        assert_eq!(join_child_path(r"C:\dir", "foo.txt"), r"C:\dir\foo.txt");
+    }
 }

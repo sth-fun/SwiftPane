@@ -597,7 +597,7 @@ pub async fn disconnect_network_drive(
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_drive_root;
+    use super::{is_internal_wsl_distro, normalize_drive_root};
 
     #[test]
     fn normalize_drive_root_cases() {
@@ -614,5 +614,14 @@ mod tests {
             Some(("E:".to_string(), r"E:\".to_string()))
         );
         assert_eq!(normalize_drive_root(r"\\server\share"), None);
+    }
+
+    #[test]
+    fn internal_wsl_distro_cases() {
+        assert!(is_internal_wsl_distro("docker-desktop"));
+        assert!(is_internal_wsl_distro("Docker-Desktop-Data"));
+        assert!(!is_internal_wsl_distro("Ubuntu"));
+        assert!(!is_internal_wsl_distro("Debian"));
+        assert!(!is_internal_wsl_distro("Ubuntu-24.04"));
     }
 }

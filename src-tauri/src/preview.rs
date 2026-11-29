@@ -1,6 +1,6 @@
 use crate::fs_scan::describe_file_type;
 use crate::models::PreviewData;
-use crate::win_util::filetime_i64_to_unix_ms;
+use crate::win_util::{filetime_i64_to_unix_ms, is_cloud_placeholder_attrs};
 use encoding_rs::{GB18030, UTF_16BE, UTF_16LE, UTF_8};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use std::fs::File;
@@ -9,9 +9,6 @@ use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
 const MAX_TEXT_PREVIEW_BYTES: usize = 512 * 1024;
-const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
-const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
-const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 
 fn is_image_ext(ext: &str) -> bool {
     matches!(
@@ -190,13 +187,7 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
             });
         }
 
-        let attrs = meta.file_attributes();
-        if (attrs
-            & (FILE_ATTRIBUTE_OFFLINE
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN
-                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
-            != 0
-        {
+        if is_cloud_placeholder_attrs(meta.file_attributes()) {
             return Ok(PreviewData::Binary {
                 size,
                 created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),

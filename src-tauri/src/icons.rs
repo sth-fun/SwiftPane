@@ -455,9 +455,7 @@ fn render_attr_icon_sync(name_or_ext: &str, is_dir: bool, size: i32) -> Option<V
     }
 }
 
-fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
-    let (w, h) = bitmap_dimensions(hbmp)?;
-    let mut bgra = read_bitmap_bgra(hbmp, w, h)?;
+fn fix_opaque_bgra_alpha(bgra: &mut [u8]) {
     let mut any_alpha = false;
     let mut any_rgb = false;
     for px in bgra.as_chunks::<4>().0 {
@@ -474,6 +472,12 @@ fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
             px[3] = 255;
         }
     }
+}
+
+fn hbitmap_to_png(hbmp: HBITMAP) -> Option<Vec<u8>> {
+    let (w, h) = bitmap_dimensions(hbmp)?;
+    let mut bgra = read_bitmap_bgra(hbmp, w, h)?;
+    fix_opaque_bgra_alpha(&mut bgra);
     bgra_to_rgba(&mut bgra);
     encode_rgba_png(w as u32, h as u32, &bgra)
 }
@@ -498,12 +502,48 @@ fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use super::render_attr_icon_sync;
+    use super::{
+        bgra_to_rgba, checked_rgba_len, encode_rgba_png, fix_opaque_bgra_alpha,
+        render_attr_icon_sync, MAX_BITMAP_DIM,
+    };
 
     #[test]
     fn unknown_extension_renders_valid_png() {
         let bytes = render_attr_icon_sync("file.unknown_ext_test_12345", false, 20)
             .expect("expected icon PNG bytes for unknown extension");
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn checked_rgba_len_guards_bounds() {
+        assert_eq!(checked_rgba_len(16, 16), Some(16 * 16 * 4));
+        assert_eq!(
+            checked_rgba_len(MAX_BITMAP_DIM, MAX_BITMAP_DIM),
+            Some((MAX_BITMAP_DIM as usize) * (MAX_BITMAP_DIM as usize) * 4)
+        );
+        assert_eq!(checked_rgba_len(0, 16), None);
+        assert_eq!(checked_rgba_len(16, -1), None);
+        assert_eq!(checked_rgba_len(MAX_BITMAP_DIM + 1, 16), None);
+        assert_eq!(checked_rgba_len(16, MAX_BITMAP_DIM + 1), None);
+    }
+
+    #[test]
+    fn bgra_to_rgba_and_alpha_fix() {
+        let mut opaque_no_alpha = [10u8, 20, 30, 0, 0, 0, 0, 0];
+        fix_opaque_bgra_alpha(&mut opaque_no_alpha);
+        assert_eq!(opaque_no_alpha, [10, 20, 30, 255, 0, 0, 0, 255]);
+
+        let mut all_black = [0u8, 0, 0, 0, 0, 0, 0, 0];
+        fix_opaque_bgra_alpha(&mut all_black);
+        assert_eq!(all_black, [0, 0, 0, 0, 0, 0, 0, 0]);
+
+        let mut with_alpha = [1u8, 2, 3, 128, 4, 5, 6, 0];
+        fix_opaque_bgra_alpha(&mut with_alpha);
+        assert_eq!(with_alpha, [1, 2, 3, 128, 4, 5, 6, 0]);
+
+        bgra_to_rgba(&mut with_alpha);
+        assert_eq!(with_alpha, [3, 2, 1, 128, 6, 5, 4, 0]);
+        let png = encode_rgba_png(2, 1, &with_alpha).expect("valid 2x1 png");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

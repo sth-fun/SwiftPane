@@ -147,6 +147,18 @@ pub fn filetime_i64_to_unix_ms(ft: i64) -> i64 {
     ft.saturating_sub(116_444_736_000_000_000) / 10_000
 }
 
+pub(crate) const FILE_ATTRIBUTE_OFFLINE_FLAG: u32 = 0x0000_1000;
+pub(crate) const FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG: u32 = 0x0004_0000;
+pub(crate) const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG: u32 = 0x0040_0000;
+
+pub(crate) fn is_cloud_placeholder_attrs(attrs: u32) -> bool {
+    (attrs
+        & (FILE_ATTRIBUTE_OFFLINE_FLAG
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG))
+        != 0
+}
+
 pub fn filetime_to_unix_ms(ft: FILETIME) -> i64 {
     let ticks = ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
     filetime_i64_to_unix_ms(ticks as i64)
@@ -161,7 +173,57 @@ pub unsafe fn create_shell_item(path: &str) -> Result<IShellItem, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::run_sta;
+    use super::{
+        filetime_i64_to_unix_ms, filetime_to_unix_ms, is_cloud_placeholder_attrs, run_sta,
+        to_wide, utf16_bytes_to_string, wide_to_string, FILE_ATTRIBUTE_OFFLINE_FLAG,
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG, FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG,
+    };
+    use windows::Win32::Foundation::FILETIME;
+
+    #[test]
+    fn wide_string_helpers_roundtrip_and_nul_truncate() {
+        let wide = to_wide("你好 SwiftPane");
+        assert_eq!(wide.last().copied(), Some(0));
+        assert_eq!(wide_to_string(&wide), "你好 SwiftPane");
+        assert_eq!(wide_to_string(&['a' as u16, 0, 'b' as u16]), "a");
+
+        let mut le_bytes = Vec::new();
+        for u in "文档".encode_utf16() {
+            le_bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        le_bytes.extend_from_slice(&0u16.to_le_bytes());
+        le_bytes.extend_from_slice(b"extra");
+        // Slice cleanly includes LE bytes ending with NUL and ignores odd trailing byte.
+        assert_eq!(utf16_bytes_to_string(&le_bytes), "文档");
+        assert_eq!(utf16_bytes_to_string(&[b'X', 0, 0xFF]), "X");
+    }
+
+    #[test]
+    fn filetime_conversion_cases() {
+        assert_eq!(filetime_i64_to_unix_ms(0), 0);
+        assert_eq!(filetime_i64_to_unix_ms(-10), 0);
+        // 1970-01-01T00:00:00Z in Win32 FILETIME ticks
+        let unix_epoch_ticks = 116_444_736_000_000_000i64;
+        assert_eq!(filetime_i64_to_unix_ms(unix_epoch_ticks), 0);
+
+        let one_day_ticks = (unix_epoch_ticks + 86_400 * 10_000_000) as u64;
+        let ft = FILETIME {
+            dwLowDateTime: one_day_ticks as u32,
+            dwHighDateTime: (one_day_ticks >> 32) as u32,
+        };
+        assert_eq!(filetime_to_unix_ms(ft), 86_400_000);
+    }
+
+    #[test]
+    fn cloud_placeholder_attrs_cases() {
+        assert!(!is_cloud_placeholder_attrs(0));
+        assert!(!is_cloud_placeholder_attrs(0x20)); // ARCHIVE
+        assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_OFFLINE_FLAG));
+        assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG));
+        assert!(is_cloud_placeholder_attrs(
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG
+        ));
+    }
 
     #[test]
     fn run_sta_handles_sequential_and_error_results() {

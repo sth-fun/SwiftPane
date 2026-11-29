@@ -18,7 +18,7 @@ import type { AppState } from "./types";
 
 export type { DragOperationState } from "./types";
 
-function sanitizePaneTabs(
+export function sanitizePaneTabs(
   rawList: unknown,
   fallback: TabState[]
 ): TabState[] {
@@ -53,6 +53,84 @@ function sanitizePaneTabs(
     });
   }
   return cleaned.length > 0 ? cleaned : [makeTab(VIRTUAL_HOME)];
+}
+
+export function mergePersistedState(
+  persistedState: unknown,
+  currentState: AppState
+): AppState {
+  const persisted = (persistedState as Partial<AppState> | undefined) ?? {};
+  const defaultSortField =
+    persisted.defaultSortField && persisted.defaultSortField in COLUMN_MAP
+      ? persisted.defaultSortField
+      : currentState.defaultSortField;
+  const defaultSortDirection =
+    persisted.defaultSortDirection === "asc" ||
+    persisted.defaultSortDirection === "desc"
+      ? persisted.defaultSortDirection
+      : currentState.defaultSortDirection;
+  const hiddenKnownIds = Array.isArray(persisted.hiddenKnownIds)
+    ? persisted.hiddenKnownIds.filter((id): id is string => typeof id === "string")
+    : [];
+  const defaultTerminal =
+    typeof persisted.defaultTerminal === "string" &&
+    persisted.defaultTerminal.trim()
+      ? persisted.defaultTerminal
+      : currentState.defaultTerminal;
+  const isDualPane =
+    typeof persisted.isDualPane === "boolean"
+      ? persisted.isDualPane
+      : currentState.isDualPane;
+  const activePane: PaneId = isDualPane
+    ? persisted.activePane === "right"
+      ? "right"
+      : "left"
+    : "left";
+  const splitRatio =
+    typeof persisted.splitRatio === "number" && Number.isFinite(persisted.splitRatio)
+      ? Math.max(0.22, Math.min(0.78, persisted.splitRatio))
+      : currentState.splitRatio;
+  const recentLimit =
+    typeof persisted.recentLimit === "number" && Number.isFinite(persisted.recentLimit)
+      ? Math.max(1, Math.min(50, Math.round(persisted.recentLimit)))
+      : currentState.recentLimit;
+  const toolbarItems = Array.isArray(persisted.toolbarItems)
+    ? persisted.toolbarItems.filter(
+        (item): item is ToolbarItem =>
+          item === "separator" || Boolean(TOOLBAR_ACTION_MAP[item])
+      )
+    : currentState.toolbarItems;
+  const leftTabs = sanitizePaneTabs(persisted.tabs?.left, currentState.tabs.left);
+  const rightTabs = sanitizePaneTabs(persisted.tabs?.right, currentState.tabs.right);
+  const rawActiveTabIds = persisted.activeTabId as Partial<Record<PaneId, string>> | undefined;
+  const leftActiveId = leftTabs.some((t) => t.id === rawActiveTabIds?.left)
+    ? rawActiveTabIds!.left!
+    : leftTabs[0].id;
+  const rightActiveId = rightTabs.some((t) => t.id === rawActiveTabIds?.right)
+    ? rawActiveTabIds!.right!
+    : rightTabs[0].id;
+  return {
+    ...currentState,
+    ...persisted,
+    isDualPane,
+    activePane,
+    splitRatio,
+    recentLimit,
+    toolbarItems,
+    tabs: { left: leftTabs, right: rightTabs },
+    activeTabId: { left: leftActiveId, right: rightActiveId },
+    defaultTerminal,
+    hiddenKnownIds,
+    visibleColumns: sanitizeVisibleColumns(
+      persisted.visibleColumns ?? currentState.visibleColumns
+    ),
+    columnWidths: mergeColumnWidths(
+      persisted.columnWidths ?? currentState.columnWidths
+    ),
+    defaultSortField,
+    defaultSortDirection,
+    folderPrefs: sanitizeFolderPrefs(persisted.folderPrefs),
+  };
 }
 
 export const useAppStore = create<AppState>()(
@@ -98,82 +176,7 @@ export const useAppStore = create<AppState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
       }),
-      merge: (persistedState, currentState) => {
-        const persisted = (persistedState as Partial<AppState> | undefined) ?? {};
-        const defaultSortField =
-          persisted.defaultSortField && persisted.defaultSortField in COLUMN_MAP
-            ? persisted.defaultSortField
-            : currentState.defaultSortField;
-        const defaultSortDirection =
-          persisted.defaultSortDirection === "asc" ||
-          persisted.defaultSortDirection === "desc"
-            ? persisted.defaultSortDirection
-            : currentState.defaultSortDirection;
-        const hiddenKnownIds = Array.isArray(persisted.hiddenKnownIds)
-          ? persisted.hiddenKnownIds.filter(
-              (id): id is string => typeof id === "string"
-            )
-          : [];
-        const defaultTerminal =
-          typeof persisted.defaultTerminal === "string" &&
-          persisted.defaultTerminal.trim()
-            ? persisted.defaultTerminal
-            : currentState.defaultTerminal;
-        const isDualPane =
-          typeof persisted.isDualPane === "boolean"
-            ? persisted.isDualPane
-            : currentState.isDualPane;
-        const activePane: PaneId = isDualPane
-          ? persisted.activePane === "right"
-            ? "right"
-            : "left"
-          : "left";
-        const splitRatio =
-          typeof persisted.splitRatio === "number" && Number.isFinite(persisted.splitRatio)
-            ? Math.max(0.22, Math.min(0.78, persisted.splitRatio))
-            : currentState.splitRatio;
-        const recentLimit =
-          typeof persisted.recentLimit === "number" && Number.isFinite(persisted.recentLimit)
-            ? Math.max(1, Math.min(50, Math.round(persisted.recentLimit)))
-            : currentState.recentLimit;
-        const toolbarItems = Array.isArray(persisted.toolbarItems)
-          ? persisted.toolbarItems.filter(
-              (item): item is ToolbarItem =>
-                item === "separator" || Boolean(TOOLBAR_ACTION_MAP[item])
-            )
-          : currentState.toolbarItems;
-        const leftTabs = sanitizePaneTabs(persisted.tabs?.left, currentState.tabs.left);
-        const rightTabs = sanitizePaneTabs(persisted.tabs?.right, currentState.tabs.right);
-        const rawActiveTabIds = persisted.activeTabId as Partial<Record<PaneId, string>> | undefined;
-        const leftActiveId = leftTabs.some((t) => t.id === rawActiveTabIds?.left)
-          ? rawActiveTabIds!.left!
-          : leftTabs[0].id;
-        const rightActiveId = rightTabs.some((t) => t.id === rawActiveTabIds?.right)
-          ? rawActiveTabIds!.right!
-          : rightTabs[0].id;
-        return {
-          ...currentState,
-          ...persisted,
-          isDualPane,
-          activePane,
-          splitRatio,
-          recentLimit,
-          toolbarItems,
-          tabs: { left: leftTabs, right: rightTabs },
-          activeTabId: { left: leftActiveId, right: rightActiveId },
-          defaultTerminal,
-          hiddenKnownIds,
-          visibleColumns: sanitizeVisibleColumns(
-            persisted.visibleColumns ?? currentState.visibleColumns
-          ),
-          columnWidths: mergeColumnWidths(
-            persisted.columnWidths ?? currentState.columnWidths
-          ),
-          defaultSortField,
-          defaultSortDirection,
-          folderPrefs: sanitizeFolderPrefs(persisted.folderPrefs),
-        };
-      },
+      merge: mergePersistedState,
     }
   )
 );
