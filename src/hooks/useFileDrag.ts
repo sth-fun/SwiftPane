@@ -3,19 +3,14 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { formatMessage, getDictionary } from "../i18n";
 import { isSameDrive, refreshBothPanes } from "../lib/fileActions";
-import { normalizeFolderKey } from "../lib/folderPrefs";
+import { isVirtualPath, normalizeFolderKey } from "../lib/folderPrefs";
 import { getParentPath, getTabTitle } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
-import {
-  VIRTUAL_HOME,
-  VIRTUAL_RECYCLE_BIN,
-  type FileEntry,
-  type PaneId,
-} from "../types";
+import type { FileEntry, PaneId } from "../types";
 
 function isBrowsableDir(path: string | undefined): path is string {
-  return Boolean(path && path !== VIRTUAL_HOME && path !== VIRTUAL_RECYCLE_BIN);
+  return Boolean(path && !isVirtualPath(path));
 }
 
 function pinFolderList(dirPaths: string[]): void {

@@ -25,10 +25,10 @@ import {
   refreshBothPanes,
   sortAndFilterEntries,
 } from "./lib/fileActions";
-import { normalizeFolderKey } from "./lib/folderPrefs";
+import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId, type SettingsTab } from "./types";
+import type { PaneId, SettingsTab } from "./types";
 
 export function App() {
   const locale = useAppStore((s) => s.locale);
@@ -210,7 +210,7 @@ export function App() {
     const store = useAppStore.getState();
     const paneId = store.activePane;
     const tab = store.getActiveTab(paneId);
-    if (!tab || tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) return;
+    if (!tab || isVirtualPath(tab.path)) return;
     try {
       if (mode === "folder") {
         await api.createFolder(tab.path, name);

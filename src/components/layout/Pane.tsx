@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
-import { findKnownFolderByPath } from "../../lib/folderPrefs";
+import { findKnownFolderByPath, isVirtualPath } from "../../lib/folderPrefs";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
 import { useAppStore } from "../../stores/useAppStore";
@@ -97,8 +97,7 @@ export const Pane: React.FC<PaneProps> = ({
 
   const currentTab = tabs.find((tb) => tb.id === activeTabId) ?? tabs[0];
   const isFocused = activePane === paneId;
-  const isVirtual =
-    currentTab.path === VIRTUAL_HOME || currentTab.path === VIRTUAL_RECYCLE_BIN;
+  const isVirtual = isVirtualPath(currentTab.path);
 
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(currentTab.path);

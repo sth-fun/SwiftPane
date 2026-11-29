@@ -26,16 +26,11 @@ import {
   setClipboardFiles,
   transferToOtherPane,
 } from "../../lib/fileActions";
+import { isVirtualPath } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
 import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
 import { useAppStore } from "../../stores/useAppStore";
-import {
-  VIRTUAL_HOME,
-  VIRTUAL_RECYCLE_BIN,
-  type PaneId,
-  type ToolbarActionId,
-  type ToolbarItem,
-} from "../../types";
+import type { PaneId, ToolbarActionId, ToolbarItem } from "../../types";
 
 export const ToolbarActionIcon: React.FC<{
   id: ToolbarActionId;
@@ -202,8 +197,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const canTransferOther =
     isDualPane &&
     Boolean(otherTab) &&
-    otherTab.path !== VIRTUAL_HOME &&
-    otherTab.path !== VIRTUAL_RECYCLE_BIN;
+    !isVirtualPath(otherTab.path);
   const activeTerminalLabel =
     availableTerminals.find((item) => item.id === defaultTerminal)?.label ??
     "Windows PowerShell";

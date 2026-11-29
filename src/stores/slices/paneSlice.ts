@@ -7,7 +7,7 @@ import {
 } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type PaneId, type SortDirection } from "../../types";
+import { VIRTUAL_HOME, type PaneId, type SortDirection } from "../../types";
 import { emptyRuntime, makeTab } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
 
@@ -89,8 +89,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     const currentTab = state.getActiveTab(pane);
 
     set((s) => {
-      const isRealDir =
-        targetPath !== VIRTUAL_HOME && targetPath !== VIRTUAL_RECYCLE_BIN;
+      const isRealDir = !isVirtualPath(targetPath);
 
       const updatedTabs = s.tabs[pane].map((tab) => {
         if (tab.id !== currentTab.id) return tab;
@@ -157,7 +156,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
 
     void api.watchDirectory(pane, targetPath);
 
-    if (targetPath === VIRTUAL_HOME || targetPath === VIRTUAL_RECYCLE_BIN) {
+    if (isVirtualPath(targetPath)) {
       set((s) => ({
         paneRuntime: {
           ...s.paneRuntime,
@@ -212,7 +211,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
   refreshPane: async (pane) => {
     const tab = get().getActiveTab(pane);
     if (!tab) return;
-    if (tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) {
+    if (isVirtualPath(tab.path)) {
       void get().refreshDrives();
       return;
     }

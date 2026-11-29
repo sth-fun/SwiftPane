@@ -1,15 +1,14 @@
 import { formatMessage, getDictionary } from "../i18n";
+import { isVirtualPath } from "./folderPrefs";
 import { formatAttributes } from "./format";
 import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
-import {
-  VIRTUAL_HOME,
-  VIRTUAL_RECYCLE_BIN,
-  type FileEntry,
-  type PaneId,
-  type SortDirection,
-  type SortField,
-  type SyncStatus,
+import type {
+  FileEntry,
+  PaneId,
+  SortDirection,
+  SortField,
+  SyncStatus,
 } from "../types";
 
 const SYNC_SORT_RANK: Record<SyncStatus, number> = {
@@ -105,7 +104,7 @@ export async function refreshBothPanes(): Promise<void> {
 }
 
 export async function performPaste(destDir: string): Promise<void> {
-  if (!destDir || destDir === VIRTUAL_HOME || destDir === VIRTUAL_RECYCLE_BIN) {
+  if (isVirtualPath(destDir)) {
     return;
   }
   const store = useAppStore.getState();
@@ -174,8 +173,7 @@ export async function transferToOtherPane(
   if (
     !store.isDualPane ||
     !targetTab ||
-    targetTab.path === VIRTUAL_HOME ||
-    targetTab.path === VIRTUAL_RECYCLE_BIN
+    isVirtualPath(targetTab.path)
   ) {
     const t = getDictionary(store.locale);
     store.showToast(t.toasts.openDestOtherPane, "error");

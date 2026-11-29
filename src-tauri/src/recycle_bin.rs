@@ -7,17 +7,48 @@ use crate::win_util::{
 use std::cmp::Reverse;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{
     SHEmptyRecycleBinW, FOF_SILENT, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
 };
 
+const MAX_RECYCLE_METADATA_BYTES: u64 = 64 * 1024;
+
+fn collect_recycle_metadata_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for drive_path in list_local_drive_paths() {
+        let bin_root = Path::new(&drive_path).join("$Recycle.Bin");
+        if let Ok(sid_dirs) = std::fs::read_dir(&bin_root) {
+            for sid_entry in sid_dirs.flatten() {
+                let sid_path = sid_entry.path();
+                if !sid_path.is_dir() {
+                    continue;
+                }
+                if let Ok(entries) = std::fs::read_dir(&sid_path) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.file_name()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|fname| fname.starts_with("$I"))
+                        {
+                            paths.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
 fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
-    let mut f = File::open(i_path).ok()?;
+    let f = File::open(i_path).ok()?;
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
+    f.take(MAX_RECYCLE_METADATA_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
     if buf.len() < 24 {
         return None;
     }
@@ -66,30 +97,10 @@ fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
 #[tauri::command]
 pub async fn list_recycle_bin() -> Result<Vec<RecycleBinEntry>, String> {
     tokio::task::spawn_blocking(|| {
-        let mut items = Vec::new();
-        for drive_path in list_local_drive_paths() {
-            let bin_root = Path::new(&drive_path).join("$Recycle.Bin");
-            if let Ok(sid_dirs) = std::fs::read_dir(&bin_root) {
-                for sid_entry in sid_dirs.flatten() {
-                    let sid_path = sid_entry.path();
-                    if !sid_path.is_dir() {
-                        continue;
-                    }
-                    if let Ok(entries) = std::fs::read_dir(&sid_path) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
-                                if fname.starts_with("$I") {
-                                    if let Some(parsed) = parse_recycle_metadata(&p) {
-                                        items.push(parsed);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let mut items: Vec<RecycleBinEntry> = collect_recycle_metadata_paths()
+            .into_iter()
+            .filter_map(|p| parse_recycle_metadata(&p))
+            .collect();
         items.sort_by_key(|item| Reverse(item.deleted_ms));
         Ok(items)
     })
@@ -157,16 +168,7 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
             );
             if let Err(err) = hr {
-                let remaining: usize = list_local_drive_paths()
-                    .into_iter()
-                    .filter_map(|drive_path| std::fs::read_dir(Path::new(&drive_path).join("$Recycle.Bin")).ok())
-                    .flatten()
-                    .flatten()
-                    .filter_map(|sid| std::fs::read_dir(sid.path()).ok())
-                    .flatten()
-                    .flatten()
-                    .filter(|e| e.file_name().to_string_lossy().starts_with("$I"))
-                    .count();
+                let remaining = collect_recycle_metadata_paths().len();
                 if remaining > 0 {
                     return Err(format!("Empty recycle bin failed: {}", err.message()));
                 }

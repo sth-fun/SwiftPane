@@ -111,18 +111,9 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
   return (
     <div>
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => onSelect(path)}
-        onAuxClick={(e) => {
-          if (e.button === 1) {
-            e.preventDefault();
-            onMiddleClick(path);
-          }
-        }}
         onContextMenu={(e) => onRightClick?.(e, path)}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
-        className={`relative group flex items-center gap-1.5 h-[30px] pr-2 rounded-[6px] cursor-pointer text-[13px] transition-colors ${
+        className={`relative group flex items-center gap-1.5 h-[30px] pr-2 rounded-[6px] text-[13px] transition-colors ${
           isSelected
             ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
             : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -134,6 +125,8 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
         <button
           type="button"
           onClick={(e) => void toggleExpand(e)}
+          aria-label={expanded ? "Collapse" : "Expand"}
+          aria-expanded={expanded}
           className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-[var(--bg-active)] text-[var(--text-muted)]"
         >
           {expanded ? (
@@ -142,8 +135,20 @@ export const TreeBranch: React.FC<TreeBranchProps> = ({
             <ChevronRight className="w-3 h-3" />
           )}
         </button>
-        <span className="shrink-0 flex items-center justify-center">{icon}</span>
-        <span className="truncate">{label}</span>
+        <button
+          type="button"
+          onClick={() => onSelect(path)}
+          onAuxClick={(e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+              onMiddleClick(path);
+            }
+          }}
+          className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left truncate cursor-pointer"
+        >
+          <span className="shrink-0 flex items-center justify-center">{icon}</span>
+          <span className="truncate">{label}</span>
+        </button>
       </div>
 
       {expanded && (

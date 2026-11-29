@@ -26,6 +26,12 @@ export const SidebarRow: React.FC<SidebarRowProps> = ({
     tabIndex={0}
     title={title}
     onClick={onClick}
+    onKeyDown={(e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onClick();
+      }
+    }}
     onAuxClick={(e) => {
       if (e.button === 1 && onMiddleClick) {
         e.preventDefault();

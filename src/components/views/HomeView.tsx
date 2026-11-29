@@ -75,6 +75,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
               key={cp.id}
               type="button"
               onClick={() => openPath(cp.path)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  void openNewTab(paneId, cp.path, true);
+                }
+              }}
               className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition-colors"
             >
               <CustomPinFolderIcon className="w-7 h-7 shrink-0" />
@@ -90,6 +96,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
           <button
             type="button"
             onClick={() => openPath(VIRTUAL_RECYCLE_BIN)}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                void openNewTab(paneId, VIRTUAL_RECYCLE_BIN, true);
+              }
+            }}
             className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition-colors"
           >
             <RecycleBinFluentIcon className="w-7 h-7 shrink-0" />
@@ -173,6 +185,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                   key={rp}
                   type="button"
                   onClick={() => openPath(rp)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      void openNewTab(paneId, rp, true);
+                    }
+                  }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md hover:bg-[var(--bg-hover)] text-left transition-colors"
                 >
                   <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />

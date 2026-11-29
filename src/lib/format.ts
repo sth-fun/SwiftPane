@@ -1,3 +1,4 @@
+import { isVirtualPath } from "./folderPrefs";
 import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
@@ -87,7 +88,7 @@ export function getTabTitle(path: string): string {
 }
 
 export function getParentPath(path: string): string | null {
-  if (path === VIRTUAL_HOME || path === VIRTUAL_RECYCLE_BIN) return null;
+  if (isVirtualPath(path)) return null;
   if (path.startsWith("\\\\")) {
     const trimmed = path.replace(/\\+$/, "");
     const parts = trimmed.slice(2).split("\\").filter(Boolean);

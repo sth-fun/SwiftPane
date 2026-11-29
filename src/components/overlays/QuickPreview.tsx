@@ -121,6 +121,9 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
       onClick={() => setPreviewTarget(null)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={entry.name}
         onClick={(e) => e.stopPropagation()}
         className="w-[min(960px,92vw)] h-[min(700px,86vh)] flex flex-col rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] overflow-hidden"
       >

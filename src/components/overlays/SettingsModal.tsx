@@ -115,6 +115,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.settings.title}
         onClick={(e) => e.stopPropagation()}
         className="w-[760px] max-w-[92vw] h-[540px] max-h-[86vh] flex rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] overflow-hidden"
       >

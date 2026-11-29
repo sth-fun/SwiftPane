@@ -38,6 +38,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
         className="w-[390px] rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] p-5 space-y-4"
       >

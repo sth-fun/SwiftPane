@@ -6,10 +6,11 @@ import {
   sortAndFilterEntries,
   transferToOtherPane,
 } from "../lib/fileActions";
+import { isVirtualPath } from "../lib/folderPrefs";
 import { getParentPath } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type FileEntry } from "../types";
+import type { FileEntry } from "../types";
 
 interface UseKeyboardShortcutsOptions {
   modalOpen: boolean;
@@ -50,8 +51,7 @@ export function useKeyboardShortcuts({
       const pane = store.activePane;
       const tab = store.getActiveTab(pane);
       const runtime = store.paneRuntime[pane];
-      const isVirtual =
-        tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN;
+      const isVirtual = isVirtualPath(tab.path);
       const keyLower = e.key.toLowerCase();
       const ctrlOnly = e.ctrlKey && !e.altKey && !e.shiftKey;
 

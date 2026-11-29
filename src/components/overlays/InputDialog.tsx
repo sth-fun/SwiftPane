@@ -25,14 +25,23 @@ export const InputDialog: React.FC<InputDialogProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setValue(initialValue);
-      window.setTimeout(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }, 15);
-    }
+    if (!open) return;
+    setValue(initialValue);
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 15);
+    return () => window.clearTimeout(timer);
   }, [open, initialValue]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -48,6 +57,9 @@ export const InputDialog: React.FC<InputDialogProps> = ({
       onClick={onClose}
     >
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
         className="w-[380px] rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] p-5 space-y-4"
@@ -58,9 +70,6 @@ export const InputDialog: React.FC<InputDialogProps> = ({
           type="text"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") onClose();
-          }}
           placeholder={placeholder}
           className="w-full h-9 px-3 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-[13px]"
         />
