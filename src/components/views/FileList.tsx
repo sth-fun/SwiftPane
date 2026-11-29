@@ -132,8 +132,15 @@ export const FileList: React.FC<FileListProps> = ({
   useEffect(() => {
     if (!colMenu) return;
     const close = () => setColMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [colMenu]);
 
   const [showSlowRefreshOverlay, setShowSlowRefreshOverlay] = useState(false);

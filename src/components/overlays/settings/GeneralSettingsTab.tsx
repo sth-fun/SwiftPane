@@ -38,10 +38,31 @@ export const GeneralSettingsTab: React.FC = () => {
   const showToast = useAppStore((s) => s.showToast);
 
   const [hotkeyDraft, setHotkeyDraft] = useState(globalShortcut);
+  const [limitDraft, setLimitDraft] = useState(String(recentLimit));
 
   useEffect(() => {
     setHotkeyDraft(globalShortcut);
   }, [globalShortcut]);
+
+  useEffect(() => {
+    setLimitDraft(String(recentLimit));
+  }, [recentLimit]);
+
+  const commitLimitDraft = () => {
+    const trimmed = limitDraft.trim();
+    if (!trimmed) {
+      setLimitDraft(String(recentLimit));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setLimitDraft(String(recentLimit));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(50, Math.round(parsed)));
+    setRecentLimit(clamped);
+    setLimitDraft(String(clamped));
+  };
 
   const applyShortcut = async () => {
     try {
@@ -189,17 +210,24 @@ export const GeneralSettingsTab: React.FC = () => {
                   -
                 </button>
                 <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={recentLimit}
+                  type="text"
+                  inputMode="numeric"
+                  value={limitDraft}
                   onChange={(e) => {
-                    const parsed = Number(e.target.value);
-                    if (!Number.isNaN(parsed) && parsed > 0) {
-                      setRecentLimit(parsed);
+                    const next = e.target.value;
+                    if (next === "" || /^\d+$/.test(next)) {
+                      setLimitDraft(next);
+                      const parsed = Number(next);
+                      if (next !== "" && parsed >= 1 && parsed <= 50) {
+                        setRecentLimit(parsed);
+                      }
                     }
                   }}
-                  className="w-11 h-7 text-center bg-transparent outline-none text-[12.5px] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  onBlur={commitLimitDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitLimitDraft();
+                  }}
+                  className="w-11 h-7 text-center bg-transparent outline-none text-[12.5px] tabular-nums"
                 />
                 <button
                   type="button"

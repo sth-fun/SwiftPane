@@ -20,7 +20,11 @@ const SettingsModal = lazy(() =>
 import { useFileDrag } from "./hooks/useFileDrag";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { getDictionary } from "./i18n";
-import { deleteSelectedPaths, sortAndFilterEntries } from "./lib/fileActions";
+import {
+  deleteSelectedPaths,
+  refreshBothPanes,
+  sortAndFilterEntries,
+} from "./lib/fileActions";
 import { normalizeFolderKey } from "./lib/folderPrefs";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
@@ -49,6 +53,9 @@ export function App() {
   const [refreshSignal, setRefreshSignal] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const splitResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => splitResizeCleanupRef.current?.(), []);
 
   // Sync light/dark theme class on <html>
   useEffect(() => {
@@ -155,18 +162,26 @@ export function App() {
 
   const startSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    splitResizeCleanupRef.current?.();
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const onMove = (ev: MouseEvent) => {
       setSplitRatio((ev.clientX - rect.left) / rect.width);
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (splitResizeCleanupRef.current === cleanup) {
+        splitResizeCleanupRef.current = null;
+      }
     };
+    splitResizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
   };
 
   const stepPreviewEntry = useCallback((delta: -1 | 1) => {
@@ -193,16 +208,16 @@ export function App() {
     const mode = newItemDialog;
     setNewItemDialog(null);
     const store = useAppStore.getState();
-    const tab = store.getActiveTab(store.activePane);
+    const paneId = store.activePane;
+    const tab = store.getActiveTab(paneId);
     if (!tab || tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN) return;
     try {
       if (mode === "folder") {
         await api.createFolder(tab.path, name);
-        store.notifyFsChanged(tab.path);
       } else {
         await api.createFile(tab.path, name);
       }
-      await store.refreshPane(store.activePane);
+      await refreshBothPanes();
     } catch (err) {
       store.showToast(String(err), "error");
     }

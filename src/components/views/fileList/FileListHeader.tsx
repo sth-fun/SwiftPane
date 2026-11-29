@@ -191,8 +191,8 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
   return (
     <div
       style={{
-        left: Math.min(x, window.innerWidth - 220),
-        top: Math.min(y, window.innerHeight - 420),
+        left: Math.max(8, Math.min(x, window.innerWidth - 220)),
+        top: Math.max(8, Math.min(y, window.innerHeight - 420)),
       }}
       onMouseDown={(e) => e.stopPropagation()}
       className="fixed z-50 w-52 p-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md border border-[var(--border-strong)] shadow-[var(--shadow-menu)] text-[12.5px] select-none"

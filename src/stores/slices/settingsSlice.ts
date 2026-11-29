@@ -119,7 +119,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
     set({ doubleClickBlankToGoUp }),
   setMinimizeToTray: (minimizeToTray) => {
     set({ minimizeToTray });
-    void api.setMinimizeToTray(minimizeToTray);
+    void api.setMinimizeToTray(minimizeToTray).catch(() => {});
   },
   setGlobalShortcut: async (globalShortcut) => {
     await api.setGlobalShortcut(globalShortcut);

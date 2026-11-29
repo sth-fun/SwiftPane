@@ -33,6 +33,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const t = getDictionary(locale);
   const previewTarget = useAppStore((s) => s.previewTarget);
   const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [data, setData] = useState<PreviewData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -46,6 +47,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   useEffect(() => {
     if (!entry) return;
     let cancelled = false;
+    setData(null);
     setLoading(true);
     setError(null);
     setActualSize(false);
@@ -179,7 +181,11 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
 
             <button
               type="button"
-              onClick={() => void api.openItem(entry.path)}
+              onClick={() =>
+                void api
+                  .openItem(entry.path)
+                  .catch((err) => showToast(String(err), "error"))
+              }
               className="h-7 px-2.5 rounded-md text-[12px] flex items-center gap-1 bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"
             >
               <ExternalLink className="w-3.5 h-3.5" />

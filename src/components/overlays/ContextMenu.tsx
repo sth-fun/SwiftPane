@@ -222,10 +222,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         label={openTerminalLabel}
         onClick={() =>
           closeAndRun(() =>
-            api.openInTerminal(
-              single?.isDir ? single.path : cwd,
-              defaultTerminal
-            )
+            api
+              .openInTerminal(
+                single?.isDir ? single.path : cwd,
+                defaultTerminal
+              )
+              .catch((err) => showToast(String(err), "error"))
           )
         }
       />
@@ -297,7 +299,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         label={t.contextMenu.properties}
         onClick={() =>
           closeAndRun(() =>
-            api.showProperties(single ? single.path : cwd).then(refreshBothPanes)
+            api
+              .showProperties(single ? single.path : cwd)
+              .then(refreshBothPanes)
+              .catch((err) => showToast(String(err), "error"))
           )
         }
       />

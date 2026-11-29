@@ -148,6 +148,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       for (const entry of entries) {
         setContainerWidth(Math.floor(entry.contentRect.width));
       }
+      setOverflowPos(null);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -332,7 +333,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     const rect = moreBtnRef.current?.getBoundingClientRect();
     if (!rect) return;
     setOverflowPos({
-      top: Math.min(rect.bottom + 4, window.innerHeight - 240),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 240)),
       right: Math.max(8, window.innerWidth - rect.right),
     });
   };
@@ -342,8 +343,8 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     e.stopPropagation();
     setOverflowPos(null);
     setBarMenuPos({
-      x: Math.min(e.clientX, window.innerWidth - 196),
-      y: Math.min(e.clientY, window.innerHeight - 92),
+      x: Math.max(8, Math.min(e.clientX, window.innerWidth - 196)),
+      y: Math.max(8, Math.min(e.clientY, window.innerHeight - 92)),
     });
   };
 

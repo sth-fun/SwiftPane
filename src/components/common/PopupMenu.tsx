@@ -23,7 +23,7 @@ export const PopupMenuContainer: React.FC<PopupMenuContainerProps> = ({
       left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
       top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
     });
-  }, [x, y]);
+  }, [x, y, children]);
 
   return (
     <div
