@@ -98,6 +98,7 @@ export const Pane: React.FC<PaneProps> = ({
   const [pathDraft, setPathDraft] = useState(currentTab.path);
   const [refreshPulse, setRefreshPulse] = useState(false);
   const [refreshSpinKey, setRefreshSpinKey] = useState(0);
+  const [paneRefreshSeq, setPaneRefreshSeq] = useState(0);
   const refreshPulseTimerRef = useRef<number | null>(null);
   const lastRefreshSignalRef = useRef(refreshSignal);
   const lastFocusAddressSignalRef = useRef(focusAddressSignal);
@@ -127,6 +128,7 @@ export const Pane: React.FC<PaneProps> = ({
 
   const handleRefresh = useCallback(() => {
     triggerRefreshFeedback();
+    setPaneRefreshSeq((n) => n + 1);
     notifyFsChanged(currentTab.path);
     void refreshPane(paneId);
   }, [currentTab.path, notifyFsChanged, paneId, refreshPane, triggerRefreshFeedback]);
@@ -452,7 +454,7 @@ export const Pane: React.FC<PaneProps> = ({
         <HomeView paneId={paneId} />
       ) : currentTab.path === VIRTUAL_RECYCLE_BIN ? (
         <Suspense fallback={null}>
-          <RecycleBinView />
+          <RecycleBinView refreshSignal={paneRefreshSeq} />
         </Suspense>
       ) : (
         <FileList

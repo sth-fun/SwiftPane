@@ -1,16 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw, Trash2, RefreshCw } from "lucide-react";
 import { formatMessage, getDictionary } from "../../i18n";
+import { refreshBothPanes } from "../../lib/fileActions";
+import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { formatBytes, formatDateTime, iconUrl } from "../../lib/format";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
-import type { RecycleBinEntry } from "../../types";
+import { VIRTUAL_RECYCLE_BIN, type RecycleBinEntry } from "../../types";
 import { RecycleBinFluentIcon } from "../icons/FluentIcons";
+import { ConfirmDialog } from "../overlays/ConfirmDialog";
 
-export const RecycleBinView: React.FC = () => {
+interface RecycleBinViewProps {
+  refreshSignal?: number;
+}
+
+export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
+  refreshSignal = 0,
+}) => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
   const showToast = useAppStore((s) => s.showToast);
+  const fsRevision = useAppStore((s) => s.fsRevision);
+  const lastFsChangedPath = useAppStore((s) => s.lastFsChangedPath);
+  const setOverlayModalOpen = useAppStore((s) => s.setOverlayModalOpen);
 
   const [items, setItems] = useState<RecycleBinEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -19,6 +31,10 @@ export const RecycleBinView: React.FC = () => {
   const [confirmEmptyOpen, setConfirmEmptyOpen] = useState(false);
   const spinDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spinHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const lastRefreshSignalRef = useRef(refreshSignal);
+  const lastFsRevRef = useRef(fsRevision);
 
   const clearSpinTimers = useCallback(() => {
     if (spinDelayRef.current !== null) {
@@ -31,9 +47,21 @@ export const RecycleBinView: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => clearSpinTimers, [clearSpinTimers]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearSpinTimers();
+    };
+  }, [clearSpinTimers]);
+
+  useEffect(() => {
+    setOverlayModalOpen(confirmEmptyOpen);
+    return () => setOverlayModalOpen(false);
+  }, [confirmEmptyOpen, setOverlayModalOpen]);
 
   const load = useCallback(async (manual = false) => {
+    const seq = ++loadSeqRef.current;
     clearSpinTimers();
     setLoading(true);
     const startedAt = performance.now();
@@ -42,33 +70,41 @@ export const RecycleBinView: React.FC = () => {
     } else {
       spinDelayRef.current = setTimeout(() => {
         spinDelayRef.current = null;
-        setSpinning(true);
+        if (mountedRef.current && loadSeqRef.current === seq) {
+          setSpinning(true);
+        }
       }, 150);
     }
     try {
       const list = await api.listRecycleBin();
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
       setItems(list);
       setSelected([]);
     } catch (e) {
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
       showToast(String(e), "error");
     } finally {
       if (spinDelayRef.current !== null) {
         clearTimeout(spinDelayRef.current);
         spinDelayRef.current = null;
       }
-      setLoading(false);
-      if (manual) {
-        const remaining = Math.max(0, 350 - (performance.now() - startedAt));
-        if (remaining > 0) {
-          spinHoldRef.current = setTimeout(() => {
-            spinHoldRef.current = null;
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setLoading(false);
+        if (manual) {
+          const remaining = Math.max(0, 350 - (performance.now() - startedAt));
+          if (remaining > 0) {
+            spinHoldRef.current = setTimeout(() => {
+              spinHoldRef.current = null;
+              if (mountedRef.current && loadSeqRef.current === seq) {
+                setSpinning(false);
+              }
+            }, remaining);
+          } else {
             setSpinning(false);
-          }, remaining);
+          }
         } else {
           setSpinning(false);
         }
-      } else {
-        setSpinning(false);
       }
     }
   }, [clearSpinTimers, showToast]);
@@ -76,6 +112,24 @@ export const RecycleBinView: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (refreshSignal > lastRefreshSignalRef.current) {
+      lastRefreshSignalRef.current = refreshSignal;
+      void load(true);
+    }
+  }, [refreshSignal, load]);
+
+  useEffect(() => {
+    if (fsRevision === lastFsRevRef.current) return;
+    lastFsRevRef.current = fsRevision;
+    if (
+      lastFsChangedPath === null ||
+      lastFsChangedPath === normalizeFolderKey(VIRTUAL_RECYCLE_BIN)
+    ) {
+      void load(false);
+    }
+  }, [fsRevision, lastFsChangedPath, load]);
 
   const toggleSelect = (recyclePath: string, multi: boolean) => {
     setSelected((prev) => {
@@ -91,7 +145,7 @@ export const RecycleBinView: React.FC = () => {
     if (picked.length === 0) return;
     try {
       await api.restoreRecycleItems(picked);
-      useAppStore.getState().notifyFsChanged(null);
+      await refreshBothPanes();
       showToast(formatMessage(t.toasts.restoredItems, { count: picked.length }));
       await load();
     } catch (e) {
@@ -103,6 +157,7 @@ export const RecycleBinView: React.FC = () => {
     setConfirmEmptyOpen(false);
     try {
       await api.emptyRecycleBin();
+      useAppStore.getState().notifyFsChanged(VIRTUAL_RECYCLE_BIN);
       showToast(t.toasts.recycleEmptied);
       await load();
     } catch (e) {
@@ -207,39 +262,16 @@ export const RecycleBinView: React.FC = () => {
         </div>
       )}
 
-      {/* Confirmation Modal */}
-      {confirmEmptyOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
-          onClick={() => setConfirmEmptyOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-[380px] rounded-xl bg-[var(--bg-modal)] shadow-[var(--shadow-modal)] p-5 space-y-4"
-          >
-            <div className="text-[15px] font-semibold text-[var(--text-primary)]">
-              {t.recycleBin.emptyAll}
-            </div>
-            <p className="text-[13px] text-[var(--text-secondary)]">{t.recycleBin.confirmEmpty}</p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmEmptyOpen(false)}
-                className="h-8 px-3.5 rounded-md text-[12.5px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"
-              >
-                {t.dialogs.cancel}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleEmpty()}
-                className="h-8 px-3.5 rounded-md text-[12.5px] font-medium bg-[var(--danger)] text-white hover:opacity-90"
-              >
-                {t.dialogs.confirm}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmEmptyOpen}
+        title={t.recycleBin.emptyAll}
+        message={t.recycleBin.confirmEmpty}
+        confirmLabel={t.dialogs.confirm}
+        cancelLabel={t.dialogs.cancel}
+        danger
+        onConfirm={() => void handleEmpty()}
+        onClose={() => setConfirmEmptyOpen(false)}
+      />
     </div>
   );
 };

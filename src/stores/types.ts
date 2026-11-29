@@ -83,6 +83,7 @@ export interface AppState {
   contextMenu: ContextMenuTarget | null;
   renamingPath: { paneId: PaneId; path: string } | null;
   dragState: DragOperationState | null;
+  overlayModalOpen: boolean;
   toastMessage: { id: number; text: string; kind: "info" | "error" } | null;
   fsRevision: number;
   lastFsChangedPath: string | null;
@@ -148,6 +149,7 @@ export interface AppState {
   setContextMenu: (menu: ContextMenuTarget | null) => void;
   setRenamingPath: (val: { paneId: PaneId; path: string } | null) => void;
   setDragState: (state: DragOperationState | null) => void;
+  setOverlayModalOpen: (open: boolean) => void;
   showToast: (text: string, kind?: "info" | "error") => void;
   notifyFsChanged: (changedPath?: string | null) => void;
   shouldHandleFsEvent: (pane: PaneId, path: string) => boolean;

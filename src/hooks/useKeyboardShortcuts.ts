@@ -37,7 +37,7 @@ export function useKeyboardShortcuts({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const store = useAppStore.getState();
-      if (modalOpen || store.previewTarget) return;
+      if (modalOpen || store.overlayModalOpen || store.previewTarget) return;
       if (isTypingTarget(e.target)) return;
 
       const pane = store.activePane;

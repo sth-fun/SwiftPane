@@ -9,6 +9,7 @@ export type OverlaySlice = Pick<
   | "contextMenu"
   | "renamingPath"
   | "dragState"
+  | "overlayModalOpen"
   | "toastMessage"
   | "fsRevision"
   | "lastFsChangedPath"
@@ -16,6 +17,7 @@ export type OverlaySlice = Pick<
   | "setContextMenu"
   | "setRenamingPath"
   | "setDragState"
+  | "setOverlayModalOpen"
   | "showToast"
   | "notifyFsChanged"
 >;
@@ -25,6 +27,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   contextMenu: null,
   renamingPath: null,
   dragState: null,
+  overlayModalOpen: false,
   toastMessage: null,
   fsRevision: 0,
   lastFsChangedPath: null,
@@ -33,6 +36,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setRenamingPath: (renamingPath) => set({ renamingPath }),
   setDragState: (dragState) => set({ dragState }),
+  setOverlayModalOpen: (overlayModalOpen) => set({ overlayModalOpen }),
   showToast: (text, kind = "info") => {
     const id = ++toastSeq;
     set({ toastMessage: { id, text, kind } });
