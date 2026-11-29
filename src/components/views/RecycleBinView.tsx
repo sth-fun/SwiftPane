@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Trash2, RefreshCw } from "lucide-react";
 import { formatMessage, getDictionary } from "../../i18n";
 import { refreshBothPanes } from "../../lib/fileActions";
@@ -141,8 +141,10 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
     });
   };
 
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
   const handleRestore = async () => {
-    const picked = items.filter((i) => selected.includes(i.recyclePath));
+    const picked = items.filter((i) => selectedSet.has(i.recyclePath));
     if (picked.length === 0) return;
     try {
       await api.restoreRecycleItems(picked);
@@ -200,6 +202,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
           <button
             type="button"
             onClick={() => void load(true)}
+            aria-label={t.recycleBin.refreshList}
+            title={t.recycleBin.refreshList}
             className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${spinning ? "animate-spin" : ""}`} />
@@ -227,7 +231,7 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
 
           <div className="divide-y divide-[var(--border-subtle)]/40">
             {items.map((item) => {
-              const isSelected = selected.includes(item.recyclePath);
+              const isSelected = selectedSet.has(item.recyclePath);
               return (
                 <div
                   key={item.recyclePath}

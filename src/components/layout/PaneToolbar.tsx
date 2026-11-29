@@ -31,6 +31,7 @@ import { api } from "../../lib/tauri";
 import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PaneId, ToolbarActionId, ToolbarItem } from "../../types";
+import { PopupMenuContainer } from "../common/PopupMenu";
 
 export const ToolbarActionIcon: React.FC<{
   id: ToolbarActionId;
@@ -133,7 +134,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const overflowMenuRef = useRef<HTMLDivElement>(null);
-  const barMenuRef = useRef<HTMLDivElement>(null);
+  const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
 
   const [containerWidth, setContainerWidth] = useState(0);
   const [overflowPos, setOverflowPos] = useState<{ top: number; right: number } | null>(null);
@@ -163,8 +164,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       const target = e.target as Node;
       if (
         overflowMenuRef.current?.contains(target) ||
-        moreBtnRef.current?.contains(target) ||
-        barMenuRef.current?.contains(target)
+        moreBtnRef.current?.contains(target)
       ) {
         return;
       }
@@ -199,7 +199,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
   const activeTerminalLabel =
     availableTerminals.find((item) => item.id === defaultTerminal)?.label ??
-    "Windows PowerShell";
+    t.toolbarActions.openTerminal;
 
   const isActionDisabled = (meta: ToolbarActionMeta): boolean => {
     if (meta.requiresSelection && runtime.selectedPaths.length === 0) return true;
@@ -214,7 +214,19 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     if (toolbarDisplayMode === "icons") return 30;
     const meta = TOOLBAR_ACTION_MAP[item];
     const label = t.toolbarActions[meta.labelKey];
-    return Math.max(76, Math.ceil(label.length * 6.4 + 34));
+    if (!measureCtxRef.current) {
+      try {
+        measureCtxRef.current = document.createElement("canvas").getContext("2d");
+      } catch {
+        measureCtxRef.current = null;
+      }
+    }
+    const ctx = measureCtxRef.current;
+    if (ctx) {
+      ctx.font = '400 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      return Math.max(76, Math.ceil(ctx.measureText(label).width + 36));
+    }
+    return Math.max(76, Math.ceil(label.length * 7.5 + 36));
   };
 
   const { visibleItems, overflowItems } = useMemo(() => {
@@ -326,19 +338,25 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     const rect = moreBtnRef.current?.getBoundingClientRect();
     if (!rect) return;
     setOverflowPos({
-      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 240)),
+      top: rect.bottom + 4,
       right: Math.max(8, window.innerWidth - rect.right),
     });
   };
+
+  useLayoutEffect(() => {
+    if (!overflowPos || !overflowMenuRef.current) return;
+    const rect = overflowMenuRef.current.getBoundingClientRect();
+    const clampedTop = Math.max(8, Math.min(overflowPos.top, window.innerHeight - rect.height - 8));
+    if (clampedTop !== overflowPos.top) {
+      setOverflowPos((prev) => (prev ? { ...prev, top: clampedTop } : prev));
+    }
+  }, [overflowPos, overflowItems.length]);
 
   const onBarContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setOverflowPos(null);
-    setBarMenuPos({
-      x: Math.max(8, Math.min(e.clientX, window.innerWidth - 196)),
-      y: Math.max(8, Math.min(e.clientY, window.innerHeight - 92)),
-    });
+    setBarMenuPos({ x: e.clientX, y: e.clientY });
   };
 
   return (
@@ -422,8 +440,9 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       {overflowPos && overflowItems.length > 0 && (
         <div
           ref={overflowMenuRef}
+          role="menu"
           style={{ top: overflowPos.top, right: overflowPos.right }}
-          className="fixed z-50 w-[220px] py-1.5 rounded-lg bg-[var(--bg-menu)] backdrop-blur-xl border border-[var(--border-strong)] shadow-[var(--shadow-menu)] select-none"
+          className="fixed z-50 w-[220px] max-h-[calc(100vh-16px)] overflow-y-auto py-1.5 rounded-lg bg-[var(--bg-menu)] backdrop-blur-xl border border-[var(--border-strong)] shadow-[var(--shadow-menu)] select-none"
         >
           {overflowItems.map((item, idx) => {
             if (item === "separator") {
@@ -463,35 +482,33 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       )}
 
       {barMenuPos && (
-        <div
-          ref={barMenuRef}
-          style={{ left: barMenuPos.x, top: barMenuPos.y }}
-          className="fixed z-50 w-[188px] py-1.5 rounded-lg bg-[var(--bg-menu)] backdrop-blur-xl border border-[var(--border-strong)] shadow-[var(--shadow-menu)] select-none"
-        >
+        <PopupMenuContainer x={barMenuPos.x} y={barMenuPos.y} widthClass="w-[188px]">
           <button
             type="button"
+            role="menuitem"
             onClick={() => {
               setBarMenuPos(null);
               onCustomizeToolbar();
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-[5px] text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{t.toolbarActions.customizeToolbar}</span>
           </button>
           <button
             type="button"
+            role="menuitem"
             onClick={() => {
               setBarMenuPos(null);
               setToolbarEnabled(false);
               showToast(t.settings.toolbarHiddenToast);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-[5px] text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <EyeOff className="w-3.5 h-3.5" />
             <span>{t.toolbarActions.hideToolbar}</span>
           </button>
-        </div>
+        </PopupMenuContainer>
       )}
     </div>
   );

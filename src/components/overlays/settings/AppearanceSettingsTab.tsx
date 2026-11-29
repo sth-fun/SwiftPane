@@ -1,5 +1,5 @@
 import React from "react";
-import { getDictionary } from "../../../i18n";
+import { formatMessage, getDictionary } from "../../../i18n";
 import { ALL_COLUMNS } from "../../../lib/columns";
 import { useAppStore } from "../../../stores/useAppStore";
 
@@ -99,7 +99,10 @@ export const AppearanceSettingsTab: React.FC<AppearanceSettingsTabProps> = ({
         <div>
           <div className="text-[13px]">{t.settings.visibleColumns}</div>
           <div className="text-[11.5px] text-[var(--text-muted)]">
-            {visibleColumns.length} / {ALL_COLUMNS.length} active
+            {formatMessage(t.settings.activeCountLabel, {
+              active: visibleColumns.length,
+              total: ALL_COLUMNS.length,
+            })}
           </div>
         </div>
         <button

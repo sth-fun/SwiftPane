@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -21,8 +21,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   onClose,
 }) => {
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    cancelBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -48,6 +51,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <p className="text-[13px] text-[var(--text-secondary)]">{message}</p>
         <div className="flex justify-end gap-2">
           <button
+            ref={cancelBtnRef}
             type="button"
             onClick={onClose}
             className="h-8 px-3.5 rounded-md text-[12.5px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"

@@ -135,7 +135,7 @@ export const TreeBranch: React.FC<TreeBranchProps> = React.memo(({
         <button
           type="button"
           onClick={(e) => void toggleExpand(e)}
-          aria-label={expanded ? "Collapse" : "Expand"}
+          aria-label={expanded ? t.sidebar.collapseTree : t.sidebar.expandTree}
           aria-expanded={expanded}
           className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-[var(--bg-active)] text-[var(--text-muted)]"
         >

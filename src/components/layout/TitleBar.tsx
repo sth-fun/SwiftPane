@@ -25,6 +25,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
   const setTheme = useAppStore((s) => s.setTheme);
   const isDualPane = useAppStore((s) => s.isDualPane);
   const toggleDualPane = useAppStore((s) => s.toggleDualPane);
+  const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
@@ -159,7 +160,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
           <button
             type="button"
             onClick={() => void win.close()}
-            title={t.titlebar.close}
+            title={minimizeToTray ? t.titlebar.hideToTray : t.titlebar.close}
             className="h-full w-11 flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#c42b1c] hover:text-white transition-colors"
           >
             <X className="w-3.5 h-3.5" />

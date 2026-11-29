@@ -228,6 +228,8 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
             <button
               type="button"
               onClick={() => setPreviewTarget(null)}
+              aria-label={t.preview.closePreview}
+              title={t.preview.closePreview}
               className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
             >
               <X className="w-4 h-4" />

@@ -146,6 +146,8 @@ export const ToolbarSettingsTab: React.FC = () => {
                     type="button"
                     disabled={idx === 0}
                     onClick={() => moveItem(idx, -1)}
+                    aria-label={t.settings.moveUp}
+                    title={t.settings.moveUp}
                     className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -154,6 +156,8 @@ export const ToolbarSettingsTab: React.FC = () => {
                     type="button"
                     disabled={idx === safeItems.length - 1}
                     onClick={() => moveItem(idx, 1)}
+                    aria-label={t.settings.moveDown}
+                    title={t.settings.moveDown}
                     className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
@@ -161,6 +165,8 @@ export const ToolbarSettingsTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => removeItem(idx)}
+                    aria-label={t.settings.removeItem}
+                    title={t.settings.removeItem}
                     className="w-6 h-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:bg-red-500/10 hover:text-[var(--danger)]"
                   >
                     <X className="w-3.5 h-3.5" />

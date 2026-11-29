@@ -155,15 +155,17 @@ export const Pane: React.FC<PaneProps> = ({
   }, [currentTab.path]);
 
   useEffect(() => {
+    if (!editingPath) return;
+    addressInputRef.current?.focus();
+    addressInputRef.current?.select();
+  }, [editingPath]);
+
+  useEffect(() => {
     if (focusAddressSignal > lastFocusAddressSignalRef.current) {
       lastFocusAddressSignalRef.current = focusAddressSignal;
       if (isFocused) {
         setPathDraft(currentTab.path);
         setEditingPath(true);
-        window.setTimeout(() => {
-          addressInputRef.current?.focus();
-          addressInputRef.current?.select();
-        }, 15);
       }
     }
   }, [focusAddressSignal, isFocused, currentTab.path]);
@@ -241,13 +243,25 @@ export const Pane: React.FC<PaneProps> = ({
       />
 
       {/* Tab Strip */}
-      <div className="h-[34px] px-2 flex items-center gap-1 bg-[var(--bg-app)] border-b border-[var(--border-subtle)] overflow-x-auto shrink-0">
+      <div
+        role="tablist"
+        className="h-[34px] px-2 flex items-center gap-1 bg-[var(--bg-app)] border-b border-[var(--border-subtle)] overflow-x-auto shrink-0"
+      >
         {tabs.map((tab) => {
           const active = tab.id === currentTab.id;
           return (
             <div
               key={tab.id}
+              role="tab"
+              tabIndex={active ? 0 : -1}
+              aria-selected={active}
               onClick={() => void switchTab(paneId, tab.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void switchTab(paneId, tab.id);
+                }
+              }}
               onAuxClick={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
@@ -342,10 +356,6 @@ export const Pane: React.FC<PaneProps> = ({
             if (!editingPath) {
               setPathDraft(currentTab.path);
               setEditingPath(true);
-              window.setTimeout(() => {
-                addressInputRef.current?.focus();
-                addressInputRef.current?.select();
-              }, 10);
             }
           }}
           className="flex-1 min-w-0 h-[28px] px-2 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)] flex items-center overflow-hidden cursor-text"

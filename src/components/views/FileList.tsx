@@ -145,9 +145,11 @@ export const FileList: React.FC<FileListProps> = ({
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
     };
   }, [colMenu]);
 

@@ -4,6 +4,7 @@ import type { Translations } from "../../../i18n/en";
 import { ALL_COLUMNS, COLUMN_MAP } from "../../../lib/columns";
 import { hasCustomFolderSort } from "../../../lib/folderPrefs";
 import { useAppStore } from "../../../stores/useAppStore";
+import { PopupMenuContainer } from "../../common/PopupMenu";
 import type {
   ColumnKey,
   PaneId,
@@ -188,14 +189,7 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
   const isCustomSort = rememberFolderSort && hasCustomFolderSort(cwd, folderPrefs);
 
   return (
-    <div
-      style={{
-        left: Math.max(8, Math.min(x, window.innerWidth - 220)),
-        top: Math.max(8, Math.min(y, window.innerHeight - 420)),
-      }}
-      onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-50 w-52 p-1 rounded-lg bg-[var(--bg-menu)] backdrop-blur-md border border-[var(--border-strong)] shadow-[var(--shadow-menu)] text-[12.5px] select-none"
-    >
+    <PopupMenuContainer x={x} y={y} widthClass="w-52">
       {ALL_COLUMNS.filter((c) => !c.locked).map((c) => {
         const checked = visibleColumns.includes(c.id);
         return (
@@ -281,6 +275,6 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
       >
         {t.columns.moreColumns}
       </button>
-    </div>
+    </PopupMenuContainer>
   );
 };

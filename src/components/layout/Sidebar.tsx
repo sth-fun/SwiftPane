@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { getDictionary, getKnownFolderLabel } from "../../i18n";
 import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
@@ -72,9 +72,11 @@ export const Sidebar: React.FC = () => {
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
     };
   }, [pinContextMenu]);
 
@@ -158,25 +160,6 @@ export const Sidebar: React.FC = () => {
     [openSidebarContextMenu]
   );
 
-  const knownLabel = (id: string, fallback: string) => {
-    switch (id) {
-      case "desktop":
-        return t.sidebar.desktop;
-      case "downloads":
-        return t.sidebar.downloads;
-      case "documents":
-        return t.sidebar.documents;
-      case "pictures":
-        return t.sidebar.pictures;
-      case "music":
-        return t.sidebar.music;
-      case "videos":
-        return t.sidebar.videos;
-      default:
-        return fallback;
-    }
-  };
-
   const activePathKey = normalizeFolderKey(activePath);
 
   return (
@@ -209,6 +192,7 @@ export const Sidebar: React.FC = () => {
       >
         <button
           type="button"
+          aria-expanded={pinnedOpen}
           onClick={() => setPinnedOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
         >
@@ -226,7 +210,7 @@ export const Sidebar: React.FC = () => {
               .map((kf) => (
                 <SidebarRow
                   key={kf.id}
-                  label={knownLabel(kf.id, kf.name)}
+                  label={getKnownFolderLabel(kf.id, kf.name, t)}
                   icon={<KnownFolderFluentIcon id={kf.id} className="w-[17px] h-[17px]" />}
                   active={activePathKey === normalizeFolderKey(kf.path)}
                   onClick={() => navigateActive(kf.path)}
@@ -266,6 +250,7 @@ export const Sidebar: React.FC = () => {
       <div>
         <button
           type="button"
+          aria-expanded={drivesOpen}
           onClick={() => setDrivesOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
         >
@@ -302,6 +287,7 @@ export const Sidebar: React.FC = () => {
       <div>
         <button
           type="button"
+          aria-expanded={networkOpen}
           onClick={() => setNetworkOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
         >
@@ -342,6 +328,7 @@ export const Sidebar: React.FC = () => {
       <div>
         <button
           type="button"
+          aria-expanded={wslOpen}
           onClick={() => setWslOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
         >
@@ -383,6 +370,7 @@ export const Sidebar: React.FC = () => {
         <div>
           <button
             type="button"
+            aria-expanded={recentOpen}
             onClick={() => setRecentOpen((v) => !v)}
             className="w-full flex items-center gap-2 px-1.5 h-[30px] rounded-[6px] hover:bg-[var(--bg-hover)] text-[13px] font-medium text-[var(--text-primary)]"
           >

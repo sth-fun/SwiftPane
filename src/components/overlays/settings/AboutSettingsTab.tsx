@@ -29,10 +29,14 @@ const OPEN_SOURCE_CREDITS = [
   "notify",
 ];
 
-export function formatVersionDisplay(version: string, buildNumber?: string): string {
+export function formatVersionDisplay(
+  version: string,
+  buildNumber?: string,
+  buildLabel = "build"
+): string {
   const trimmed = String(buildNumber ?? "").trim();
   if (trimmed && trimmed !== "0") {
-    return `v${version} (build ${trimmed})`;
+    return `v${version} (${buildLabel} ${trimmed})`;
   }
   return `v${version}`;
 }
@@ -52,17 +56,18 @@ export const AboutSettingsTab: React.FC = () => {
   const [info, setInfo] = useState<AppInfo>(FALLBACK_APP_INFO);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
     void api
       .getAppInfo()
       .then((res) => {
-        if (active && res) setInfo(res);
+        if (mountedRef.current && res) setInfo(res);
       })
       .catch(() => {});
     return () => {
-      active = false;
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -72,17 +77,22 @@ export const AboutSettingsTab: React.FC = () => {
   const handleCopyInfo = async () => {
     try {
       await api.clipboardCopyText(formatSystemInfo(info));
+      if (!mountedRef.current) return;
       useAppStore.getState().showToast(t.toasts.systemInfoCopied, "info");
       setCopied(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
+        if (mountedRef.current) {
+          setCopied(false);
+        }
         copyTimerRef.current = null;
       }, 1800);
     } catch (err) {
-      useAppStore.getState().showToast(String(err), "error");
+      if (mountedRef.current) {
+        useAppStore.getState().showToast(String(err), "error");
+      }
     }
   };
 
@@ -117,7 +127,11 @@ export const AboutSettingsTab: React.FC = () => {
     },
   ];
 
-  const versionDisplay = formatVersionDisplay(info.version, info.buildNumber);
+  const versionDisplay = formatVersionDisplay(
+    info.version,
+    info.buildNumber,
+    t.settings.buildLabel
+  );
 
   const metadataRows = [
     {

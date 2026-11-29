@@ -19,7 +19,7 @@ const SettingsModal = lazy(() =>
 );
 import { useFileDrag } from "./hooks/useFileDrag";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
-import { getDictionary } from "./i18n";
+import { formatMessage, getDictionary } from "./i18n";
 import {
   deleteSelectedPaths,
   refreshBothPanes,
@@ -32,6 +32,8 @@ import type { PaneId, SettingsTab } from "./types";
 
 const DragBadge: React.FC = React.memo(() => {
   const dragState = useAppStore((s) => s.dragState);
+  const locale = useAppStore((s) => s.locale);
+  const t = getDictionary(locale);
   if (!dragState?.active || dragState.handedOffToOs) return null;
   return (
     <div
@@ -43,9 +45,10 @@ const DragBadge: React.FC = React.memo(() => {
       }}
       className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium shadow-lg"
     >
-      {dragState.hoverPinSection
-        ? `Pin ${dragState.paths.length} item(s)`
-        : `${dragState.paths.length} item(s)`}
+      {formatMessage(
+        dragState.hoverPinSection ? t.dialogs.dragPinItemsCount : t.dialogs.dragItemsCount,
+        { count: dragState.paths.length }
+      )}
     </div>
   );
 });
@@ -362,7 +365,9 @@ export function App() {
             ? t.dialogs.newFolderPlaceholder
             : t.dialogs.newFilePlaceholder
         }
-        initialValue={newItemDialog === "folder" ? "New Folder" : "untitled.txt"}
+        initialValue={
+          newItemDialog === "folder" ? t.dialogs.defaultNewFolder : t.dialogs.defaultNewFile
+        }
         confirmLabel={t.dialogs.create}
         cancelLabel={t.dialogs.cancel}
         onConfirm={(val) => void handleCreateItem(val)}

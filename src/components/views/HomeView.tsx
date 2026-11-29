@@ -1,6 +1,10 @@
 import React from "react";
 import { Clock } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import {
+  getDictionary,
+  getDriveTypeLabel,
+  getKnownFolderLabel,
+} from "../../i18n";
 import { formatBytes, getTabTitle } from "../../lib/format";
 import { useAppStore } from "../../stores/useAppStore";
 import { VIRTUAL_RECYCLE_BIN, type PaneId } from "../../types";
@@ -63,7 +67,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                 <KnownFolderFluentIcon id={kf.id} className="w-7 h-7 shrink-0" />
                 <div className="min-w-0">
                   <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                    {kf.name}
+                    {getKnownFolderLabel(kf.id, kf.name, t)}
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)] truncate">{kf.path}</div>
                 </div>
@@ -109,7 +113,9 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
               <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
                 {t.sidebar.recycleBin}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)] truncate">System Trash</div>
+              <div className="text-[11px] text-[var(--text-muted)] truncate">
+                {t.home.recycleBinSubtitle}
+              </div>
             </div>
           </button>
         </div>
@@ -160,7 +166,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                     </>
                   ) : (
                     <div className="text-[11.5px] text-[var(--text-muted)] mt-1.5">
-                      {drive.driveType}
+                      {getDriveTypeLabel(drive.driveType, t)}
                     </div>
                   )}
                 </div>

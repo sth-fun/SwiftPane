@@ -19,20 +19,24 @@ export const PopupMenuContainer: React.FC<PopupMenuContainerProps> = ({
   useLayoutEffect(() => {
     if (!menuRef.current) return;
     const rect = menuRef.current.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
-    });
+    const nextLeft = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+    const nextTop = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+    setPos((prev) =>
+      prev.left === nextLeft && prev.top === nextTop
+        ? prev
+        : { left: nextLeft, top: nextTop }
+    );
   }, [x, y, children]);
 
   return (
     <div
       ref={menuRef}
+      role="menu"
       style={{ left: pos.left, top: pos.top }}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
-      className={`fixed z-50 ${widthClass} p-1 flex flex-col rounded-[9px] bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] select-none`}
+      className={`fixed z-50 ${widthClass} max-h-[calc(100vh-16px)] overflow-y-auto p-1 flex flex-col rounded-[9px] bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] select-none`}
     >
       {children}
     </div>
@@ -58,6 +62,7 @@ export const PopupMenuItem: React.FC<PopupMenuItemProps> = ({
 }) => (
   <button
     type="button"
+    role="menuitem"
     disabled={disabled}
     onClick={onClick}
     className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors ${

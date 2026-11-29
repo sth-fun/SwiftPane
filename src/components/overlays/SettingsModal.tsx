@@ -177,6 +177,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label={t.settings.closeModal}
+              title={t.settings.closeModal}
               className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
             >
               <X className="w-4 h-4" />

@@ -122,6 +122,7 @@ export const GeneralSettingsTab: React.FC = () => {
           </span>
           <div className="flex items-center gap-2">
             <select
+              aria-label={t.settings.defaultSort}
               value={defaultSortField}
               onChange={(e) =>
                 setDefaultSort(
@@ -203,6 +204,7 @@ export const GeneralSettingsTab: React.FC = () => {
               <div className="flex items-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden">
                 <button
                   type="button"
+                  aria-label={`${t.settings.recentLimit} -`}
                   onClick={() => setRecentLimit(recentLimit - 1)}
                   disabled={recentLimit <= 1}
                   className="w-7 h-7 flex items-center justify-center text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
@@ -212,6 +214,7 @@ export const GeneralSettingsTab: React.FC = () => {
                 <input
                   type="text"
                   inputMode="numeric"
+                  aria-label={t.settings.recentLimit}
                   value={limitDraft}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -231,6 +234,7 @@ export const GeneralSettingsTab: React.FC = () => {
                 />
                 <button
                   type="button"
+                  aria-label={`${t.settings.recentLimit} +`}
                   onClick={() => setRecentLimit(recentLimit + 1)}
                   disabled={recentLimit >= 50}
                   className="w-7 h-7 flex items-center justify-center text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
@@ -265,6 +269,7 @@ export const GeneralSettingsTab: React.FC = () => {
           </div>
         </div>
         <select
+          aria-label={t.settings.defaultTerminal}
           value={
             availableTerminals.some((item) => item.id === defaultTerminal)
               ? defaultTerminal
@@ -292,8 +297,14 @@ export const GeneralSettingsTab: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <input
             type="text"
+            aria-label={t.settings.globalHotkey}
             value={hotkeyDraft}
             onChange={(e) => setHotkeyDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                void applyShortcut();
+              }
+            }}
             placeholder="Alt+E"
             className="h-7 w-28 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12.5px] mono-font"
           />
@@ -315,6 +326,7 @@ export const GeneralSettingsTab: React.FC = () => {
           </div>
         </div>
         <select
+          aria-label={t.settings.language}
           value={locale}
           disabled
           className="h-8 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-primary)]"
