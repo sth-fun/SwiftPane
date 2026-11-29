@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag matching CHANGELOG.md (e.g. v0.1.0; leave empty to dry-run builds without publishing)"
+        description: "Release tag (e.g. v0.1.0; leave empty for build-only verification without publishing)"
         required: false
         default: ""
 
@@ -21,12 +21,19 @@ env:
 
 jobs:
   verify:
-    name: Verify Frontend & Changelog
+    name: Verify Metadata & Frontend
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      asset_prefix: ${{ steps.meta.outputs.asset_prefix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -34,7 +41,8 @@ jobs:
           node-version: "24"
           cache: "npm"
 
-      - name: Validate CHANGELOG entry
+      - name: Verify manifest versions & resolve release metadata
+        id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
         shell: bash
@@ -44,7 +52,9 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           if [ -n "$TAG" ]; then
-            node scripts/extract-changelog.mjs --tag "$TAG"
+            node scripts/release-meta.mjs verify --tag "$TAG" --github-output "$GITHUB_OUTPUT"
+          else
+            node scripts/release-meta.mjs verify --github-output "$GITHUB_OUTPUT"
           fi
 
       - name: Install dependencies
@@ -61,6 +71,8 @@ jobs:
     needs: [verify]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      SWIFTPANE_BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +86,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Exclude workspace from Windows Defender
         shell: pwsh
@@ -115,15 +129,16 @@ jobs:
       - name: Build portable executable
         run: npm run tauri build -- --no-bundle --target ${{ matrix.target }}
 
-      - name: Stage portable executable
+      - name: Stage versioned portable executable
         shell: pwsh
         run: |
           $src = "src-tauri/target/${{ matrix.target }}/release/swift-pane.exe"
           if (-not (Test-Path $src)) {
             throw "Expected portable binary not found at $src"
           }
+          $assetPrefix = "${{ needs.verify.outputs.asset_prefix }}"
           New-Item -ItemType Directory -Force release-assets | Out-Null
-          $dest = "release-assets/swift-pane-windows-${{ matrix.arch }}.exe"
+          $dest = "release-assets/$assetPrefix-windows-${{ matrix.arch }}.exe"
           Copy-Item -Force $src $dest
           $item = Get-Item $dest
           $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -133,12 +148,12 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: swift-pane-windows-${{ matrix.arch }}
-          path: release-assets/swift-pane-windows-${{ matrix.arch }}.exe
+          path: release-assets/${{ needs.verify.outputs.asset_prefix }}-windows-${{ matrix.arch }}.exe
           retention-days: 7
 
   publish:
     name: Publish GitHub Release
-    needs: [build]
+    needs: [verify, build]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -147,6 +162,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -162,48 +179,66 @@ jobs:
 
       - name: Prepare release notes and verify assets
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
+          ASSET_PREFIX: ${{ needs.verify.outputs.asset_prefix }}
         shell: bash
         run: |
-          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
-          for arch in amd64 arm64; do
-            file="release-assets/swift-pane-windows-${arch}.exe"
+          AMD64_ASSET="release-assets/${ASSET_PREFIX}-windows-amd64.exe"
+          ARM64_ASSET="release-assets/${ASSET_PREFIX}-windows-arm64.exe"
+          for file in "$AMD64_ASSET" "$ARM64_ASSET"; do
             if [ ! -f "$file" ]; then
               echo "Missing expected asset: $file" >&2
               exit 1
             fi
           done
 
-          node scripts/extract-changelog.mjs --tag "$TAG" --out release-notes.md
+          if ! node scripts/extract-changelog.mjs --tag "$TAG" --out release-notes.md 2>/dev/null; then
+            PREV_TAG=$(git describe --tags --abbrev=0 --match "v*" "${TAG}^" 2>/dev/null || true)
+            echo "### Changes" > release-notes.md
+            echo "" >> release-notes.md
+            if [ -n "$PREV_TAG" ]; then
+              git log --no-merges --pretty=format:"- %s (%h)" "${PREV_TAG}..${TAG}" >> release-notes.md
+            else
+              git log --no-merges -n 30 --pretty=format:"- %s (%h)" >> release-notes.md
+            fi
+            echo "" >> release-notes.md
+          fi
+
           {
+            echo ""
+            echo "**Build**: \`#${BUILD_NUMBER}\`"
             echo ""
             echo "### Downloads & Checksums (SHA-256)"
             echo ""
             echo '```text'
-            (cd release-assets && sha256sum swift-pane-windows-amd64.exe swift-pane-windows-arm64.exe)
+            (cd release-assets && sha256sum "${ASSET_PREFIX}-windows-amd64.exe" "${ASSET_PREFIX}-windows-arm64.exe")
             echo '```'
           } >> release-notes.md
 
-      - name: Create or update Draft GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
+          ASSET_PREFIX: ${{ needs.verify.outputs.asset_prefix }}
         shell: bash
         run: |
-          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          AMD64_ASSET="release-assets/${ASSET_PREFIX}-windows-amd64.exe"
+          ARM64_ASSET="release-assets/${ASSET_PREFIX}-windows-arm64.exe"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" \
-              --title "SwiftPane $TAG" \
+              --draft=false \
+              --title "SwiftPane $TAG (build $BUILD_NUMBER)" \
               --notes-file release-notes.md
             gh release upload "$TAG" \
-              release-assets/swift-pane-windows-amd64.exe \
-              release-assets/swift-pane-windows-arm64.exe \
+              "$AMD64_ASSET" \
+              "$ARM64_ASSET" \
               --clobber
           else
             gh release create "$TAG" \
-              release-assets/swift-pane-windows-amd64.exe \
-              release-assets/swift-pane-windows-arm64.exe \
-              --title "SwiftPane $TAG" \
-              --notes-file release-notes.md \
-              --draft
+              "$AMD64_ASSET" \
+              "$ARM64_ASSET" \
+              --title "SwiftPane $TAG (build $BUILD_NUMBER)" \
+              --notes-file release-notes.md
           fi

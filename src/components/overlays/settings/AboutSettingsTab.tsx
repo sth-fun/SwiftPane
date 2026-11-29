@@ -8,6 +8,7 @@ import { AppBrandIcon } from "../../icons/AppBrandIcon";
 
 const FALLBACK_APP_INFO: AppInfo = {
   version: "0.1.0",
+  buildNumber: "0",
   tauriVersion: "2",
   arch: "x64",
   os: "Windows",
@@ -28,9 +29,17 @@ const OPEN_SOURCE_CREDITS = [
   "notify",
 ];
 
+export function formatVersionDisplay(version: string, buildNumber?: string): string {
+  const trimmed = String(buildNumber ?? "").trim();
+  if (trimmed && trimmed !== "0") {
+    return `v${version} (build ${trimmed})`;
+  }
+  return `v${version}`;
+}
+
 export function formatSystemInfo(info: AppInfo): string {
   return [
-    `SwiftPane v${info.version}`,
+    `SwiftPane ${formatVersionDisplay(info.version, info.buildNumber)}`,
     `Platform: ${info.os} (${info.arch})`,
     `Runtime: Tauri ${info.tauriVersion} · Rust · WebView2`,
   ].join("\n");
@@ -108,10 +117,12 @@ export const AboutSettingsTab: React.FC = () => {
     },
   ];
 
+  const versionDisplay = formatVersionDisplay(info.version, info.buildNumber);
+
   const metadataRows = [
     {
       label: t.settings.versionLabel,
-      value: `v${info.version}`,
+      value: versionDisplay,
       mono: true,
     },
     {
@@ -143,7 +154,7 @@ export const AboutSettingsTab: React.FC = () => {
                 {t.app.name}
               </span>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-medium mono-font bg-[var(--accent-soft)] text-[var(--accent)]">
-                v{info.version}
+                {versionDisplay}
               </span>
             </div>
             <div className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">

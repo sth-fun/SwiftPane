@@ -184,6 +184,7 @@ export interface FolderViewPrefs {
 
 export interface AppInfo {
   version: string;
+  buildNumber: string;
   tauriVersion: string;
   arch: string;
   os: string;

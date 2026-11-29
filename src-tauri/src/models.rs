@@ -113,6 +113,7 @@ pub enum PreviewData {
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     pub version: String,
+    pub build_number: String,
     pub tauri_version: String,
     pub arch: String,
     pub os: String,

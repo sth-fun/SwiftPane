@@ -6,6 +6,7 @@ import type { AppInfo } from "../../../types";
 const mockedApi = vi.hoisted(() => ({
   getAppInfo: vi.fn<() => Promise<AppInfo>>(async () => ({
     version: "0.2.3",
+    buildNumber: "128",
     tauriVersion: "2.5.0",
     arch: "ARM64",
     os: "Windows",
@@ -19,7 +20,11 @@ vi.mock("../../../lib/tauri", () => ({
 }));
 
 import { useAppStore } from "../../../stores/useAppStore";
-import { AboutSettingsTab, formatSystemInfo } from "./AboutSettingsTab";
+import {
+  AboutSettingsTab,
+  formatSystemInfo,
+  formatVersionDisplay,
+} from "./AboutSettingsTab";
 
 const INITIAL_STATE = useAppStore.getState();
 
@@ -29,12 +34,18 @@ describe("AboutSettingsTab", () => {
     vi.clearAllMocks();
   });
 
+  it("formats version strings with or without valid build numbers", () => {
+    expect(formatVersionDisplay("0.1.0", "0")).toBe("v0.1.0");
+    expect(formatVersionDisplay("0.1.0", "")).toBe("v0.1.0");
+    expect(formatVersionDisplay("0.1.0", "52")).toBe("v0.1.0 (build 52)");
+  });
+
   it("loads app metadata, copies diagnostic info, and opens external links", async () => {
     const user = userEvent.setup();
     render(<AboutSettingsTab />);
 
     expect(await screen.findByText("Windows (ARM64)")).toBeInTheDocument();
-    expect(screen.getAllByText("v0.2.3").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("v0.2.3 (build 128)").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Tauri 2.5.0 · Rust · WebView2")).toBeInTheDocument();
     expect(screen.getByText("MIT License")).toBeInTheDocument();
     expect(screen.getByText("Tauri")).toBeInTheDocument();
@@ -47,6 +58,7 @@ describe("AboutSettingsTab", () => {
     expect(mockedApi.clipboardCopyText).toHaveBeenCalledWith(
       formatSystemInfo({
         version: "0.2.3",
+        buildNumber: "128",
         tauriVersion: "2.5.0",
         arch: "ARM64",
         os: "Windows",

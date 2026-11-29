@@ -168,6 +168,7 @@ fn format_arch_label(arch: &str) -> String {
 fn get_app_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
+        build_number: env!("SWIFTPANE_BUILD_NUMBER").to_string(),
         tauri_version: tauri::VERSION.to_string(),
         arch: format_arch_label(std::env::consts::ARCH),
         os: "Windows".to_string(),
@@ -399,7 +400,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_response, format_arch_label, mime_for_path, parse_query_params};
+    use super::{
+        build_response, format_arch_label, get_app_info, mime_for_path, parse_query_params,
+    };
 
     #[test]
     fn parse_query_params_decodes_and_ignores_malformed_pairs() {
@@ -448,5 +451,12 @@ mod tests {
         assert_eq!(format_arch_label("x86_64"), "x64");
         assert_eq!(format_arch_label("aarch64"), "ARM64");
         assert_eq!(format_arch_label("x86"), "x86");
+    }
+
+    #[test]
+    fn app_info_contains_valid_version_and_build_number() {
+        let info = get_app_info();
+        assert!(!info.version.is_empty());
+        assert!(info.build_number.parse::<u64>().is_ok());
     }
 }
