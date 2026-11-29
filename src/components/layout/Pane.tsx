@@ -76,7 +76,13 @@ export const Pane: React.FC<PaneProps> = ({
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
-  const dragState = useAppStore((s) => s.dragState);
+  const isHoverDropPane = useAppStore((s) =>
+    Boolean(
+      s.dragState?.active &&
+        s.dragState.hoverPane === paneId &&
+        !s.dragState.hoverTargetPath
+    )
+  );
 
   const setActivePane = useAppStore((s) => s.setActivePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
@@ -207,11 +213,7 @@ export const Pane: React.FC<PaneProps> = ({
   const canBack = currentTab.historyIndex > 0;
   const canForward = currentTab.historyIndex < currentTab.history.length - 1;
 
-  const isPaneDropTarget =
-    dragState?.active &&
-    dragState.hoverPane === paneId &&
-    !dragState.hoverTargetPath &&
-    !isVirtual;
+  const isPaneDropTarget = isHoverDropPane && !isVirtual;
 
   const tabIcon = (path: string) => {
     if (path === VIRTUAL_HOME) return <HomeFluentIcon className="w-3.5 h-3.5 shrink-0" />;
@@ -460,7 +462,7 @@ export const Pane: React.FC<PaneProps> = ({
         <FileList
           paneId={paneId}
           cwd={currentTab.path}
-          entries={runtime.entries}
+          sortedEntries={filteredEntries}
           loading={runtime.loading}
           error={runtime.error}
           onStartPointerDrag={onStartPointerDrag}

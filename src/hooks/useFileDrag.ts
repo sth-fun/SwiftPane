@@ -189,6 +189,11 @@ export function useFileDrag() {
         return;
       }
 
+      const badge = document.getElementById("swiftpane-drag-badge");
+      if (badge) {
+        badge.style.transform = `translate3d(${e.clientX + 14}px, ${e.clientY + 14}px, 0)`;
+      }
+
       const els = document.elementsFromPoint(e.clientX, e.clientY);
       let hoverTargetPath: string | null = null;
       let hoverPane: PaneId | null = null;
@@ -210,14 +215,20 @@ export function useFileDrag() {
         }
       }
 
-      setDragState({
-        ...currentDrag,
-        x: e.clientX,
-        y: e.clientY,
-        hoverTargetPath,
-        hoverPane,
-        hoverPinSection,
-      });
+      if (
+        hoverTargetPath !== currentDrag.hoverTargetPath ||
+        hoverPane !== currentDrag.hoverPane ||
+        hoverPinSection !== currentDrag.hoverPinSection
+      ) {
+        setDragState({
+          ...currentDrag,
+          x: e.clientX,
+          y: e.clientY,
+          hoverTargetPath,
+          hoverPane,
+          hoverPinSection,
+        });
+      }
     };
 
     const onUp = async (e: PointerEvent) => {

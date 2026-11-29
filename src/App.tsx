@@ -326,7 +326,12 @@ export function App() {
 
       {dragState?.active && !dragState.handedOffToOs && (
         <div
-          style={{ left: dragState.x + 14, top: dragState.y + 14 }}
+          id="swiftpane-drag-badge"
+          style={{
+            left: 0,
+            top: 0,
+            transform: `translate3d(${dragState.x + 14}px, ${dragState.y + 14}px, 0)`,
+          }}
           className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium shadow-lg"
         >
           {dragState.hoverPinSection

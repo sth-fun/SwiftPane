@@ -4,7 +4,6 @@ import { Folder, Loader2 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath } from "../../lib/format";
-import { sortAndFilterEntries } from "../../lib/fileActions";
 import { openNativeMenuFromEvent } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
@@ -17,7 +16,7 @@ import { useFileListMarquee } from "./fileList/useFileListMarquee";
 interface FileListProps {
   paneId: PaneId;
   cwd: string;
-  entries: FileEntry[];
+  sortedEntries: FileEntry[];
   loading: boolean;
   error: string | null;
   onStartPointerDrag: (
@@ -31,7 +30,7 @@ interface FileListProps {
 export const FileList: React.FC<FileListProps> = ({
   paneId,
   cwd,
-  entries,
+  sortedEntries,
   loading,
   error,
   onStartPointerDrag,
@@ -41,7 +40,6 @@ export const FileList: React.FC<FileListProps> = ({
   const t = getDictionary(locale);
 
   const density = useAppStore((s) => s.density);
-  const foldersFirst = useAppStore((s) => s.foldersFirst);
   const doubleClickBlankToGoUp = useAppStore((s) => s.doubleClickBlankToGoUp);
   const visibleColumns = useAppStore((s) => s.visibleColumns);
   const columnWidths = useAppStore((s) => s.columnWidths);
@@ -67,11 +65,16 @@ export const FileList: React.FC<FileListProps> = ({
   );
 
   const activePane = useAppStore((s) => s.activePane);
-  const tabs = useAppStore((s) => s.tabs);
-  const activeTabId = useAppStore((s) => s.activeTabId);
+  const currentTab = useAppStore((s) => {
+    const list = s.tabs[paneId];
+    const id = s.activeTabId[paneId];
+    return list.find((tb) => tb.id === id) ?? list[0];
+  });
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
   const renamingPath = useAppStore((s) => s.renamingPath);
-  const dragState = useAppStore((s) => s.dragState);
+  const dragHoverPath = useAppStore((s) =>
+    s.dragState?.active ? s.dragState.hoverTargetPath : null
+  );
 
   const remapRenamedPath = useAppStore((s) => s.remapRenamedPath);
   const notifyFsChanged = useAppStore((s) => s.notifyFsChanged);
@@ -86,21 +89,6 @@ export const FileList: React.FC<FileListProps> = ({
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
   const refreshPane = useAppStore((s) => s.refreshPane);
   const showToast = useAppStore((s) => s.showToast);
-
-  const currentTab =
-    tabs[paneId].find((tb) => tb.id === activeTabId[paneId]) ?? tabs[paneId][0];
-
-  const sortedEntries = useMemo(
-    () =>
-      sortAndFilterEntries(
-        entries,
-        currentTab.filter,
-        currentTab.sortField,
-        currentTab.sortDirection,
-        foldersFirst
-      ),
-    [entries, currentTab.filter, currentTab.sortField, currentTab.sortDirection, foldersFirst]
-  );
 
   const rowHeight = density === "compact" ? 26 : 32;
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -187,17 +175,19 @@ export const FileList: React.FC<FileListProps> = ({
 
   // Inline rename state
   const [renameDraft, setRenameDraft] = useState("");
+  const renameDraftRef = useRef(renameDraft);
+  renameDraftRef.current = renameDraft;
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
   const sortedEntriesRef = useRef(sortedEntries);
   sortedEntriesRef.current = sortedEntries;
   const isRenamingThisPane = renamingPath?.paneId === paneId;
 
   useEffect(() => {
     if (!isRenamingThisPane || !renamingPath) return;
-    const target = entriesRef.current.find((e) => e.path === renamingPath.path);
-    const idx = sortedEntriesRef.current.findIndex((e) => e.path === renamingPath.path);
+    const idx = sortedEntriesRef.current.findIndex(
+      (e) => e.path === renamingPath.path
+    );
+    const target = idx >= 0 ? sortedEntriesRef.current[idx] : undefined;
     if (!target || idx < 0) {
       setRenamingPath(null);
       return;
@@ -229,7 +219,7 @@ export const FileList: React.FC<FileListProps> = ({
 
   const commitRename = useCallback(
     async (entry: FileEntry) => {
-      const next = renameDraft.trim();
+      const next = renameDraftRef.current.trim();
       setRenamingPath(null);
       if (!next || next === entry.name) return;
       try {
@@ -249,7 +239,6 @@ export const FileList: React.FC<FileListProps> = ({
       paneId,
       refreshPane,
       remapRenamedPath,
-      renameDraft,
       setRenamingPath,
       showToast,
     ]
@@ -281,37 +270,32 @@ export const FileList: React.FC<FileListProps> = ({
       }
       setActivePane(paneId);
 
-      if (e.shiftKey && runtime.anchorPath) {
-        const aIdx = sortedEntries.findIndex((x) => x.path === runtime.anchorPath);
-        const bIdx = sortedEntries.findIndex((x) => x.path === entry.path);
+      const currRuntime = useAppStore.getState().paneRuntime[paneId];
+      const list = sortedEntriesRef.current;
+
+      if (e.shiftKey && currRuntime.anchorPath) {
+        const aIdx = list.findIndex((x) => x.path === currRuntime.anchorPath);
+        const bIdx = list.findIndex((x) => x.path === entry.path);
         if (aIdx >= 0 && bIdx >= 0) {
           const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
-          const range = sortedEntries.slice(lo, hi + 1).map((x) => x.path);
-          setSelection(paneId, range, entry.path, runtime.anchorPath);
+          const range = list.slice(lo, hi + 1).map((x) => x.path);
+          setSelection(paneId, range, entry.path, currRuntime.anchorPath);
           return;
         }
       }
 
       if (e.ctrlKey || e.metaKey) {
-        const next = selectedSet.has(entry.path)
-          ? runtime.selectedPaths.filter((p) => p !== entry.path)
-          : [...runtime.selectedPaths, entry.path];
+        const currSet = new Set(currRuntime.selectedPaths);
+        const next = currSet.has(entry.path)
+          ? currRuntime.selectedPaths.filter((p) => p !== entry.path)
+          : [...currRuntime.selectedPaths, entry.path];
         setSelection(paneId, next, entry.path, entry.path);
         return;
       }
 
       setSelection(paneId, [entry.path], entry.path, entry.path);
     },
-    [
-      paneId,
-      runtime.anchorPath,
-      runtime.selectedPaths,
-      selectedSet,
-      setActivePane,
-      setSelection,
-      sortedEntries,
-      suppressNextClickRef,
-    ]
+    [paneId, setActivePane, setSelection, suppressNextClickRef]
   );
 
   const handleRowDoubleClick = useCallback(
@@ -349,11 +333,12 @@ export const FileList: React.FC<FileListProps> = ({
       e.stopPropagation();
       setActivePane(paneId);
 
-      const activeSel = selectedSet.has(entry.path)
-        ? sortedEntries.filter((it) => selectedSet.has(it.path))
+      const currSet = new Set(useAppStore.getState().paneRuntime[paneId].selectedPaths);
+      const activeSel = currSet.has(entry.path)
+        ? sortedEntriesRef.current.filter((it) => currSet.has(it.path))
         : [entry];
 
-      if (!selectedSet.has(entry.path)) {
+      if (!currSet.has(entry.path)) {
         setSelection(paneId, [entry.path], entry.path, entry.path);
       }
 
@@ -375,16 +360,7 @@ export const FileList: React.FC<FileListProps> = ({
         isBlankArea: false,
       });
     },
-    [
-      cwd,
-      paneId,
-      refreshPane,
-      selectedSet,
-      setActivePane,
-      setContextMenu,
-      setSelection,
-      sortedEntries,
-    ]
+    [cwd, paneId, refreshPane, setActivePane, setContextMenu, setSelection]
   );
 
   const handleBlankContextMenu = (e: React.MouseEvent) => {
@@ -549,10 +525,9 @@ export const FileList: React.FC<FileListProps> = ({
                       activePane === paneId && runtime.focusedPath === entry.path
                     }
                     isDropTarget={Boolean(
-                      dragState?.active &&
+                      dragHoverPath &&
                         entry.isDir &&
-                        dragState.hoverTargetPath?.toLowerCase() ===
-                          entry.path.toLowerCase()
+                        dragHoverPath.toLowerCase() === entry.path.toLowerCase()
                     )}
                     isRenaming={isRenaming}
                     knownFolderId={knownFolderId}

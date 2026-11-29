@@ -33,8 +33,11 @@ export const Sidebar: React.FC = () => {
 
   const sidebarWidth = useAppStore((s) => s.sidebarWidth);
   const activePane = useAppStore((s) => s.activePane);
-  const tabs = useAppStore((s) => s.tabs);
-  const activeTabId = useAppStore((s) => s.activeTabId);
+  const activePath = useAppStore((s) => {
+    const list = s.tabs[s.activePane];
+    const id = s.activeTabId[s.activePane];
+    return (list.find((tb) => tb.id === id) ?? list[0])?.path ?? VIRTUAL_HOME;
+  });
   const knownFolders = useAppStore((s) => s.knownFolders);
   const drives = useAppStore((s) => s.drives);
   const wslDistros = useAppStore((s) => s.wslDistros);
@@ -44,7 +47,9 @@ export const Sidebar: React.FC = () => {
   const recentEnabled = useAppStore((s) => s.recentEnabled);
   const recentLimit = useAppStore((s) => s.recentLimit);
   const recentPaths = useAppStore((s) => s.recentPaths);
-  const dragState = useAppStore((s) => s.dragState);
+  const isHoverPinDrop = useAppStore((s) =>
+    Boolean(s.dragState?.active && s.dragState.hoverPinSection)
+  );
 
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
@@ -72,10 +77,6 @@ export const Sidebar: React.FC = () => {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [pinContextMenu]);
-
-  const currentTab =
-    tabs[activePane].find((tb) => tb.id === activeTabId[activePane]) ?? tabs[activePane][0];
-  const activePath = currentTab?.path ?? VIRTUAL_HOME;
 
   const navigateActive = (path: string) => {
     void navigatePane(activePane, path, true);
@@ -142,8 +143,6 @@ export const Sidebar: React.FC = () => {
         return fallback;
     }
   };
-
-  const isHoverPinDrop = Boolean(dragState?.active && dragState.hoverPinSection);
 
   return (
     <aside
