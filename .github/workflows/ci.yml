@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - CHANGELOG.md
   pull_request:
     branches:
       - main
@@ -14,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,6 +26,7 @@ env:
 jobs:
   frontend:
     name: Frontend (Test & Build)
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): ')"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,6 +52,7 @@ jobs:
 
   windows:
     name: Windows (Rust & Release Check)
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): ')"
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
