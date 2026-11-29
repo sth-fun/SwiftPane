@@ -1,110 +1,93 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128.png" alt="SwiftPane Logo" width="84" height="84" />
+
 # SwiftPane
 
-A fast, modern, open-source dual-pane file explorer for Windows 11 built with **Rust + Tauri 2 + React 19 + TypeScript**.
+**A fast, native, open-source file explorer for Windows 11.**
 
-Designed to eliminate the UI stutters, crashes, and missing `Date Created` support common in heavy desktop wrappers while keeping native Windows integration, full CJK/Chinese rendering, and clean UI extensibility.
+Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — delivering native Win32 filesystem performance in a clean, Fluent UI.
 
----
+[![CI](https://github.com/sth-fun/SwiftPane/actions/workflows/ci.yml/badge.svg)](https://github.com/sth-fun/SwiftPane/actions/workflows/ci.yml)
+[![Release](https://github.com/sth-fun/SwiftPane/actions/workflows/release.yml/badge.svg)](https://github.com/sth-fun/SwiftPane/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9.svg)](LICENSE)
+[![Platform: Windows 11 x64 & ARM64](https://img.shields.io/badge/Windows-11_%7C_x64_%26_ARM64-121E3D.svg)](https://github.com/sth-fun/SwiftPane/releases)
+[![Stack: Tauri 2 · Rust · React 19](https://img.shields.io/badge/Stack-Tauri_2_%C2%B7_Rust_%C2%B7_React_19-1775A8.svg)](docs/architecture.md)
 
-## Features
+[Overview](#overview) · [Highlights](#highlights) · [Installation](#installation) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
-- **Native Win32 Performance**: Uses Win32 `FindFirstFileExW` for single-pass directory scanning (`Name`, `Date Created`, `Date Modified`, `Type`, `Size`), virtualized rows (`@tanstack/react-virtual`), and `ReadDirectoryChangesW` incremental refresh.
-- **Dual-Pane & Multi-Tab**: Toggle single/dual pane (`F3`), resizable split divider, independent tabs per pane, middle-click to open folders in new tabs, persistent session restore.
-- **Non-Blocking Sidebar**: Fluent-inspired sidebar with **Home**, **Pinned** (system folders, custom pins, Recycle Bin), **Drives** (expandable lazy folder tree + bounded timeout probing so sleeping HDDs never freeze the UI), **Network**, and **WSL**.
-- **Zero-I/O Icon Cache & Async Protocols**: `SHGetFileInfoW` attribute-based icon caching + custom `swifticon://`, `swiftthumb://`, and `swiftfile://` protocols (zero Base64 IPC overhead).
-- **Crash-Isolated Context Menu**: Instant self-drawn Win11 context menu by default; press `Shift + Right-click` or click *Show more options (System)* for the full Windows Shell `IContextMenu`.
-- **Native File Ops & Clipboard**: Copy, move, rename, recycle, and `CF_HDROP` clipboard sync via `IFileOperation`, plus internal dual-pane drag, OS drop-in, and native OLE drag-out (`tauri-plugin-drag`).
-- **Quick Preview (`Space`)**: Instant centered preview for images, JSON (formatted/raw), Markdown (rendered/source), code, and text with automatic `UTF-8` / `UTF-16` / `GB18030` decoding.
-- **Tray & Global Hotkey**: Minimize to system tray on close; toggle window anytime with `Alt + E` (customizable in Settings).
+</div>
 
 ---
 
-## Keyboard & Mouse Shortcuts
+## Overview
 
-| Shortcut | Action |
-| :--- | :--- |
-| `Tab` | Switch focus between Left / Right pane |
-| `F3` / `Ctrl+\` | Toggle Single / Dual pane |
-| `Ctrl+T` / `Ctrl+W` | New tab / Close current tab |
-| `Double-click blank area` / `Backspace` / `Alt+Up` | Navigate to parent folder |
-| `Alt+Left` / `Alt+Right` | History Back / Forward |
-| `Ctrl+L` / `Alt+D` | Focus / edit address bar path (supports `%ENV%`) |
-| `Ctrl+F` | Filter current folder |
-| `Space` | Quick preview (`Up`/`Down` to step files) |
-| `F2` | Inline rename |
-| `F5` / `F6` | Copy / Move selection to opposite pane |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste (Windows Clipboard sync) |
-| `Del` / `Shift+Del` | Move to Recycle Bin / Permanent delete |
-| `Shift + Right-click` | Open native Windows Shell context menu |
-| `Alt + E` | Global toggle show / hide window |
+**SwiftPane** is built to eliminate UI stutters, third-party shell extension crashes, and missing Win32 metadata (such as `Date Created`) while preserving deep Windows integration and full CJK/Chinese rendering.
+
+- **Native Win32 Performance**: Reads directory metadata, thumbnails, clipboard objects, and file operations directly through Windows APIs under a compact Tauri 2 shell.
+- **Modular Multi-Pane Workspace**: Fast single/dual-pane and multi-tab workflow today, designed around composable layout primitives built to support additional workspace layouts.
+- **Safe & Crash-Isolated**: Keeps third-party Shell `IContextMenu` handlers opt-in (`Shift + Right-click`), sanitizes Markdown previews, and enforces RAII ownership across Win32/COM handles.
 
 ---
 
-## Architecture
+## Highlights
 
-```text
-swift-pane/
-├── src/                        # React 19 + TypeScript + Tailwind CSS v4
-│   ├── components/
-│   │   ├── icons/              # Win11 Fluent SVG sidebar icons
-│   │   ├── layout/             # TitleBar, Sidebar, Pane
-│   │   ├── views/              # FileList, HomeView, RecycleBinView
-│   │   └── overlays/           # ContextMenu, QuickPreview, SettingsModal, Dialogs
-│   ├── hooks/                  # useFileDrag, useKeyboardShortcuts
-│   ├── i18n/                   # Strong-typed dictionary (English v1, i18n-ready)
-│   ├── lib/                    # Tauri IPC wrappers, file actions, path/size formatters
-│   └── stores/                 # Persisted Zustand state
-└── src-tauri/                  # Rust + Win32 Backend
-    └── src/
-        ├── lib.rs              # Tauri builder, tray, global shortcut, custom protocols
-        ├── win_util.rs         # COM STA guard, Win32 UTF-16 & FILETIME helpers
-        ├── drives.rs           # Known folders, bounded-timeout drive & network/WSL discovery
-        ├── fs_scan.rs          # Win32 FindFirstFileExW directory & subfolder scanner
-        ├── fs_watch.rs         # Background ReadDirectoryChangesW watcher
-        ├── fs_ops.rs           # IFileOperation copy/move/delete/rename & shell launch
-        ├── clipboard.rs        # Win32 CF_HDROP / Preferred DropEffect clipboard sync
-        ├── recycle_bin.rs      # Native $Recycle.Bin $I metadata reader, restore, empty
-        ├── icons.rs            # Zero-I/O attribute icon + thumbnail LRU cache
-        ├── context_menu.rs     # Isolated STA IContextMenu2/3 native shell popup
-        └── preview.rs          # Safe bounded reader with UTF-8 / UTF-16 / GB18030 detection
-```
+- **Single-Pass Win32 Scanning**: Virtualized directory browsing with `Date Created`, `Date Modified`, `Date Accessed`, sync status, and `ReadDirectoryChangesW` live refresh.
+- **Zero-Base64 Asset Streaming**: Custom `swifticon://`, `swiftthumb://`, and `swiftfile://` protocols for instant icons, thumbnails, and file previews.
+- **Non-Blocking Sidebar**: **Home**, **Pinned**, **Recycle Bin** (native `$Recycle.Bin` restore/empty), **Drives** (timeout-guarded for sleeping HDDs), **Network**, **WSL**, and **Recent**.
+- **Native Windows Interop**: `IFileOperation` transfers, `CF_HDROP` clipboard sync, OLE/internal drag-and-drop, terminal launcher (`pwsh` / PowerShell / CMD / WSL), tray mode, and global toggle hotkey.
+- **Quick Preview (`Space`)**: Instant centered preview for images, JSON, sanitized Markdown, code, and text (`UTF-8` / `UTF-16` / `GB18030`).
 
 ---
 
-## Development & Build
+## Installation
 
-### Prerequisites (Windows)
-- **Node.js** 20+
-- **Rust** (stable MSVC toolchain via `rustup`)
-- **Visual Studio Build Tools** (*Desktop development with C++* + Windows SDK)
-- **Edge WebView2 Runtime** (pre-installed on Windows 11)
+Download the latest portable executable from [**GitHub Releases**](https://github.com/sth-fun/SwiftPane/releases):
 
-### Commands
+| Architecture | Artifact | Target Triple |
+| :--- | :--- | :--- |
+| Windows x64 (Intel / AMD) | `swift-pane-windows-amd64.exe` | `x86_64-pc-windows-msvc` |
+| Windows ARM64 (Snapdragon / Copilot+ PC) | `swift-pane-windows-arm64.exe` | `aarch64-pc-windows-msvc` |
+
+Verify the download checksum in PowerShell:
 
 ```powershell
-# Install frontend dependencies
-npm install
-
-# Run in hot-reload dev mode
-npm run tauri dev
-
-# Build standalone portable executable (src-tauri/target/release/swift-pane.exe)
-npm run tauri build -- --no-bundle
-
-# Build NSIS installer + standalone executable
-npm run tauri build
+Get-FileHash .\swift-pane-windows-amd64.exe -Algorithm SHA256
 ```
+
+**Requirements**: Windows 11 (recommended) or Windows 10 (1809+) with Microsoft Edge WebView2 Runtime.
+
+---
+
+## Documentation
+
+| Guide | Contents |
+| :--- | :--- |
+| [**User Guide**](docs/user-guide.md) | Dual-pane & tab workflows, sidebar features, Quick Preview, settings, and [shortcut reference](docs/user-guide.md#keyboard-and-mouse-shortcuts) |
+| [**Architecture**](docs/architecture.md) | Tech stack, repository layout, custom protocols, STA concurrency, and security model |
+| [**Development & Contributing**](docs/development.md) | Prerequisites, local dev, CI test suite, Release builds, and PR guidelines |
+| [**Changelog**](CHANGELOG.md) | Release history and notable changes |
 
 ---
 
 ## Roadmap
 
-- **TypeScript Extension SDK**: User-loadable plugins (`manifest.json` + ESM `index.js`) for custom context menu actions, file previewers, custom columns, and themes.
-- **Additional Localizations**: Community language packs under `src/i18n/`.
-- **Thumbnail Grid View & Instant Search**: Media grid layout and optional Everything SDK integration.
+- **Multi-Layout Workspaces**: Expand beyond single/dual-pane splits into multi-column, stacked, and saved workspace layouts.
+- **TypeScript Extension SDK**: User-loadable ESM plugins (`manifest.json` + `index.js`) for custom actions, previewers, columns, and themes.
+- **Media & Grid Views**: Dedicated thumbnail grid layout and optional instant search integration.
+- **Community Localizations**: Modular language packs under `src/i18n/`.
+
+---
+
+## Contributing
+
+Bug reports, feature requests, and pull requests are welcome:
+
+- **Issues**: [Open an issue](https://github.com/sth-fun/SwiftPane/issues/new) and include environment details via **Settings → About → Copy System Info**.
+- **Pull Requests**: Follow the setup, verification, and changelog steps in the [**Development & Contributing Guide**](docs/development.md).
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+Licensed under the [MIT License](LICENSE). Copyright © 2026 SwiftPane Contributors.
