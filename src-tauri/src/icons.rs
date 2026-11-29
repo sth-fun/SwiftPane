@@ -251,6 +251,18 @@ impl Drop for HbmpGuard {
     }
 }
 
+const MAX_BITMAP_DIM: i32 = 4096;
+
+fn checked_rgba_len(w: i32, h: i32) -> Option<usize> {
+    if w <= 0 || h <= 0 || w > MAX_BITMAP_DIM || h > MAX_BITMAP_DIM {
+        return None;
+    }
+    usize::try_from(w)
+        .ok()?
+        .checked_mul(usize::try_from(h).ok()?)?
+        .checked_mul(4)
+}
+
 fn bitmap_dimensions(hbmp: HBITMAP) -> Option<(i32, i32)> {
     unsafe {
         let mut bm = BITMAP::default();
@@ -264,15 +276,13 @@ fn bitmap_dimensions(hbmp: HBITMAP) -> Option<(i32, i32)> {
         }
         let w = bm.bmWidth;
         let h = bm.bmHeight.abs();
-        if w <= 0 || h <= 0 {
-            None
-        } else {
-            Some((w, h))
-        }
+        checked_rgba_len(w, h)?;
+        Some((w, h))
     }
 }
 
 fn read_bitmap_bgra(hbmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    let len = checked_rgba_len(w, h)?;
     unsafe {
         let hdc = CreateCompatibleDC(None);
         if hdc.is_invalid() {
@@ -292,7 +302,7 @@ fn read_bitmap_bgra(hbmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
             ..Default::default()
         };
 
-        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        let mut bgra = vec![0u8; len];
         let lines = GetDIBits(
             hdc,
             hbmp,
@@ -348,6 +358,7 @@ fn hicon_color_to_png(icon_info: &ICONINFO) -> Option<Vec<u8>> {
 }
 
 fn draw_icon_fallback(hicon: HICON, size: i32) -> Option<Vec<u8>> {
+    let len = checked_rgba_len(size, size)?;
     unsafe {
         let hdc_mem = CreateCompatibleDC(None);
         if hdc_mem.is_invalid() {
@@ -375,7 +386,6 @@ fn draw_icon_fallback(hicon: HICON, size: i32) -> Option<Vec<u8>> {
         }
 
         let old = SelectObject(hdc_mem, hbmp);
-        let len = (size * size * 4) as usize;
         std::ptr::write_bytes(bits as *mut u8, 0, len);
 
         let _ = DrawIconEx(hdc_mem, 0, 0, hicon, size, size, 0, None, DI_NORMAL);
