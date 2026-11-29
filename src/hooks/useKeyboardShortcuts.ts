@@ -9,7 +9,7 @@ import {
 import { getParentPath } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
-import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN } from "../types";
+import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN, type FileEntry } from "../types";
 
 interface UseKeyboardShortcutsOptions {
   modalOpen: boolean;
@@ -37,7 +37,14 @@ export function useKeyboardShortcuts({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const store = useAppStore.getState();
-      if (modalOpen || store.overlayModalOpen || store.previewTarget) return;
+      if (
+        modalOpen ||
+        store.overlayModalOpen ||
+        store.previewTarget ||
+        store.contextMenu
+      ) {
+        return;
+      }
       if (isTypingTarget(e.target)) return;
 
       const pane = store.activePane;
@@ -45,8 +52,10 @@ export function useKeyboardShortcuts({
       const runtime = store.paneRuntime[pane];
       const isVirtual =
         tab.path === VIRTUAL_HOME || tab.path === VIRTUAL_RECYCLE_BIN;
+      const keyLower = e.key.toLowerCase();
+      const ctrlOnly = e.ctrlKey && !e.altKey && !e.shiftKey;
 
-      if (e.key === "F3" || (e.ctrlKey && e.key === "\\")) {
+      if (e.key === "F3" || (ctrlOnly && e.key === "\\")) {
         e.preventDefault();
         store.toggleDualPane();
         return;
@@ -60,19 +69,19 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "t") {
+      if (ctrlOnly && keyLower === "t") {
         e.preventDefault();
         void store.openNewTab(pane);
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "w") {
+      if (ctrlOnly && keyLower === "w") {
         e.preventDefault();
         store.closeTab(pane, tab.id);
         return;
       }
 
-      if (e.ctrlKey && e.key === "Tab") {
+      if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         const tabsList = store.tabs[pane];
         if (tabsList.length > 1) {
@@ -84,39 +93,36 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (
-        (e.ctrlKey && e.key.toLowerCase() === "l") ||
-        (e.altKey && e.key.toLowerCase() === "d")
-      ) {
+      if ((ctrlOnly && keyLower === "l") || (e.altKey && !e.ctrlKey && keyLower === "d")) {
         e.preventDefault();
         onFocusAddress();
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+      if (ctrlOnly && keyLower === "f") {
         e.preventDefault();
         onFocusFilter();
         return;
       }
 
-      if (e.altKey && e.key === "ArrowLeft") {
+      if (e.altKey && !e.ctrlKey && e.key === "ArrowLeft") {
         e.preventDefault();
         void store.goBack(pane);
         return;
       }
-      if (e.altKey && e.key === "ArrowRight") {
+      if (e.altKey && !e.ctrlKey && e.key === "ArrowRight") {
         e.preventDefault();
         void store.goForward(pane);
         return;
       }
-      if (e.altKey && e.key === "ArrowUp") {
+      if (e.altKey && !e.ctrlKey && e.key === "ArrowUp") {
         e.preventDefault();
         const p = getParentPath(tab.path);
         if (p) void store.navigatePane(pane, p, true);
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "r") {
+      if (ctrlOnly && keyLower === "r") {
         e.preventDefault();
         onRefreshPane();
         return;
@@ -124,22 +130,29 @@ export function useKeyboardShortcuts({
 
       if (isVirtual) return;
 
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") {
+      if (e.ctrlKey && e.shiftKey && !e.altKey && keyLower === "n") {
         e.preventDefault();
         onOpenNewFolder();
         return;
       }
 
-      const sorted = sortAndFilterEntries(
-        runtime.entries,
-        tab.filter,
-        tab.sortField,
-        tab.sortDirection,
-        store.foldersFirst
-      );
+      let cachedSorted: FileEntry[] | null = null;
+      const getSorted = (): FileEntry[] => {
+        if (!cachedSorted) {
+          cachedSorted = sortAndFilterEntries(
+            runtime.entries,
+            tab.filter,
+            tab.sortField,
+            tab.sortDirection,
+            store.foldersFirst
+          );
+        }
+        return cachedSorted;
+      };
 
-      if (e.ctrlKey && e.key.toLowerCase() === "a") {
+      if (ctrlOnly && keyLower === "a") {
         e.preventDefault();
+        const sorted = getSorted();
         store.setSelection(
           pane,
           sorted.map((x) => x.path),
@@ -149,7 +162,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "c") {
+      if (ctrlOnly && keyLower === "c") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
           void setClipboardFiles(runtime.selectedPaths, false);
@@ -157,7 +170,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "x") {
+      if (ctrlOnly && keyLower === "x") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
           void setClipboardFiles(runtime.selectedPaths, true);
@@ -165,24 +178,24 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.ctrlKey && e.key.toLowerCase() === "v") {
+      if (ctrlOnly && keyLower === "v") {
         e.preventDefault();
         void performPaste(tab.path);
         return;
       }
 
-      if (e.key === "F5" && !e.ctrlKey) {
+      if (e.key === "F5" && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         void transferToOtherPane(pane, "copy");
         return;
       }
-      if (e.key === "F6") {
+      if (e.key === "F6" && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         void transferToOtherPane(pane, "move");
         return;
       }
 
-      if (e.key === "F2") {
+      if (e.key === "F2" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length === 1) {
           e.preventDefault();
           store.setRenamingPath({ paneId: pane, path: runtime.selectedPaths[0] });
@@ -190,7 +203,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.key === "Delete") {
+      if (e.key === "Delete" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
           if (e.shiftKey) {
@@ -202,7 +215,8 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.key === " ") {
+      if (e.key === " " && !e.ctrlKey && !e.altKey) {
+        const sorted = getSorted();
         const activePath = runtime.focusedPath ?? runtime.selectedPaths[0];
         const target = sorted.find((x) => x.path === activePath);
         if (target && !target.isDir) {
@@ -212,14 +226,15 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (e.key === "Backspace") {
+      if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         const p = getParentPath(tab.path);
         if (p) void store.navigatePane(pane, p, true);
         return;
       }
 
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.ctrlKey && !e.altKey) {
+        const sorted = getSorted();
         const activePath = runtime.focusedPath ?? runtime.selectedPaths[0];
         const target = sorted.find((x) => x.path === activePath);
         if (target) {
@@ -236,11 +251,14 @@ export function useKeyboardShortcuts({
       }
 
       if (
-        e.key === "ArrowDown" ||
-        e.key === "ArrowUp" ||
-        e.key === "Home" ||
-        e.key === "End"
+        (e.key === "ArrowDown" ||
+          e.key === "ArrowUp" ||
+          e.key === "Home" ||
+          e.key === "End") &&
+        !e.ctrlKey &&
+        !e.altKey
       ) {
+        const sorted = getSorted();
         if (sorted.length === 0) return;
         e.preventDefault();
         const curIdx = sorted.findIndex((x) => x.path === runtime.focusedPath);
@@ -255,16 +273,18 @@ export function useKeyboardShortcuts({
         const nextEntry = sorted[nextIdx];
         if (e.shiftKey && runtime.anchorPath) {
           const aIdx = sorted.findIndex((x) => x.path === runtime.anchorPath);
-          const [lo, hi] = aIdx < nextIdx ? [aIdx, nextIdx] : [nextIdx, aIdx];
-          store.setSelection(
-            pane,
-            sorted.slice(Math.max(0, lo), hi + 1).map((x) => x.path),
-            nextEntry.path,
-            runtime.anchorPath
-          );
-        } else {
-          store.setSelection(pane, [nextEntry.path], nextEntry.path, nextEntry.path);
+          if (aIdx >= 0) {
+            const [lo, hi] = aIdx < nextIdx ? [aIdx, nextIdx] : [nextIdx, aIdx];
+            store.setSelection(
+              pane,
+              sorted.slice(lo, hi + 1).map((x) => x.path),
+              nextEntry.path,
+              runtime.anchorPath
+            );
+            return;
+          }
         }
+        store.setSelection(pane, [nextEntry.path], nextEntry.path, nextEntry.path);
       }
     };
 
