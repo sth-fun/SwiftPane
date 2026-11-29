@@ -14,6 +14,7 @@ use fs_watch::WatchManager;
 use icons::IconCache;
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -77,6 +78,25 @@ fn mime_for_path(path: &str) -> &'static str {
     }
 }
 
+fn build_response(
+    status: u16,
+    content_type: Option<&str>,
+    cache_control: Option<&str>,
+    body: Vec<u8>,
+) -> tauri::http::Response<Vec<u8>> {
+    let mut builder = tauri::http::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(ct) = content_type {
+        builder = builder.header("Content-Type", ct);
+    }
+    if let Some(cc) = cache_control {
+        builder = builder.header("Cache-Control", cc);
+    }
+    builder.body(body).unwrap()
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
@@ -114,11 +134,20 @@ fn set_global_shortcut(
     shortcut: String,
 ) -> Result<(), String> {
     let trimmed = shortcut.trim().to_string();
+    let prev = state
+        .current_shortcut
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     if !trimmed.is_empty() {
-        gs.register(trimmed.as_str())
-            .map_err(|e| format!("Failed to register shortcut '{}': {}", trimmed, e))?;
+        if let Err(e) = gs.register(trimmed.as_str()) {
+            if !prev.is_empty() {
+                let _ = gs.register(prev.as_str());
+            }
+            return Err(format!("Failed to register shortcut '{}': {}", trimmed, e));
+        }
     }
     if let Ok(mut guard) = state.current_shortcut.lock() {
         *guard = trimmed;
@@ -184,18 +213,8 @@ pub fn run() {
                     ext_hint.as_deref(),
                 );
                 let resp = match bytes {
-                    Some(data) => tauri::http::Response::builder()
-                        .status(200)
-                        .header("Content-Type", "image/png")
-                        .header("Cache-Control", "max-age=3600")
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(data)
-                        .unwrap(),
-                    None => tauri::http::Response::builder()
-                        .status(404)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(Vec::new())
-                        .unwrap(),
+                    Some(data) => build_response(200, Some("image/png"), Some("max-age=3600"), data),
+                    None => build_response(404, None, None, Vec::new()),
                 };
                 responder.respond(resp);
             });
@@ -210,18 +229,8 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let bytes = IconCache::global().get_thumb_png(&path, size);
                 let resp = match bytes {
-                    Some(data) => tauri::http::Response::builder()
-                        .status(200)
-                        .header("Content-Type", "image/png")
-                        .header("Cache-Control", "max-age=3600")
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(data)
-                        .unwrap(),
-                    None => tauri::http::Response::builder()
-                        .status(404)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(Vec::new())
-                        .unwrap(),
+                    Some(data) => build_response(200, Some("image/png"), Some("max-age=3600"), data),
+                    None => build_response(404, None, None, Vec::new()),
                 };
                 responder.respond(resp);
             });
@@ -233,41 +242,25 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let mime = mime_for_path(&path);
                 let resp = if mime == "application/octet-stream" {
-                    tauri::http::Response::builder()
-                        .status(403)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .body(Vec::new())
-                        .unwrap()
+                    build_response(403, None, None, Vec::new())
                 } else {
-                    match std::fs::metadata(&path) {
-                        Ok(meta) if meta.is_file() => {
-                            if meta.len() > MAX_SWIFTFILE_BYTES {
-                                tauri::http::Response::builder()
-                                    .status(413)
-                                    .header("Access-Control-Allow-Origin", "*")
-                                    .body(Vec::new())
-                                    .unwrap()
+                    match std::fs::File::open(&path) {
+                        Ok(file) => {
+                            let is_file = file.metadata().map(|m| m.is_file()).unwrap_or(false);
+                            if !is_file {
+                                build_response(404, None, None, Vec::new())
                             } else {
-                                match std::fs::read(&path) {
-                                    Ok(data) => tauri::http::Response::builder()
-                                        .status(200)
-                                        .header("Content-Type", mime)
-                                        .header("Access-Control-Allow-Origin", "*")
-                                        .body(data)
-                                        .unwrap(),
-                                    Err(_) => tauri::http::Response::builder()
-                                        .status(404)
-                                        .header("Access-Control-Allow-Origin", "*")
-                                        .body(Vec::new())
-                                        .unwrap(),
+                                let mut data = Vec::new();
+                                match file.take(MAX_SWIFTFILE_BYTES + 1).read_to_end(&mut data) {
+                                    Ok(_) if (data.len() as u64) > MAX_SWIFTFILE_BYTES => {
+                                        build_response(413, None, None, Vec::new())
+                                    }
+                                    Ok(_) => build_response(200, Some(mime), None, data),
+                                    Err(_) => build_response(404, None, None, Vec::new()),
                                 }
                             }
                         }
-                        _ => tauri::http::Response::builder()
-                            .status(404)
-                            .header("Access-Control-Allow-Origin", "*")
-                            .body(Vec::new())
-                            .unwrap(),
+                        Err(_) => build_response(404, None, None, Vec::new()),
                     }
                 };
                 responder.respond(resp);
@@ -330,13 +323,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.app_handle().state::<AppRuntimeState>();
-                if !state.is_quitting.load(Ordering::Relaxed)
-                    && state.minimize_to_tray.load(Ordering::Relaxed)
-                {
-                    let _ = window.hide();
-                    api.prevent_close();
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.app_handle().state::<AppRuntimeState>();
+                    if !state.is_quitting.load(Ordering::Relaxed)
+                        && state.minimize_to_tray.load(Ordering::Relaxed)
+                    {
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
                 }
             }
         })
