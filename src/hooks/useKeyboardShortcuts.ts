@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   deleteSelectedPaths,
   performPaste,
+  setClipboardFiles,
   sortAndFilterEntries,
   transferToOtherPane,
 } from "../lib/fileActions";
@@ -151,8 +152,7 @@ export function useKeyboardShortcuts({
       if (e.ctrlKey && e.key.toLowerCase() === "c") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
-          void api.clipboardSetFiles(runtime.selectedPaths, false);
-          store.showToast(`Copied ${runtime.selectedPaths.length} item(s)`);
+          void setClipboardFiles(runtime.selectedPaths, false);
         }
         return;
       }
@@ -160,8 +160,7 @@ export function useKeyboardShortcuts({
       if (e.ctrlKey && e.key.toLowerCase() === "x") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
-          void api.clipboardSetFiles(runtime.selectedPaths, true);
-          store.showToast(`Cut ${runtime.selectedPaths.length} item(s)`);
+          void setClipboardFiles(runtime.selectedPaths, true);
         }
         return;
       }

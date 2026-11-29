@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary } from "../../i18n";
 import { ALL_COLUMNS, COLUMN_MAP } from "../../lib/columns";
 import { ALL_TOOLBAR_ACTIONS, TOOLBAR_ACTION_MAP } from "../../lib/toolbarActions";
 import { api } from "../../lib/tauri";
@@ -34,45 +34,6 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   onClose: () => void;
 }
-
-const SHORTCUT_GROUPS: Array<{
-  group: string;
-  items: Array<[string, string]>;
-}> = [
-  {
-    group: "Navigation & Layout",
-    items: [
-      ["Tab", "Switch focus between Left / Right pane"],
-      ["F3 / Ctrl+\\", "Toggle Single / Dual pane"],
-      ["Ctrl+T / Ctrl+W", "New tab / Close current tab"],
-      ["Ctrl+Tab", "Cycle tabs in active pane"],
-      ["Double-click blank area", "Navigate to parent folder"],
-      ["Backspace / Alt+Up", "Navigate to parent folder"],
-      ["Alt+Left / Alt+Right", "Back / Forward in history"],
-      ["Ctrl+L / Alt+D", "Edit address bar path"],
-      ["Ctrl+F", "Filter items in active folder"],
-    ],
-  },
-  {
-    group: "File Operations",
-    items: [
-      ["F2", "Rename selected file or folder"],
-      ["Ctrl+Shift+N", "Create new folder"],
-      ["F5 / F6", "Copy / Move selection to opposite pane"],
-      ["Ctrl+C / X / V", "Copy / Cut / Paste (Windows Clipboard sync)"],
-      ["Del / Shift+Del", "Move to Recycle Bin / Permanent delete"],
-      ["Shift + Right-click", "Open native Windows context menu"],
-    ],
-  },
-  {
-    group: "Preview & Window",
-    items: [
-      ["Space", "Quick preview selected file"],
-      ["Up / Down (in preview)", "Switch to previous / next file"],
-      ["Alt + E", "Global toggle show / hide window"],
-    ],
-  },
-];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -163,7 +124,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const applyShortcut = async () => {
     try {
       await setGlobalShortcut(hotkeyDraft);
-      showToast(`Global shortcut updated: ${hotkeyDraft || "Disabled"}`);
+      showToast(
+        formatMessage(t.toasts.shortcutUpdated, {
+          value: hotkeyDraft || t.toasts.shortcutDisabled,
+        })
+      );
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -478,7 +443,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           disabled={recentPaths.length === 0}
                           onClick={() => {
                             clearRecentPaths();
-                            showToast("Recent folders cleared");
+                            showToast(t.toasts.recentCleared);
                           }}
                           className="h-7 px-2.5 rounded-md text-[12px] bg-[var(--bg-hover)] hover:bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
                         >
@@ -996,7 +961,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {activeTab === "shortcuts" && (
               <div className="space-y-4">
-                {SHORTCUT_GROUPS.map((grp) => (
+                {t.shortcuts.groups.map((grp) => (
                   <div key={grp.group} className="space-y-1.5">
                     <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       {grp.group}

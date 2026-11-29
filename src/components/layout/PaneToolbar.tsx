@@ -19,9 +19,11 @@ import {
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import {
+  copyPathsToClipboard,
   deleteSelectedPaths,
   performPaste,
   refreshBothPanes,
+  setClipboardFiles,
   transferToOtherPane,
 } from "../../lib/fileActions";
 import { api } from "../../lib/tauri";
@@ -264,16 +266,10 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
           onRequestNewFile();
           break;
         case "cut":
-          if (runtime.selectedPaths.length > 0) {
-            await api.clipboardSetFiles(runtime.selectedPaths, true);
-            showToast(`Cut ${runtime.selectedPaths.length} item(s)`);
-          }
+          await setClipboardFiles(runtime.selectedPaths, true);
           break;
         case "copy":
-          if (runtime.selectedPaths.length > 0) {
-            await api.clipboardSetFiles(runtime.selectedPaths, false);
-            showToast(`Copied ${runtime.selectedPaths.length} item(s)`);
-          }
+          await setClipboardFiles(runtime.selectedPaths, false);
           break;
         case "paste":
           await performPaste(single?.isDir ? single.path : cwd);
@@ -305,8 +301,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
           break;
         case "copy-path": {
           const targets = runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
-          await api.clipboardCopyText(targets.join("\n"));
-          showToast("Path copied to clipboard");
+          await copyPathsToClipboard(targets);
           break;
         }
         case "open-terminal":

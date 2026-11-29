@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AppWindow,
   ClipboardCopy,
@@ -21,13 +21,21 @@ import {
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import {
+  copyPathsToClipboard,
   deleteSelectedPaths,
   performPaste,
   refreshBothPanes,
+  setClipboardFiles,
 } from "../../lib/fileActions";
 import { isPathPinned } from "../../lib/folderPrefs";
+import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
+import {
+  PopupMenuContainer,
+  PopupMenuDivider,
+  PopupMenuItem,
+} from "../common/PopupMenu";
 
 interface ContextMenuProps {
   onRequestNewFolder: () => void;
@@ -59,20 +67,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const availableTerminals = useAppStore((s) => s.availableTerminals);
   const showToast = useAppStore((s) => s.showToast);
 
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: 0, top: 0 });
   const [shiftHeld, setShiftHeld] = useState(false);
-
-  useLayoutEffect(() => {
-    if (!contextMenu || !menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
-    const maxX = window.innerWidth - rect.width - 8;
-    const maxY = window.innerHeight - rect.height - 8;
-    setPos({
-      left: Math.max(8, Math.min(contextMenu.x, maxX)),
-      top: Math.max(8, Math.min(contextMenu.y, maxY)),
-    });
-  }, [contextMenu]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -120,51 +115,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     void fn();
   };
 
-  const MenuItem: React.FC<{
-    icon: React.ReactNode;
-    label: string;
-    shortcut?: string;
-    danger?: boolean;
-    onClick: (e: React.MouseEvent) => void;
-  }> = ({ icon, label, shortcut, danger, onClick }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors ${
-        danger
-          ? "text-[var(--danger)] hover:bg-red-500/10"
-          : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-      }`}
-    >
-      <span className="flex items-center gap-2.5 min-w-0">
-        <span
-          className={`w-4 h-4 flex items-center justify-center shrink-0 ${
-            danger ? "text-[var(--danger)]" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          {icon}
-        </span>
-        <span className="truncate">{label}</span>
-      </span>
-      {shortcut && (
-        <span className="text-[11px] text-[var(--text-muted)] shrink-0">{shortcut}</span>
-      )}
-    </button>
-  );
-
-  const Divider = () => <div className="my-1 h-px bg-[var(--border-subtle)]" />;
-
   return (
-    <div
-      ref={menuRef}
-      style={{ left: pos.left, top: pos.top }}
-      onMouseDown={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-[238px] p-1 rounded-[9px] bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] select-none"
-    >
+    <PopupMenuContainer x={contextMenu.x} y={contextMenu.y}>
       {!isBlankArea && single && (
         <>
-          <MenuItem
+          <PopupMenuItem
             icon={<FolderOpen className="w-3.5 h-3.5" />}
             label={t.contextMenu.open}
             shortcut="Enter"
@@ -180,7 +135,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           />
           {!single.isDir && (
             <>
-              <MenuItem
+              <PopupMenuItem
                 icon={<AppWindow className="w-3.5 h-3.5" />}
                 label={t.contextMenu.openWith}
                 onClick={() =>
@@ -191,7 +146,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   })
                 }
               />
-              <MenuItem
+              <PopupMenuItem
                 icon={<Eye className="w-3.5 h-3.5" />}
                 label={t.contextMenu.quickPreview}
                 shortcut="Space"
@@ -203,7 +158,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           )}
           {single.isDir && (
             <>
-              <MenuItem
+              <PopupMenuItem
                 icon={<Columns2 className="w-3.5 h-3.5" />}
                 label={t.contextMenu.openOtherPane}
                 onClick={() =>
@@ -214,45 +169,35 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   })
                 }
               />
-              <MenuItem
+              <PopupMenuItem
                 icon={<SquareArrowOutUpRight className="w-3.5 h-3.5" />}
                 label={t.contextMenu.openNewTab}
                 onClick={() => closeAndRun(() => openNewTab(paneId, single.path, true))}
               />
             </>
           )}
-          <Divider />
+          <PopupMenuDivider />
         </>
       )}
 
       {!isBlankArea && entries.length > 0 && (
         <>
-          <MenuItem
+          <PopupMenuItem
             icon={<Scissors className="w-3.5 h-3.5" />}
             label={t.contextMenu.cut}
             shortcut="Ctrl+X"
-            onClick={() =>
-              closeAndRun(async () => {
-                await api.clipboardSetFiles(paths, true);
-                showToast(`Cut ${paths.length} item(s)`);
-              })
-            }
+            onClick={() => closeAndRun(() => setClipboardFiles(paths, true))}
           />
-          <MenuItem
+          <PopupMenuItem
             icon={<Copy className="w-3.5 h-3.5" />}
             label={t.contextMenu.copy}
             shortcut="Ctrl+C"
-            onClick={() =>
-              closeAndRun(async () => {
-                await api.clipboardSetFiles(paths, false);
-                showToast(`Copied ${paths.length} item(s)`);
-              })
-            }
+            onClick={() => closeAndRun(() => setClipboardFiles(paths, false))}
           />
         </>
       )}
 
-      <MenuItem
+      <PopupMenuItem
         icon={<ClipboardPaste className="w-3.5 h-3.5" />}
         label={t.contextMenu.paste}
         shortcut="Ctrl+V"
@@ -264,20 +209,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         }
       />
 
-      <MenuItem
+      <PopupMenuItem
         icon={<ClipboardCopy className="w-3.5 h-3.5" />}
         label={t.contextMenu.copyPath}
-        onClick={() =>
-          closeAndRun(async () => {
-            await api.clipboardCopyText(targetPaths.join("\n"));
-            showToast("Path copied to clipboard");
-          })
-        }
+        onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
       />
 
-      <Divider />
+      <PopupMenuDivider />
 
-      <MenuItem
+      <PopupMenuItem
         icon={<Terminal className="w-3.5 h-3.5" />}
         label={openTerminalLabel}
         onClick={() =>
@@ -291,7 +231,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       />
 
       {single?.isDir && (
-        <MenuItem
+        <PopupMenuItem
           icon={isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
           label={isPinned ? t.contextMenu.unpinFromSidebar : t.contextMenu.pinToSidebar}
           onClick={() =>
@@ -305,14 +245,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {isBlankArea && (
         <>
-          <Divider />
-          <MenuItem
+          <PopupMenuDivider />
+          <PopupMenuItem
             icon={<FolderPlus className="w-3.5 h-3.5" />}
             label={t.contextMenu.newFolder}
             shortcut="Ctrl+Shift+N"
             onClick={() => closeAndRun(onRequestNewFolder)}
           />
-          <MenuItem
+          <PopupMenuItem
             icon={<FilePlus className="w-3.5 h-3.5" />}
             label={t.contextMenu.newFile}
             onClick={() => closeAndRun(onRequestNewFile)}
@@ -322,9 +262,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {!isBlankArea && entries.length > 0 && (
         <>
-          <Divider />
+          <PopupMenuDivider />
           {single && (
-            <MenuItem
+            <PopupMenuItem
               icon={<Edit3 className="w-3.5 h-3.5" />}
               label={t.contextMenu.rename}
               shortcut="F2"
@@ -333,7 +273,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               }
             />
           )}
-          <MenuItem
+          <PopupMenuItem
             icon={<Trash2 className="w-3.5 h-3.5" />}
             label={shiftHeld ? t.contextMenu.deletePermanent : t.contextMenu.delete}
             shortcut={shiftHeld ? "Shift+Del" : "Del"}
@@ -350,9 +290,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
-      <Divider />
+      <PopupMenuDivider />
 
-      <MenuItem
+      <PopupMenuItem
         icon={<Info className="w-3.5 h-3.5" />}
         label={t.contextMenu.properties}
         onClick={() =>
@@ -362,25 +302,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         }
       />
 
-      <MenuItem
+      <PopupMenuItem
         icon={<MoreHorizontal className="w-3.5 h-3.5" />}
         label={t.contextMenu.showMoreOptions}
         shortcut="Shift+RClick"
         onClick={() => {
-          const sx = Math.round(
-            (contextMenu.x + window.screenX) * window.devicePixelRatio
-          );
-          const sy = Math.round(
-            (contextMenu.y + window.screenY) * window.devicePixelRatio
-          );
+          const cx = contextMenu.x;
+          const cy = contextMenu.y;
           closeAndRun(() =>
-            api
-              .showNativeContextMenu(targetPaths, sx, sy)
-              .then(refreshBothPanes)
-              .catch((e) => showToast(String(e), "error"))
+            openNativeMenuFromClient(targetPaths, cx, cy, refreshBothPanes)
           );
         }}
       />
-    </div>
+    </PopupMenuContainer>
   );
 };

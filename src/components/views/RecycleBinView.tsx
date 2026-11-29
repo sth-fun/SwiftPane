@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw, Trash2, RefreshCw } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary } from "../../i18n";
 import { formatBytes, formatDateTime, iconUrl } from "../../lib/format";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
@@ -14,11 +14,37 @@ export const RecycleBinView: React.FC = () => {
 
   const [items, setItems] = useState<RecycleBinEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [spinning, setSpinning] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmEmptyOpen, setConfirmEmptyOpen] = useState(false);
+  const spinDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async () => {
+  const clearSpinTimers = useCallback(() => {
+    if (spinDelayRef.current !== null) {
+      clearTimeout(spinDelayRef.current);
+      spinDelayRef.current = null;
+    }
+    if (spinHoldRef.current !== null) {
+      clearTimeout(spinHoldRef.current);
+      spinHoldRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearSpinTimers, [clearSpinTimers]);
+
+  const load = useCallback(async (manual = false) => {
+    clearSpinTimers();
     setLoading(true);
+    const startedAt = performance.now();
+    if (manual) {
+      setSpinning(true);
+    } else {
+      spinDelayRef.current = setTimeout(() => {
+        spinDelayRef.current = null;
+        setSpinning(true);
+      }, 150);
+    }
     try {
       const list = await api.listRecycleBin();
       setItems(list);
@@ -26,9 +52,26 @@ export const RecycleBinView: React.FC = () => {
     } catch (e) {
       showToast(String(e), "error");
     } finally {
+      if (spinDelayRef.current !== null) {
+        clearTimeout(spinDelayRef.current);
+        spinDelayRef.current = null;
+      }
       setLoading(false);
+      if (manual) {
+        const remaining = Math.max(0, 350 - (performance.now() - startedAt));
+        if (remaining > 0) {
+          spinHoldRef.current = setTimeout(() => {
+            spinHoldRef.current = null;
+            setSpinning(false);
+          }, remaining);
+        } else {
+          setSpinning(false);
+        }
+      } else {
+        setSpinning(false);
+      }
     }
-  }, [showToast]);
+  }, [clearSpinTimers, showToast]);
 
   useEffect(() => {
     void load();
@@ -49,7 +92,7 @@ export const RecycleBinView: React.FC = () => {
     try {
       await api.restoreRecycleItems(picked);
       useAppStore.getState().notifyFsChanged(null);
-      showToast(`Restored ${picked.length} item(s)`);
+      showToast(formatMessage(t.toasts.restoredItems, { count: picked.length }));
       await load();
     } catch (e) {
       showToast(String(e), "error");
@@ -60,7 +103,7 @@ export const RecycleBinView: React.FC = () => {
     setConfirmEmptyOpen(false);
     try {
       await api.emptyRecycleBin();
-      showToast("Recycle Bin emptied");
+      showToast(t.toasts.recycleEmptied);
       await load();
     } catch (e) {
       showToast(String(e), "error");
@@ -102,10 +145,10 @@ export const RecycleBinView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load(true)}
             className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${spinning ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>

@@ -202,6 +202,17 @@ fn list_logical_drive_paths() -> Vec<String> {
     raw_paths
 }
 
+pub fn list_local_drive_paths() -> Vec<String> {
+    list_logical_drive_paths()
+        .into_iter()
+        .filter(|drive_path| {
+            let wide = to_wide(drive_path);
+            let dtype = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
+            dtype == DRIVE_FIXED || dtype == DRIVE_REMOVABLE
+        })
+        .collect()
+}
+
 pub fn get_drives_sync() -> Vec<DriveInfo> {
     let sys_drive = std::env::var("SystemDrive")
         .unwrap_or_else(|_| "C:".to_string())

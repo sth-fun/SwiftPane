@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Pane } from "./components/layout/Pane";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -6,8 +6,17 @@ import { TitleBar } from "./components/layout/TitleBar";
 import { ConfirmDialog } from "./components/overlays/ConfirmDialog";
 import { ContextMenu } from "./components/overlays/ContextMenu";
 import { InputDialog } from "./components/overlays/InputDialog";
-import { QuickPreview } from "./components/overlays/QuickPreview";
-import { SettingsModal } from "./components/overlays/SettingsModal";
+
+const QuickPreview = lazy(() =>
+  import("./components/overlays/QuickPreview").then((m) => ({
+    default: m.QuickPreview,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/overlays/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  }))
+);
 import { useFileDrag } from "./hooks/useFileDrag";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { getDictionary } from "./i18n";
@@ -28,6 +37,7 @@ export function App() {
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
   const loadSystemSidebar = useAppStore((s) => s.loadSystemSidebar);
+  const previewTarget = useAppStore((s) => s.previewTarget);
   const dragState = useAppStore((s) => s.dragState);
   const toastMessage = useAppStore((s) => s.toastMessage);
 
@@ -259,13 +269,21 @@ export function App() {
         onRequestPermanentDelete={onRequestPermanentDelete}
       />
 
-      <QuickPreview onStepEntry={stepPreviewEntry} />
+      {previewTarget && (
+        <Suspense fallback={null}>
+          <QuickPreview onStepEntry={stepPreviewEntry} />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        open={settingsTab !== null}
-        initialTab={settingsTab ?? "general"}
-        onClose={() => setSettingsTab(null)}
-      />
+      {settingsTab !== null && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open
+            initialTab={settingsTab}
+            onClose={() => setSettingsTab(null)}
+          />
+        </Suspense>
+      )}
 
       <InputDialog
         open={newItemDialog !== null}

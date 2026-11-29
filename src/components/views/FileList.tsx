@@ -20,6 +20,7 @@ import {
   iconUrl,
 } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
+import { openNativeMenuFromEvent } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId, SortField } from "../../types";
@@ -669,16 +670,11 @@ export const FileList: React.FC<FileListProps> = ({
     }
 
     if (e.shiftKey) {
-      const sx = Math.round(e.screenX * window.devicePixelRatio);
-      const sy = Math.round(e.screenY * window.devicePixelRatio);
-      void api
-        .showNativeContextMenu(
-          activeSel.map((x) => x.path),
-          sx,
-          sy
-        )
-        .then(() => refreshPane(paneId))
-        .catch((err) => showToast(String(err), "error"));
+      openNativeMenuFromEvent(
+        activeSel.map((x) => x.path),
+        e,
+        () => refreshPane(paneId)
+      );
       return;
     }
 
@@ -696,12 +692,7 @@ export const FileList: React.FC<FileListProps> = ({
     e.preventDefault();
     setActivePane(paneId);
     if (e.shiftKey) {
-      const sx = Math.round(e.screenX * window.devicePixelRatio);
-      const sy = Math.round(e.screenY * window.devicePixelRatio);
-      void api
-        .showNativeContextMenu([cwd], sx, sy)
-        .then(() => refreshPane(paneId))
-        .catch((err) => showToast(String(err), "error"));
+      openNativeMenuFromEvent([cwd], e, () => refreshPane(paneId));
       return;
     }
     setContextMenu({

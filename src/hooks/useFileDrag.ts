@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
+import { formatMessage, getDictionary } from "../i18n";
 import { isSameDrive, refreshBothPanes } from "../lib/fileActions";
 import { getParentPath, getTabTitle } from "../lib/format";
 import { api } from "../lib/tauri";
@@ -72,8 +73,11 @@ export function useFileDrag() {
               added++;
             }
           }
+          const t = getDictionary(store.locale);
           store.showToast(
-            added > 0 ? `Pinned ${added} item(s)` : "Already pinned"
+            added > 0
+              ? formatMessage(t.toasts.pinnedItems, { count: added })
+              : t.toasts.alreadyPinned
           );
           return;
         }
@@ -225,8 +229,11 @@ export function useFileDrag() {
             added++;
           }
         }
+        const t = getDictionary(store.locale);
         store.showToast(
-          added > 0 ? `Pinned ${added} item(s)` : "Already pinned"
+          added > 0
+            ? formatMessage(t.toasts.pinnedItems, { count: added })
+            : t.toasts.alreadyPinned
         );
         return;
       }

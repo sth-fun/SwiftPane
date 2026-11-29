@@ -1,3 +1,4 @@
+import { formatMessage, getDictionary } from "../i18n";
 import { formatAttributes } from "./format";
 import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
@@ -129,6 +130,37 @@ export async function performPaste(destDir: string): Promise<void> {
   }
 }
 
+export async function setClipboardFiles(
+  paths: string[],
+  isCut: boolean
+): Promise<void> {
+  if (paths.length === 0) return;
+  const store = useAppStore.getState();
+  const t = getDictionary(store.locale);
+  try {
+    await api.clipboardSetFiles(paths, isCut);
+    store.showToast(
+      formatMessage(isCut ? t.toasts.cutItems : t.toasts.copiedItems, {
+        count: paths.length,
+      })
+    );
+  } catch (err) {
+    store.showToast(String(err), "error");
+  }
+}
+
+export async function copyPathsToClipboard(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const store = useAppStore.getState();
+  const t = getDictionary(store.locale);
+  try {
+    await api.clipboardCopyText(paths.join("\n"));
+    store.showToast(t.toasts.pathCopied);
+  } catch (err) {
+    store.showToast(String(err), "error");
+  }
+}
+
 export async function transferToOtherPane(
   sourcePane: PaneId,
   mode: "copy" | "move"
@@ -145,7 +177,8 @@ export async function transferToOtherPane(
     targetTab.path === VIRTUAL_HOME ||
     targetTab.path === VIRTUAL_RECYCLE_BIN
   ) {
-    store.showToast("Open a destination folder in the other pane first", "error");
+    const t = getDictionary(store.locale);
+    store.showToast(t.toasts.openDestOtherPane, "error");
     return;
   }
 

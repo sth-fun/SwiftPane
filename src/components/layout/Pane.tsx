@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,7 +30,12 @@ import {
 } from "../icons/FluentIcons";
 import { PaneToolbar } from "./PaneToolbar";
 import { HomeView } from "../views/HomeView";
-import { RecycleBinView } from "../views/RecycleBinView";
+
+const RecycleBinView = lazy(() =>
+  import("../views/RecycleBinView").then((m) => ({
+    default: m.RecycleBinView,
+  }))
+);
 
 interface PaneProps {
   paneId: PaneId;
@@ -438,7 +443,9 @@ export const Pane: React.FC<PaneProps> = ({
       {currentTab.path === VIRTUAL_HOME ? (
         <HomeView paneId={paneId} />
       ) : currentTab.path === VIRTUAL_RECYCLE_BIN ? (
-        <RecycleBinView />
+        <Suspense fallback={null}>
+          <RecycleBinView />
+        </Suspense>
       ) : (
         <FileList
           paneId={paneId}

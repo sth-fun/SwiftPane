@@ -1,4 +1,4 @@
-use crate::drives::get_drives_sync;
+use crate::drives::list_local_drive_paths;
 use crate::models::RecycleBinEntry;
 use crate::win_util::{
     create_shell_item, filetime_i64_to_unix_ms, run_sta, to_wide, utf16_bytes_to_string,
@@ -68,11 +68,8 @@ fn parse_recycle_metadata(i_path: &Path) -> Option<RecycleBinEntry> {
 pub async fn list_recycle_bin() -> Result<Vec<RecycleBinEntry>, String> {
     tokio::task::spawn_blocking(|| {
         let mut items = Vec::new();
-        for drive in get_drives_sync() {
-            if drive.drive_type != "fixed" && drive.drive_type != "removable" {
-                continue;
-            }
-            let bin_root = Path::new(&drive.path).join("$Recycle.Bin");
+        for drive_path in list_local_drive_paths() {
+            let bin_root = Path::new(&drive_path).join("$Recycle.Bin");
             if let Ok(sid_dirs) = std::fs::read_dir(&bin_root) {
                 for sid_entry in sid_dirs.flatten() {
                     let sid_path = sid_entry.path();
@@ -161,9 +158,9 @@ pub async fn empty_recycle_bin() -> Result<(), String> {
                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
             );
             if let Err(err) = hr {
-                let remaining: usize = get_drives_sync()
+                let remaining: usize = list_local_drive_paths()
                     .into_iter()
-                    .filter_map(|drive| std::fs::read_dir(Path::new(&drive.path).join("$Recycle.Bin")).ok())
+                    .filter_map(|drive_path| std::fs::read_dir(Path::new(&drive_path).join("$Recycle.Bin")).ok())
                     .flatten()
                     .flatten()
                     .filter_map(|sid| std::fs::read_dir(sid.path()).ok())

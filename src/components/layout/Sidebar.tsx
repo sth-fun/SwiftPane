@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpFromLine,
   ChevronDown,
@@ -16,11 +16,18 @@ import {
   Unplug,
   X,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary } from "../../i18n";
+import { copyPathsToClipboard } from "../../lib/fileActions";
 import { findKnownFolderByPath, isPathPinned, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
+import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
+import {
+  PopupMenuContainer,
+  PopupMenuDivider,
+  PopupMenuItem,
+} from "../common/PopupMenu";
 import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
@@ -317,17 +324,6 @@ export const Sidebar: React.FC = () => {
     source: "pin" | "drive" | "network" | "wsl" | "recent" | "sidebar";
     driveType?: string;
   } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [menuPos, setMenuPos] = useState({ left: 0, top: 0 });
-
-  useLayoutEffect(() => {
-    if (!pinContextMenu || !menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
-    setMenuPos({
-      left: Math.max(8, Math.min(pinContextMenu.x, window.innerWidth - rect.width - 8)),
-      top: Math.max(8, Math.min(pinContextMenu.y, window.innerHeight - rect.height - 8)),
-    });
-  }, [pinContextMenu]);
 
   useEffect(() => {
     if (!pinContextMenu) return;
@@ -364,13 +360,14 @@ export const Sidebar: React.FC = () => {
     notifyFsChanged(targetPath ?? null);
   };
 
-  const openNativeMenu = (targetPath: string, clientX: number, clientY: number) => {
-    const sx = Math.round((clientX + window.screenX) * window.devicePixelRatio);
-    const sy = Math.round((clientY + window.screenY) * window.devicePixelRatio);
-    void api
-      .showNativeContextMenu([targetPath], sx, sy)
-      .then(() => refreshSidebarData(targetPath))
-      .catch((e) => showToast(String(e), "error"));
+  const openSidebarNativeMenu = (
+    targetPath: string,
+    clientX: number,
+    clientY: number
+  ) => {
+    openNativeMenuFromClient([targetPath], clientX, clientY, () =>
+      refreshSidebarData(targetPath)
+    );
   };
 
   const openSidebarContextMenu = (
@@ -385,7 +382,7 @@ export const Sidebar: React.FC = () => {
     e.stopPropagation();
     if (e.shiftKey && payload.path) {
       setPinContextMenu(null);
-      openNativeMenu(payload.path, e.clientX, e.clientY);
+      openSidebarNativeMenu(payload.path, e.clientX, e.clientY);
       return;
     }
     setPinContextMenu({
@@ -720,204 +717,174 @@ export const Sidebar: React.FC = () => {
           ? `${t.contextMenu.openTerminalIn} ${activeTerminalLabel}`
           : t.contextMenu.openTerminal;
 
-        const MenuItem = ({
-          icon,
-          label,
-          shortcut,
-          danger = false,
-          onClick,
-        }: {
-          icon: React.ReactNode;
-          label: string;
-          shortcut?: string;
-          danger?: boolean;
-          onClick: () => void | Promise<void>;
-        }) => (
-          <button
-            type="button"
-            onClick={() => {
-              setPinContextMenu(null);
-              void onClick();
-            }}
-            className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors ${
-              danger
-                ? "text-[var(--danger)] hover:bg-red-500/10"
-                : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`w-4 h-4 flex items-center justify-center shrink-0 ${
-                  danger ? "text-[var(--danger)]" : "text-[var(--text-secondary)]"
-                }`}
-              >
-                {icon}
-              </span>
-              <span className="truncate">{label}</span>
-            </span>
-            {shortcut && (
-              <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                {shortcut}
-              </span>
-            )}
-          </button>
-        );
-
-        const Divider = () => (
-          <div className="my-1 h-px bg-[var(--border-subtle)]" />
-        );
+        const closeAndRun = (fn: () => void | Promise<void>) => {
+          setPinContextMenu(null);
+          void fn();
+        };
 
         return (
-          <div
-            ref={menuRef}
-            style={{ left: menuPos.left, top: menuPos.top }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`fixed z-50 ${
-              menuPath ? "w-[238px]" : "w-[180px]"
-            } p-1 flex flex-col rounded-[9px] bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] select-none`}
+          <PopupMenuContainer
+            x={pinContextMenu.x}
+            y={pinContextMenu.y}
+            widthClass={menuPath ? "w-[238px]" : "w-[180px]"}
           >
             {menuPath ? (
               <>
-                <MenuItem
+                <PopupMenuItem
                   icon={<Columns2 className="w-3.5 h-3.5" />}
                   label={t.sidebar.openOtherPane}
-                  onClick={() => {
-                    const other = activePane === "left" ? "right" : "left";
-                    useAppStore.getState().setIsDualPane(true);
-                    void navigatePane(other, menuPath, true);
-                  }}
+                  onClick={() =>
+                    closeAndRun(() => {
+                      const other = activePane === "left" ? "right" : "left";
+                      useAppStore.getState().setIsDualPane(true);
+                      void navigatePane(other, menuPath, true);
+                    })
+                  }
                 />
-                <MenuItem
+                <PopupMenuItem
                   icon={<SquareArrowOutUpRight className="w-3.5 h-3.5" />}
                   label={t.sidebar.openNewTab}
-                  onClick={() => openInNewTabActive(menuPath)}
+                  onClick={() => closeAndRun(() => openInNewTabActive(menuPath))}
                 />
 
-                <Divider />
+                <PopupMenuDivider />
 
-                <MenuItem
+                <PopupMenuItem
                   icon={<ClipboardCopy className="w-3.5 h-3.5" />}
                   label={t.contextMenu.copyPath}
-                  onClick={async () => {
-                    await api.clipboardCopyText(menuPath);
-                    showToast("Path copied to clipboard");
-                  }}
+                  onClick={() => closeAndRun(() => copyPathsToClipboard([menuPath]))}
                 />
-                <MenuItem
+                <PopupMenuItem
                   icon={<Terminal className="w-3.5 h-3.5" />}
                   label={openTerminalLabel}
                   onClick={() =>
-                    api
-                      .openInTerminal(menuPath, defaultTerminal)
-                      .catch((e) => showToast(String(e), "error"))
+                    closeAndRun(() =>
+                      api
+                        .openInTerminal(menuPath, defaultTerminal)
+                        .catch((e) => showToast(String(e), "error"))
+                    )
                   }
                 />
 
-                <Divider />
+                <PopupMenuDivider />
 
                 {canEject && (
-                  <MenuItem
+                  <PopupMenuItem
                     icon={<ArrowUpFromLine className="w-3.5 h-3.5" />}
                     label={t.sidebar.eject}
-                    onClick={async () => {
-                      try {
-                        await leaveDriveIfActive(menuPath);
-                        await api.ejectDrive(menuPath);
-                        void refreshDrives();
-                        showToast(`Ejected ${menuPath.slice(0, 2).toUpperCase()}`);
-                      } catch (err) {
-                        showToast(String(err), "error");
-                      }
-                    }}
+                    onClick={() =>
+                      closeAndRun(async () => {
+                        try {
+                          await leaveDriveIfActive(menuPath);
+                          await api.ejectDrive(menuPath);
+                          void refreshDrives();
+                          showToast(
+                            formatMessage(t.toasts.ejectedDrive, {
+                              drive: menuPath.slice(0, 2).toUpperCase(),
+                            })
+                          );
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      })
+                    }
                   />
                 )}
                 {canDisconnect && (
-                  <MenuItem
+                  <PopupMenuItem
                     icon={<Unplug className="w-3.5 h-3.5" />}
                     label={t.sidebar.disconnect}
                     danger
-                    onClick={async () => {
-                      try {
-                        await leaveDriveIfActive(menuPath);
-                        await api.disconnectNetworkDrive(menuPath);
-                        void refreshDrives();
-                        showToast(
-                          `Disconnected ${menuPath.slice(0, 2).toUpperCase()}`
-                        );
-                      } catch (err) {
-                        showToast(String(err), "error");
-                      }
-                    }}
+                    onClick={() =>
+                      closeAndRun(async () => {
+                        try {
+                          await leaveDriveIfActive(menuPath);
+                          await api.disconnectNetworkDrive(menuPath);
+                          void refreshDrives();
+                          showToast(
+                            formatMessage(t.toasts.disconnectedDrive, {
+                              drive: menuPath.slice(0, 2).toUpperCase(),
+                            })
+                          );
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      })
+                    }
                   />
                 )}
                 {canPin && (
-                  <MenuItem
+                  <PopupMenuItem
                     icon={<Pin className="w-3.5 h-3.5" />}
                     label={t.sidebar.pinFolder}
-                    onClick={() => {
-                      pinFolder(getTabTitle(menuPath), menuPath);
-                    }}
+                    onClick={() =>
+                      closeAndRun(() => {
+                        pinFolder(getTabTitle(menuPath), menuPath);
+                      })
+                    }
                   />
                 )}
                 {menuIsPinned && (
-                  <MenuItem
+                  <PopupMenuItem
                     icon={<PinOff className="w-3.5 h-3.5" />}
                     label={t.sidebar.unpin}
                     danger
-                    onClick={() => unpinFolder(menuPath)}
+                    onClick={() => closeAndRun(() => unpinFolder(menuPath))}
                   />
                 )}
                 {pinContextMenu.source === "recent" && (
                   <>
-                    <MenuItem
+                    <PopupMenuItem
                       icon={<X className="w-3.5 h-3.5" />}
                       label={t.sidebar.removeRecent}
-                      onClick={() => removeRecentPath(menuPath)}
+                      onClick={() => closeAndRun(() => removeRecentPath(menuPath))}
                     />
-                    <MenuItem
+                    <PopupMenuItem
                       icon={<Trash2 className="w-3.5 h-3.5" />}
                       label={t.sidebar.clearRecent}
                       danger
-                      onClick={() => clearRecentPaths()}
+                      onClick={() => closeAndRun(() => clearRecentPaths())}
                     />
                   </>
                 )}
-                <MenuItem
+                <PopupMenuItem
                   icon={<RefreshCw className="w-3.5 h-3.5" />}
                   label={t.sidebar.refresh}
-                  onClick={() => refreshSidebarData(menuPath)}
+                  onClick={() => closeAndRun(() => refreshSidebarData(menuPath))}
                 />
 
-                <Divider />
+                <PopupMenuDivider />
 
-                <MenuItem
+                <PopupMenuItem
                   icon={<Info className="w-3.5 h-3.5" />}
                   label={t.contextMenu.properties}
                   onClick={() =>
-                    api
-                      .showProperties(menuPath)
-                      .catch((e) => showToast(String(e), "error"))
+                    closeAndRun(() =>
+                      api
+                        .showProperties(menuPath)
+                        .catch((e) => showToast(String(e), "error"))
+                    )
                   }
                 />
-                <MenuItem
+                <PopupMenuItem
                   icon={<MoreHorizontal className="w-3.5 h-3.5" />}
                   label={t.contextMenu.showMoreOptions}
                   shortcut="Shift+RClick"
-                  onClick={() =>
-                    openNativeMenu(menuPath, pinContextMenu.x, pinContextMenu.y)
-                  }
+                  onClick={() => {
+                    const cx = pinContextMenu.x;
+                    const cy = pinContextMenu.y;
+                    closeAndRun(() => openSidebarNativeMenu(menuPath, cx, cy));
+                  }}
                 />
               </>
             ) : (
-              <MenuItem
+              <PopupMenuItem
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
                 label={t.sidebar.refresh}
-                onClick={() => refreshSidebarData(null)}
+                onClick={() => closeAndRun(() => refreshSidebarData(null))}
               />
             )}
-          </div>
+          </PopupMenuContainer>
         );
       })()}
     </aside>

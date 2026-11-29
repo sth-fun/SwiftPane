@@ -275,6 +275,58 @@ export const en = {
     cannotOpen: "Cannot open folder",
     retry: "Retry",
   },
+  toasts: {
+    cutItems: "Cut {count} item(s)",
+    copiedItems: "Copied {count} item(s)",
+    pathCopied: "Path copied to clipboard",
+    pinnedItems: "Pinned {count} item(s)",
+    alreadyPinned: "Already pinned",
+    recentCleared: "Recent folders cleared",
+    restoredItems: "Restored {count} item(s)",
+    recycleEmptied: "Recycle Bin emptied",
+    ejectedDrive: "Ejected {drive}",
+    disconnectedDrive: "Disconnected {drive}",
+    shortcutUpdated: "Global shortcut updated: {value}",
+    shortcutDisabled: "Disabled",
+    openDestOtherPane: "Open a destination folder in the other pane first",
+  },
+  shortcuts: {
+    groups: [
+      {
+        group: "Navigation & Layout",
+        items: [
+          ["Tab", "Switch focus between Left / Right pane"],
+          ["F3 / Ctrl+\\", "Toggle Single / Dual pane"],
+          ["Ctrl+T / Ctrl+W", "New tab / Close current tab"],
+          ["Ctrl+Tab", "Cycle tabs in active pane"],
+          ["Double-click blank area", "Navigate to parent folder"],
+          ["Backspace / Alt+Up", "Navigate to parent folder"],
+          ["Alt+Left / Alt+Right", "Back / Forward in history"],
+          ["Ctrl+L / Alt+D", "Edit address bar path"],
+          ["Ctrl+F", "Filter items in active folder"],
+        ],
+      },
+      {
+        group: "File Operations",
+        items: [
+          ["F2", "Rename selected file or folder"],
+          ["Ctrl+Shift+N", "Create new folder"],
+          ["F5 / F6", "Copy / Move selection to opposite pane"],
+          ["Ctrl+C / X / V", "Copy / Cut / Paste (Windows Clipboard sync)"],
+          ["Del / Shift+Del", "Move to Recycle Bin / Permanent delete"],
+          ["Shift + Right-click", "Open native Windows context menu"],
+        ],
+      },
+      {
+        group: "Preview & Window",
+        items: [
+          ["Space", "Quick preview selected file"],
+          ["Up / Down (in preview)", "Switch to previous / next file"],
+          ["Alt + E", "Global toggle show / hide window"],
+        ],
+      },
+    ],
+  },
 } as const;
 
 export type Translations = typeof en;
