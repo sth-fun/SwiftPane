@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Questions & Ideas (Discussions)"
+    url: "https://github.com/sth-fun/SwiftPane/discussions"
+    about: Ask usage questions, share feedback, or brainstorm general ideas before opening an issue.

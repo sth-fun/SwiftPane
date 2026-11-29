@@ -1,0 +1,76 @@
+name: Bug Report
+description: Report a crash, freeze, UI glitch, or incorrect file explorer behavior in SwiftPane.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please open **Settings → About** in SwiftPane to copy your exact version and build number.
+  - type: input
+    id: version
+    attributes:
+      label: SwiftPane Version & Build
+      description: Found under Settings → About (e.g. v0.1.0 (build 60)).
+      placeholder: "e.g. v0.1.0 (build 60)"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Windows Version
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      options:
+        - amd64 (x64)
+        - arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - File List & Navigation
+        - Sidebar / Drives / Network / WSL
+        - Recycle Bin
+        - Context Menu
+        - Quick Preview
+        - Drag & Drop / Clipboard
+        - Shortcuts / Settings / Tray
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reliably reproduce the issue.
+      placeholder: |
+        1. Open SwiftPane and navigate to ...
+        2. Click / press ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots & Environment Context
+      description: Optional screenshots, screen scaling/DPI, or path type (e.g. local NTFS, SMB share, OneDrive/cloud placeholder, or WSL).
+    validations:
+      required: false
