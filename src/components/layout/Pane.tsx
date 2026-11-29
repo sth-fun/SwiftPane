@@ -99,7 +99,9 @@ export const Pane: React.FC<PaneProps> = ({
   const [refreshPulse, setRefreshPulse] = useState(false);
   const [refreshSpinKey, setRefreshSpinKey] = useState(0);
   const refreshPulseTimerRef = useRef<number | null>(null);
-  const lastRefreshSignalRef = useRef(0);
+  const lastRefreshSignalRef = useRef(refreshSignal);
+  const lastFocusAddressSignalRef = useRef(focusAddressSignal);
+  const lastFocusFilterSignalRef = useRef(focusFilterSignal);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
 
@@ -144,20 +146,26 @@ export const Pane: React.FC<PaneProps> = ({
   }, [currentTab.path]);
 
   useEffect(() => {
-    if (focusAddressSignal > 0 && isFocused) {
-      setPathDraft(currentTab.path);
-      setEditingPath(true);
-      window.setTimeout(() => {
-        addressInputRef.current?.focus();
-        addressInputRef.current?.select();
-      }, 15);
+    if (focusAddressSignal > lastFocusAddressSignalRef.current) {
+      lastFocusAddressSignalRef.current = focusAddressSignal;
+      if (isFocused) {
+        setPathDraft(currentTab.path);
+        setEditingPath(true);
+        window.setTimeout(() => {
+          addressInputRef.current?.focus();
+          addressInputRef.current?.select();
+        }, 15);
+      }
     }
   }, [focusAddressSignal, isFocused, currentTab.path]);
 
   useEffect(() => {
-    if (focusFilterSignal > 0 && isFocused && !isVirtual) {
-      filterInputRef.current?.focus();
-      filterInputRef.current?.select();
+    if (focusFilterSignal > lastFocusFilterSignalRef.current) {
+      lastFocusFilterSignalRef.current = focusFilterSignal;
+      if (isFocused && !isVirtual) {
+        filterInputRef.current?.focus();
+        filterInputRef.current?.select();
+      }
     }
   }, [focusFilterSignal, isFocused, isVirtual]);
 
