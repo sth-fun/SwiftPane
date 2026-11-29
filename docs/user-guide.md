@@ -43,7 +43,7 @@ This guide covers daily usage, workspace features, Windows integration, and keyb
 - Drop files from Windows Explorer/Desktop into SwiftPane, or drag items out of SwiftPane to external Windows apps via native OLE drag (`tauri-plugin-drag`).
 
 ### Crash-Isolated Context Menu
-- **Regular Right-Click**: Opens SwiftPane's instant, self-drawn Windows 11 Fluent context menu — zero latency and immune to buggy third-party shell extensions.
+- **Regular Right-Click**: Opens SwiftPane's instant, self-drawn Fluent context menu — zero latency and immune to buggy third-party shell extensions.
 - **`Shift + Right-Click`** (or selecting **Show more options (System)**): Launches the full Windows Shell `IContextMenu2/3` popup on an isolated STA thread when you need third-party shell verbs.
 
 ### Native Recycle Bin & Terminal Launcher

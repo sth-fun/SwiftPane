@@ -1,7 +1,7 @@
 export const en = {
   app: {
     name: "SwiftPane",
-    tagline: "Fast Dual-Pane File Explorer",
+    tagline: "Fast, native, open-source file explorer for Windows 10 & 11",
   },
   titlebar: {
     singlePane: "Single Pane",
@@ -186,9 +186,9 @@ export const en = {
     columnsTitle: "Columns",
     columnsDesc: "Choose visible columns, reorder headers, and adjust display formats",
     shortcutsTitle: "Shortcuts",
-    shortcutsDesc: "Keyboard and mouse actions for rapid dual-pane navigation",
+    shortcutsDesc: "Keyboard and mouse actions for rapid file navigation",
     aboutTitle: "About SwiftPane",
-    aboutDesc: "Native, responsive dual-pane file explorer built for Windows 11",
+    aboutDesc: "Version information, runtime details, and project links",
     theme: "Theme",
     themeSystem: "System",
     themeLight: "Light",

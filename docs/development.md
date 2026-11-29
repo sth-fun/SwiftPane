@@ -11,7 +11,7 @@ This document covers local setup, automated checks, Release builds, CI/CD pipeli
 - **Node.js** 20+ (CI uses Node 24)
 - **Rust** stable MSVC toolchain (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`) with `rustfmt` and `clippy`
 - **Visual Studio Build Tools** (*Desktop development with C++* + Windows 10/11 SDK)
-- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
+- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11; available for Windows 10)
 
 ---
 

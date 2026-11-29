@@ -1,6 +1,6 @@
 # SwiftPane Engineering & Agent Guide
 
-SwiftPane is a fast, native, open-source dual-pane file explorer for Windows 11 built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4**.
+SwiftPane is a fast, native, open-source file explorer for Windows 10 & 11 built with **Rust + Tauri 2 + React 19 + TypeScript + Tailwind CSS v4**.
 
 Keep every change aligned with its core goals: **zero UI freezes, crash-isolated Windows Shell interop, full CJK/Chinese filename & text support, zero-I/O column scanning, and clean Win11 Fluent minimalism.**
 

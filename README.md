@@ -4,14 +4,14 @@
 
 # SwiftPane
 
-**A fast, native, open-source file explorer for Windows 11.**
+**A fast, native, open-source file explorer for Windows 10 & 11.**
 
 Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — delivering native Win32 filesystem performance in a clean, Fluent UI.
 
 [![CI](https://github.com/sth-fun/SwiftPane/actions/workflows/ci.yml/badge.svg)](https://github.com/sth-fun/SwiftPane/actions/workflows/ci.yml)
 [![Release](https://github.com/sth-fun/SwiftPane/actions/workflows/release.yml/badge.svg)](https://github.com/sth-fun/SwiftPane/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0EA5E9.svg)](LICENSE)
-[![Platform: Windows 11 x64 & ARM64](https://img.shields.io/badge/Windows-11_%7C_x64_%26_ARM64-121E3D.svg)](https://github.com/sth-fun/SwiftPane/releases)
+[![Platform: Windows 10 & 11 x64 & ARM64](https://img.shields.io/badge/Windows-10_%26_11_%7C_x64_%26_ARM64-121E3D.svg)](https://github.com/sth-fun/SwiftPane/releases)
 [![Stack: Tauri 2 · Rust · React 19](https://img.shields.io/badge/Stack-Tauri_2_%C2%B7_Rust_%C2%B7_React_19-1775A8.svg)](docs/architecture.md)
 
 [Overview](#overview) · [Highlights](#highlights) · [Installation](#installation) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
@@ -55,7 +55,7 @@ Verify the download checksum in PowerShell:
 Get-FileHash .\swift-pane-windows-amd64.exe -Algorithm SHA256
 ```
 
-**Requirements**: Windows 11 (recommended) or Windows 10 (1809+) with Microsoft Edge WebView2 Runtime.
+**Requirements**: Windows 10 (1809+) or Windows 11 (x64 / ARM64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; available via Edge or the WebView2 Runtime installer on Windows 10).
 
 ---
 
