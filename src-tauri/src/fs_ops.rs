@@ -2,6 +2,7 @@ use crate::fs_scan::normalize_dir_path;
 use crate::win_util::{create_shell_item, run_file_operation, run_sta, to_wide};
 use serde::Serialize;
 use std::fs::File;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use windows::core::{HRESULT, PCWSTR};
@@ -309,26 +310,47 @@ pub async fn get_available_terminals() -> Vec<TerminalProfile> {
         .unwrap_or_default()
 }
 
+fn has_control_chars(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
+}
+
+fn can_use_wt(arg: &str) -> bool {
+    !has_control_chars(arg) && !arg.contains(';') && !arg.contains('"')
+}
+
+fn is_safe_cmd_inline_path(path: &str) -> bool {
+    can_use_wt(path)
+        && !path
+            .chars()
+            .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '(' | ')' | '!'))
+}
+
 fn spawn_cmd_in_dir(clean: &str) -> Result<(), String> {
     if clean.starts_with(r"\\") {
-        if Command::new("wt.exe")
-            .args(["--", "cmd.exe", "/K", "pushd", clean])
-            .spawn()
-            .is_ok()
+        if is_safe_cmd_inline_path(clean)
+            && Command::new("wt.exe")
+                .args(["--", "cmd.exe", "/K", "pushd", clean])
+                .spawn()
+                .is_ok()
         {
             return Ok(());
         }
+        if clean.contains('"') || has_control_chars(clean) {
+            return Err("Directory path contains unsupported characters for CMD".to_string());
+        }
         Command::new("cmd.exe")
-            .args(["/K", "pushd", clean])
+            .env("SWIFTPANE_CD", clean)
+            .raw_arg(r#"/K pushd "%SWIFTPANE_CD%" & set "SWIFTPANE_CD=""#)
             .spawn()
             .map_err(|e| format!("Failed to open Command Prompt: {}", e))?;
         return Ok(());
     }
 
-    if Command::new("wt.exe")
-        .args(["-d", clean, "--", "cmd.exe"])
-        .spawn()
-        .is_ok()
+    if can_use_wt(clean)
+        && Command::new("wt.exe")
+            .args(["-d", clean, "--", "cmd.exe"])
+            .spawn()
+            .is_ok()
     {
         return Ok(());
     }
@@ -344,10 +366,11 @@ fn spawn_pwsh_in_dir(clean: &str) -> bool {
     if !is_in_path("pwsh.exe") {
         return false;
     }
-    if Command::new("wt.exe")
-        .args(["-d", clean, "--", "pwsh.exe"])
-        .spawn()
-        .is_ok()
+    if can_use_wt(clean)
+        && Command::new("wt.exe")
+            .args(["-d", clean, "--", "pwsh.exe"])
+            .spawn()
+            .is_ok()
     {
         return true;
     }
@@ -358,18 +381,20 @@ fn spawn_pwsh_in_dir(clean: &str) -> bool {
 }
 
 fn spawn_powershell_in_dir(clean: &str) -> Result<(), String> {
-    if Command::new("wt.exe")
-        .args(["-d", clean, "--", "powershell.exe"])
-        .spawn()
-        .is_ok()
+    if can_use_wt(clean)
+        && Command::new("wt.exe")
+            .args(["-d", clean, "--", "powershell.exe"])
+            .spawn()
+            .is_ok()
     {
         return Ok(());
     }
     if Command::new("powershell.exe")
+        .env("SWIFTPANE_CD", clean)
         .args([
             "-NoExit",
             "-Command",
-            &format!("Set-Location -LiteralPath '{}'", clean.replace('\'', "''")),
+            "Set-Location -LiteralPath $env:SWIFTPANE_CD; Remove-Item Env:SWIFTPANE_CD -ErrorAction SilentlyContinue",
         ])
         .spawn()
         .is_ok()
@@ -383,14 +408,20 @@ fn spawn_wsl_in_dir(clean: &str, distro: &str) -> bool {
     let cd_target = resolve_wsl_cd_target(clean, distro);
     let mut wsl_args = vec!["-d", distro];
     if let Some(ref target) = cd_target {
+        if has_control_chars(target) {
+            return false;
+        }
         wsl_args.push("--cd");
         wsl_args.push(target);
     }
 
-    let mut wt_args = vec!["--", "wsl.exe"];
-    wt_args.extend(wsl_args.iter().copied());
-    if Command::new("wt.exe").args(&wt_args).spawn().is_ok() {
-        return true;
+    let wt_safe = cd_target.as_deref().is_none_or(can_use_wt);
+    if wt_safe {
+        let mut wt_args = vec!["--", "wsl.exe"];
+        wt_args.extend(wsl_args.iter().copied());
+        if Command::new("wt.exe").args(&wt_args).spawn().is_ok() {
+            return true;
+        }
     }
     Command::new("wsl.exe").args(&wsl_args).spawn().is_ok()
 }
@@ -399,6 +430,9 @@ fn spawn_wsl_in_dir(clean: &str, distro: &str) -> bool {
 pub async fn open_in_terminal(dir: String, profile: Option<String>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let clean = normalize_dir_path(&dir);
+        if clean.is_empty() || has_control_chars(&clean) {
+            return Err("Invalid terminal directory path".to_string());
+        }
         let selected = profile.as_deref().unwrap_or("powershell");
 
         if let Some(distro) = selected.strip_prefix("wsl:") {
