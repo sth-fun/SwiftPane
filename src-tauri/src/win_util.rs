@@ -127,7 +127,9 @@ pub fn to_wide(s: &str) -> Vec<u16> {
 
 pub fn wide_to_string(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    OsString::from_wide(&buf[..end]).to_string_lossy().into_owned()
+    OsString::from_wide(&buf[..end])
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn utf16_bytes_to_string(bytes: &[u8]) -> String {
@@ -174,8 +176,8 @@ pub unsafe fn create_shell_item(path: &str) -> Result<IShellItem, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        filetime_i64_to_unix_ms, filetime_to_unix_ms, is_cloud_placeholder_attrs, run_sta,
-        to_wide, utf16_bytes_to_string, wide_to_string, FILE_ATTRIBUTE_OFFLINE_FLAG,
+        filetime_i64_to_unix_ms, filetime_to_unix_ms, is_cloud_placeholder_attrs, run_sta, to_wide,
+        utf16_bytes_to_string, wide_to_string, FILE_ATTRIBUTE_OFFLINE_FLAG,
         FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG, FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG,
     };
     use windows::Win32::Foundation::FILETIME;
@@ -219,7 +221,9 @@ mod tests {
         assert!(!is_cloud_placeholder_attrs(0));
         assert!(!is_cloud_placeholder_attrs(0x20)); // ARCHIVE
         assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_OFFLINE_FLAG));
-        assert!(is_cloud_placeholder_attrs(FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG));
+        assert!(is_cloud_placeholder_attrs(
+            FILE_ATTRIBUTE_RECALL_ON_OPEN_FLAG
+        ));
         assert!(is_cloud_placeholder_attrs(
             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS_FLAG
         ));

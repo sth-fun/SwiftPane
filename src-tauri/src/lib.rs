@@ -206,14 +206,12 @@ pub fn run() {
                 .or_else(|| params.get("dir").map(|v| v == "1"));
             let ext_hint = params.get("ext").cloned();
             tauri::async_runtime::spawn_blocking(move || {
-                let bytes = IconCache::global().get_icon_png(
-                    &path,
-                    size,
-                    is_dir_hint,
-                    ext_hint.as_deref(),
-                );
+                let bytes =
+                    IconCache::global().get_icon_png(&path, size, is_dir_hint, ext_hint.as_deref());
                 let resp = match bytes {
-                    Some(data) => build_response(200, Some("image/png"), Some("max-age=3600"), data),
+                    Some(data) => {
+                        build_response(200, Some("image/png"), Some("max-age=3600"), data)
+                    }
                     None => build_response(404, None, None, Vec::new()),
                 };
                 responder.respond(resp);
@@ -229,7 +227,9 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let bytes = IconCache::global().get_thumb_png(&path, size);
                 let resp = match bytes {
-                    Some(data) => build_response(200, Some("image/png"), Some("max-age=3600"), data),
+                    Some(data) => {
+                        build_response(200, Some("image/png"), Some("max-age=3600"), data)
+                    }
                     None => build_response(404, None, None, Vec::new()),
                 };
                 responder.respond(resp);
@@ -385,7 +385,8 @@ mod tests {
         assert!(parse_query_params(None).is_empty());
         assert!(parse_query_params(Some("")).is_empty());
 
-        let parsed = parse_query_params(Some("path=D%3A%5C%E6%B5%8B%E8%AF%95%20dir&size=24&broken"));
+        let parsed =
+            parse_query_params(Some("path=D%3A%5C%E6%B5%8B%E8%AF%95%20dir&size=24&broken"));
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed.get("path").map(String::as_str), Some(r"D:\测试 dir"));
         assert_eq!(parsed.get("size").map(String::as_str), Some("24"));

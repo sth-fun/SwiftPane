@@ -245,9 +245,7 @@ pub async fn clipboard_set_files(paths: Vec<String>, is_cut: bool) -> Result<(),
             if set1.is_ok() {
                 hmem_guard.disarm();
             }
-            if eff_fmt != 0
-                && SetClipboardData(eff_fmt, HANDLE(heff_guard.handle().0)).is_ok()
-            {
+            if eff_fmt != 0 && SetClipboardData(eff_fmt, HANDLE(heff_guard.handle().0)).is_ok() {
                 heff_guard.disarm();
             }
             let _ = CloseClipboard();
@@ -351,7 +349,10 @@ pub async fn clipboard_paste_virtual_files(dest_dir: String) -> Result<usize, St
             let clean_dest = normalize_dir_path(&dest_dir);
             let dest_root = Path::new(&clean_dest);
             if !dest_root.is_dir() {
-                return Err(format!("Destination directory does not exist: {}", clean_dest));
+                return Err(format!(
+                    "Destination directory does not exist: {}",
+                    clean_dest
+                ));
             }
 
             let data_obj: IDataObject = OleGetClipboard()

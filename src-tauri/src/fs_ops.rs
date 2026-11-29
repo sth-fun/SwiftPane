@@ -107,7 +107,10 @@ fn validate_entry_name(name: &str, kind: &str) -> Result<String, String> {
     if trimmed == "." || trimmed == ".." {
         return Err(format!("Invalid {} name", kind.to_ascii_lowercase()));
     }
-    if trimmed.chars().any(|c| matches!(c, '\\' | '/' | ':' | '\0')) {
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '\0'))
+    {
         return Err(format!("{} name cannot contain path separators", kind));
     }
     if trimmed.ends_with('.') || trimmed.ends_with(' ') {
@@ -565,7 +568,10 @@ mod tests {
             validate_entry_name("  notes.txt  ", "File").unwrap(),
             "notes.txt"
         );
-        assert_eq!(validate_entry_name(".gitignore", "File").unwrap(), ".gitignore");
+        assert_eq!(
+            validate_entry_name(".gitignore", "File").unwrap(),
+            ".gitignore"
+        );
         assert!(validate_entry_name("   ", "Folder").is_err());
         assert!(validate_entry_name(".", "File").is_err());
         assert!(validate_entry_name("..", "Folder").is_err());

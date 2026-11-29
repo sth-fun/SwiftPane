@@ -22,12 +22,12 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_READ, REG_SZ, REG_VALUE_TYPE,
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::UI::Shell::{
-    ShellExecuteExW, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-    FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SHGetKnownFolderPath,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST,
     SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -228,10 +228,7 @@ pub fn get_drives_sync() -> Vec<DriveInfo> {
         })
         .collect();
 
-    handles
-        .into_iter()
-        .filter_map(|h| h.join().ok())
-        .collect()
+    handles.into_iter().filter_map(|h| h.join().ok()).collect()
 }
 
 #[tauri::command]
@@ -242,8 +239,7 @@ pub async fn get_drives() -> Vec<DriveInfo> {
 }
 
 pub fn is_internal_wsl_distro(name: &str) -> bool {
-    name.eq_ignore_ascii_case("docker-desktop")
-        || name.eq_ignore_ascii_case("docker-desktop-data")
+    name.eq_ignore_ascii_case("docker-desktop") || name.eq_ignore_ascii_case("docker-desktop-data")
 }
 
 pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
@@ -251,8 +247,15 @@ pub fn get_wsl_distros_sync() -> Vec<WslDistro> {
     let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss");
     let mut hkey = HKEY::default();
 
-    let open_res =
-        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey) };
+    let open_res = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+    };
     if open_res != ERROR_SUCCESS {
         return distros;
     }
@@ -396,11 +399,13 @@ pub fn get_network_locations_sync() -> Vec<NetworkEntry> {
     let mut entries: Vec<NetworkEntry> = remote_drives
         .into_iter()
         .map(|(letter, drive_path)| {
-            resolved.remove(&drive_path).unwrap_or_else(|| NetworkEntry {
-                name: format!("{} ({}:)", drive_path, letter),
-                path: drive_path,
-                kind: "mapped".to_string(),
-            })
+            resolved
+                .remove(&drive_path)
+                .unwrap_or_else(|| NetworkEntry {
+                    name: format!("{} ({}:)", drive_path, letter),
+                    path: drive_path,
+                    kind: "mapped".to_string(),
+                })
         })
         .collect();
     entries.sort_by_key(|e| e.path.to_ascii_lowercase());
@@ -583,11 +588,16 @@ pub async fn disconnect_network_drive(
 
     tokio::task::spawn_blocking(move || {
         let local_wide = to_wide(&local);
-        let res =
-            unsafe { WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), CONNECT_UPDATE_PROFILE, false) };
+        let res = unsafe {
+            WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), CONNECT_UPDATE_PROFILE, false)
+        };
         if res != ERROR_SUCCESS {
             let err = windows::core::Error::from_hresult(HRESULT::from_win32(res.0));
-            return Err(format!("Failed to disconnect '{}': {}", local, err.message()));
+            return Err(format!(
+                "Failed to disconnect '{}': {}",
+                local,
+                err.message()
+            ));
         }
         Ok(())
     })

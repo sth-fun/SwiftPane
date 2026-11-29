@@ -119,7 +119,11 @@ fn join_child_path(parent: &str, name: &str) -> String {
     }
 }
 
-pub fn scan_dir_internal(path: &str, show_hidden: bool, dirs_only: bool) -> Result<DirectoryListing, String> {
+pub fn scan_dir_internal(
+    path: &str,
+    show_hidden: bool,
+    dirs_only: bool,
+) -> Result<DirectoryListing, String> {
     let clean_path = normalize_dir_path(path);
     let pattern = to_search_pattern(&clean_path);
 
@@ -241,8 +245,14 @@ mod tests {
     fn normalize_dir_path_cases() {
         assert_eq!(normalize_dir_path("C:"), r"C:\");
         assert_eq!(normalize_dir_path(" c:/ "), r"c:\");
-        assert_eq!(normalize_dir_path(r"D:\Projects\SwiftPane\\"), r"D:\Projects\SwiftPane");
-        assert_eq!(normalize_dir_path(r"\\wsl.localhost\Ubuntu///"), r"\\wsl.localhost\Ubuntu");
+        assert_eq!(
+            normalize_dir_path(r"D:\Projects\SwiftPane\\"),
+            r"D:\Projects\SwiftPane"
+        );
+        assert_eq!(
+            normalize_dir_path(r"\\wsl.localhost\Ubuntu///"),
+            r"\\wsl.localhost\Ubuntu"
+        );
         // Non-ASCII 2-byte UTF-8 inputs must never be treated as drive letters.
         assert_eq!(normalize_dir_path("ab"), "ab");
         assert_eq!(normalize_dir_path("É"), "É");

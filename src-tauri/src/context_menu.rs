@@ -8,8 +8,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, IContextMenu, IContextMenu2, IContextMenu3, IShellItemArray,
-    SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CMINVOKECOMMANDINFOEX, CMF_EXPLORE,
-    CMF_NORMAL,
+    SHCreateShellItemArrayFromIDLists, SHParseDisplayName, CMF_EXPLORE, CMF_NORMAL,
+    CMINVOKECOMMANDINFOEX,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -64,7 +64,10 @@ unsafe extern "system" fn menu_host_wnd_proc(
             WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM => {
                 if let Some(cm3) = &state.cm3 {
                     let mut res = LRESULT(0);
-                    if cm3.HandleMenuMsg2(msg, wparam, lparam, Some(&mut res)).is_ok() {
+                    if cm3
+                        .HandleMenuMsg2(msg, wparam, lparam, Some(&mut res))
+                        .is_ok()
+                    {
                         return res;
                     }
                 } else if let Some(cm2) = &state.cm2 {
@@ -76,7 +79,10 @@ unsafe extern "system" fn menu_host_wnd_proc(
             WM_MENUCHAR => {
                 if let Some(cm3) = &state.cm3 {
                     let mut res = LRESULT(0);
-                    if cm3.HandleMenuMsg2(msg, wparam, lparam, Some(&mut res)).is_ok() {
+                    if cm3
+                        .HandleMenuMsg2(msg, wparam, lparam, Some(&mut res))
+                        .is_ok()
+                    {
                         return res;
                     }
                 }
@@ -176,13 +182,7 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
             const ID_MIN: u32 = 1;
             const ID_MAX: u32 = 0x7FFF;
             context_menu
-                .QueryContextMenu(
-                    hmenu.0,
-                    0,
-                    ID_MIN,
-                    ID_MAX,
-                    CMF_NORMAL | CMF_EXPLORE,
-                )
+                .QueryContextMenu(hmenu.0, 0, ID_MIN, ID_MAX, CMF_NORMAL | CMF_EXPLORE)
                 .map_err(|e| format!("QueryContextMenu failed: {}", e.message()))?;
 
             let _ = SetForegroundWindow(host_hwnd.0);
@@ -207,7 +207,8 @@ pub async fn show_native_context_menu(paths: Vec<String>, x: i32, y: i32) -> Res
                     ptInvoke: POINT { x, y },
                     ..Default::default()
                 };
-                let _ = context_menu.InvokeCommand(&invoke as *const CMINVOKECOMMANDINFOEX as *const _);
+                let _ =
+                    context_menu.InvokeCommand(&invoke as *const CMINVOKECOMMANDINFOEX as *const _);
             }
 
             Ok(())

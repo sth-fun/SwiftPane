@@ -107,7 +107,10 @@ impl IconCache {
                 .unwrap_or_default();
 
             let has_unique_icon = !is_unc
-                && matches!(ext.as_str(), "exe" | "ico" | "lnk" | "cur" | "ani" | "url" | "scr");
+                && matches!(
+                    ext.as_str(),
+                    "exe" | "ico" | "lnk" | "cur" | "ani" | "url" | "scr"
+                );
 
             if has_unique_icon {
                 (
@@ -140,23 +143,22 @@ impl IconCache {
                 }
             }
             let norm_clone = norm.clone();
-            let png_bytes = run_sta(move || {
-                Ok(render_shell_image_sync(&norm_clone, clamped, false))
-            })
-            .ok()
-            .flatten()
-            .or_else(|| {
-                let _g = self.attr_lock.lock().ok();
-                let ext = attr_ext.as_deref().unwrap_or("");
-                let fake_name = if ext.is_empty() {
-                    "file".to_string()
-                } else {
-                    format!("file.{}", ext)
-                };
-                run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, clamped)))
+            let png_bytes =
+                run_sta(move || Ok(render_shell_image_sync(&norm_clone, clamped, false)))
                     .ok()
                     .flatten()
-            })?;
+                    .or_else(|| {
+                        let _g = self.attr_lock.lock().ok();
+                        let ext = attr_ext.as_deref().unwrap_or("");
+                        let fake_name = if ext.is_empty() {
+                            "file".to_string()
+                        } else {
+                            format!("file.{}", ext)
+                        };
+                        run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, clamped)))
+                            .ok()
+                            .flatten()
+                    })?;
 
             if let Ok(mut guard) = self.icons.lock() {
                 guard.put(key, png_bytes.clone());
@@ -394,9 +396,8 @@ fn draw_icon_fallback(hicon: HICON, size: i32) -> Option<Vec<u8>> {
         };
 
         let mut bits: *mut c_void = std::ptr::null_mut();
-        let hbmp = HbmpGuard(
-            CreateDIBSection(hdc_mem.0, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?,
-        );
+        let hbmp =
+            HbmpGuard(CreateDIBSection(hdc_mem.0, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?);
         if hbmp.0.is_invalid() || bits.is_null() {
             return None;
         }
@@ -438,7 +439,11 @@ fn render_attr_icon_sync(name_or_ext: &str, is_dir: bool, size: i32) -> Option<V
         } else {
             FILE_ATTRIBUTE_NORMAL
         };
-        let size_flag = if size <= 16 { SHGFI_SMALLICON } else { SHGFI_LARGEICON };
+        let size_flag = if size <= 16 {
+            SHGFI_SMALLICON
+        } else {
+            SHGFI_LARGEICON
+        };
         let res = SHGetFileInfoW(
             PCWSTR(wide.as_ptr()),
             attrs,
@@ -491,9 +496,7 @@ fn render_shell_image_sync(path: &str, size: i32, thumbnail_only: bool) -> Optio
         } else {
             SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK
         };
-        let hbmp = factory
-            .GetImage(SIZE { cx: size, cy: size }, flags)
-            .ok()?;
+        let hbmp = factory.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
 
         let _guard = HbmpGuard(hbmp);
         hbitmap_to_png(hbmp)
