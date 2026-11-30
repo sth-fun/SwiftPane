@@ -70,7 +70,7 @@ describe("AboutSettingsTab", () => {
     expect(screen.getByText("Tauri")).toBeInTheDocument();
     expect(screen.getByText("windows-rs")).toBeInTheDocument();
     expect(
-      screen.getByText("Copyright © 2026 SwiftPane Contributors · Released under the MIT License.")
+      screen.getByText("Copyright © 2026 SthFun Studio · Released under the MIT License.")
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Copy System Info" }));

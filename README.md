@@ -94,4 +94,4 @@ Bug reports, feature requests, and pull requests are welcome:
 
 ## License
 
-Licensed under the [MIT License](LICENSE). Copyright © 2026 SwiftPane Contributors.
+Licensed under the [MIT License](LICENSE). Copyright © 2026 SthFun Studio.

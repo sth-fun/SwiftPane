@@ -263,7 +263,7 @@ export const en = {
     linkLicenseHint: "View MIT License on GitHub",
     creditsTitle: "Open-Source Credits",
     creditsDesc: "Built with native Windows APIs and modern open-source software:",
-    copyright: "Copyright © 2026 SwiftPane Contributors · Released under the MIT License.",
+    copyright: "Copyright © 2026 SthFun Studio · Released under the MIT License.",
     showToolbar: "Show action toolbar",
     showToolbarHint: "Display quick action buttons below each pane's address bar",
     toolbarStyle: "Button Display",
