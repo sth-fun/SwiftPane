@@ -64,7 +64,7 @@ describe("AboutSettingsTab", () => {
     render(<AboutSettingsTab />);
 
     expect(await screen.findByText("Windows (ARM64)")).toBeInTheDocument();
-    expect(screen.getAllByText("v0.2.3 (build 128)").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("v0.2.3 (build 128)")).toHaveLength(1);
     expect(screen.getByText("Tauri 2.5.0 · Rust · WebView2")).toBeInTheDocument();
     expect(screen.getByText("MIT License")).toBeInTheDocument();
     expect(screen.getByText("Tauri")).toBeInTheDocument();

@@ -182,13 +182,8 @@ export const AboutSettingsTab: React.FC = () => {
         <div className="flex items-center gap-3.5 min-w-0">
           <AppBrandIcon className="w-12 h-12 shrink-0" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[16px] font-semibold text-[var(--text-primary)]">
-                {t.app.name}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium mono-font bg-[var(--accent-soft)] text-[var(--accent)]">
-                {versionDisplay}
-              </span>
+            <div className="text-[16px] font-semibold text-[var(--text-primary)]">
+              {t.app.name}
             </div>
             <div className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
               {t.app.tagline}
