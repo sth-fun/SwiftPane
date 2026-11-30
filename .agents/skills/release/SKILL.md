@@ -112,6 +112,43 @@ Expected assets for build `#N`:
 - `swift-pane-vX.Y.Z-buildN-windows-amd64.exe`
 - `swift-pane-vX.Y.Z-buildN-windows-arm64.exe`
 
+### 7. Sync Companion Website (`sthfun-site`)
+After the GitHub Release is published, update the companion Worker/website repository at `../sthfun-site` so embedded fallback release metadata, download links, and SHA-256 checksums stay aligned with GitHub Releases:
+
+1. Fetch published release metadata (`publishedAt`, asset names, exact byte sizes, download URLs, and 64-hex SHA-256 digests from the release body):
+
+```powershell
+gh release view vX.Y.Z --json tagName,name,publishedAt,url,body,assets
+```
+
+2. Verify `../sthfun-site` is on `main` with a clean working tree and fast-forward pull latest remote changes:
+
+```powershell
+Push-Location ../sthfun-site
+git status --short
+git branch --show-current
+git pull --ff-only origin main
+```
+
+3. Update SwiftPane metadata across `../sthfun-site`:
+   - `src/worker.js` — update `SWIFTPANE_FALLBACK` (`tag`, `version`, `buildNumber`, `name`, `publishedAt`, `releaseUrl`, `assets.amd64`, and `assets.arm64`).
+   - `sites/swiftpane/index.html` — update `#hero-version-text`, `#hero-dl-amd64`, `#hero-dl-arm64`, `#release-badge`, `#release-notes-link`, `#size-amd64`, `#file-amd64`, `#card-dl-amd64`, `#sha-amd64`, `#size-arm64`, `#file-arm64`, `#card-dl-arm64`, `#sha-arm64` (and refresh feature copy if notable user-facing features shipped).
+   - `sites/swiftpane/app.js` — update the fallback tag default and comment.
+   - `sites/home/index.html` — update `#swiftpane-version` fallback pill.
+   - `scripts/dev-server.mjs` — update the local fallback SwiftPane tag.
+
+4. Rebuild, validate, commit, and push `../sthfun-site` (Cloudflare Workers Builds deploys `sthfun.app` and `swiftpane.sthfun.app` automatically from `main`):
+
+```powershell
+npm run build
+node --check dist/worker.js
+npm test
+git add -- src/worker.js sites/swiftpane/index.html sites/swiftpane/app.js sites/home/index.html scripts/dev-server.mjs
+git commit -m "chore(swiftpane): update vX.Y.Z build N release metadata"
+git push origin main
+Pop-Location
+```
+
 ---
 
 ## Rollback (If a Published Release Has Issues)
