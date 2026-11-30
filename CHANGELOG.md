@@ -9,20 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.1.1] - 2026-12-01
 
 ### Added
-- Automatic background update checking (configurable via **Settings → General → Automatically check for updates**) backed by `swiftpane.sthfun.app/api/latest-release` with GitHub Releases API fallback.
-- Update notification red-dot indicators on the titlebar Settings gear button and the **Settings → About** tab.
-- One-click in-place self-update in **Settings → About** with live download progress, strict download-URL and SHA-256 verification, atomic same-directory executable swap with rollback, read-only directory fallback, and `--finish-update` single-instance coordination/cleanup.
+- Automatic background update checking with red-dot indicators on the Settings button and the **Settings → About** tab (configurable in **Settings → General**).
+- One-click in-place self-update in **Settings → About** with live download progress and SHA-256 verification.
 - Magnetic 50% midpoint snap (hold `Alt` to bypass) and double-click recenter on the dual-pane split divider.
-- GitHub Issue Forms for bug reports and feature requests, plus repository social preview asset.
 
 ### Fixed
-- Live-shrank the file list horizontal scrollbar and table track width immediately when narrowing columns.
-
-### Security
-- Upgraded `lru` to `0.16.4` to resolve RustSec advisory (`IterMut` Stacked Borrows soundness issue).
-
-### Performance & Reliability
-- Enabled GitHub Actions CI concurrency cancellation on `main` and skipped duplicate CI runs for changelog-only and `chore(release):` commits.
+- Horizontal scrollbar now shrinks immediately when narrowing columns in the file list.
+- Performance improvements and bug fixes.
 
 ## [0.1.0] - 2026-11-29
 
