@@ -52,8 +52,12 @@ if ($prevTag) { git log --no-merges --oneline "$prevTag..HEAD" } else { git log 
 ```
 
 Update [CHANGELOG.md](../../../CHANGELOG.md):
-- Keep an empty `## [Unreleased]` heading at the top.
-- Add or update `## [X.Y.Z] - YYYY-MM-DD` cleanly grouped by `### Added`, `### Changed`, `### Fixed`, `### Security`, or `### Performance & Reliability`.
+- Keep an empty `## [Unreleased]` heading at the top and add or update `## [X.Y.Z] - YYYY-MM-DD`.
+- **User-facing changes only**: List individual bullets **only** for user-perceivable product features, UI/UX improvements, and notable user-visible bug fixes, written in clear product language (avoid internal code identifiers, refactors, or implementation details).
+- **Do not itemize internal/ops work**: Never list refactoring, internal optimizations, CI/CD workflow changes, GitHub templates/assets, dependency bumps, tests, or ops/chore commits as separate bullets.
+- **Single catch-all bullet**: Roll all non-user-facing changes (refactors, internal optimizations, ops/CI, dependency bumps, and minor fixes) into a single umbrella bullet:
+  `- Performance improvements and bug fixes.` (English matching `CHANGELOG.md`, corresponding to "功能优化和问题修复"; include when such changes exist, or use it as the sole bullet for maintenance-only releases).
+- Keep section headings minimal (`### Added`, `### Improved`, `### Fixed` only when populated; omit empty or engineering-heavy sections).
 - Verify extraction succeeds:
 
 ```powershell
