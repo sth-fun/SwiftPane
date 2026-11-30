@@ -2,6 +2,7 @@ export const en = {
   app: {
     name: "SwiftPane",
     tagline: "Fast, native, open-source file explorer",
+    splitResizerTitle: "Drag to resize panes (double-click to center)",
   },
   titlebar: {
     singlePane: "Single Pane",

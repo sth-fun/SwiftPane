@@ -26,6 +26,7 @@ import {
   sortAndFilterEntries,
 } from "./lib/fileActions";
 import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
+import { SPLIT_CENTER_RATIO, computeSplitRatio } from "./lib/splitSnap";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
 import type { PaneId, SettingsTab } from "./types";
@@ -67,7 +68,7 @@ export function App() {
   const previewTarget = useAppStore((s) => s.previewTarget);
   const toastMessage = useAppStore((s) => s.toastMessage);
 
-  const [draftSplitRatio, setDraftSplitRatio] = useState<number | null>(null);
+  const [splitDrag, setSplitDrag] = useState<{ ratio: number; snapped: boolean } | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
@@ -193,15 +194,31 @@ export function App() {
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0) return;
 
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
     let latestRatio = splitRatio;
+    let isSnapped = Math.abs(splitRatio - SPLIT_CENTER_RATIO) < 1e-6;
+    let didMove = false;
     let rafId: number | null = null;
 
     const onMove = (ev: MouseEvent) => {
-      latestRatio = Math.max(0.22, Math.min(0.78, (ev.clientX - rect.left) / rect.width));
+      didMove = true;
+      const next = computeSplitRatio({
+        clientX: ev.clientX,
+        containerLeft: rect.left,
+        containerWidth: rect.width,
+        wasSnapped: isSnapped,
+        disableSnap: ev.altKey,
+      });
+      latestRatio = next.ratio;
+      isSnapped = next.snapped;
       if (rafId === null) {
         rafId = window.requestAnimationFrame(() => {
           rafId = null;
-          setDraftSplitRatio(latestRatio);
+          setSplitDrag({ ratio: latestRatio, snapped: isSnapped });
         });
       }
     };
@@ -213,14 +230,18 @@ export function App() {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onFinish);
       window.removeEventListener("blur", onFinish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
       if (splitResizeCleanupRef.current === cleanup) {
         splitResizeCleanupRef.current = null;
       }
-      setDraftSplitRatio(null);
+      setSplitDrag(null);
     };
     const onFinish = () => {
       cleanup();
-      setSplitRatio(latestRatio);
+      if (didMove) {
+        setSplitRatio(latestRatio);
+      }
     };
     splitResizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
@@ -228,7 +249,7 @@ export function App() {
     window.addEventListener("blur", onFinish);
   };
 
-  const activeSplitRatio = draftSplitRatio ?? splitRatio;
+  const activeSplitRatio = splitDrag?.ratio ?? splitRatio;
 
   const stepPreviewEntry = useCallback((delta: -1 | 1) => {
     const store = useAppStore.getState();
@@ -308,9 +329,26 @@ export function App() {
           {isDualPane && (
             <>
               <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t.app.splitResizerTitle}
+                title={t.app.splitResizerTitle}
                 onMouseDown={startSplitResize}
-                className="w-[5px] shrink-0 cursor-col-resize bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-x border-[var(--border-subtle)] transition-colors"
-              />
+                onDoubleClick={() => setSplitRatio(SPLIT_CENTER_RATIO)}
+                className={`relative w-[5px] shrink-0 cursor-col-resize border-x transition-colors ${
+                  splitDrag?.snapped
+                    ? "bg-[var(--accent)] border-[var(--accent)]"
+                    : splitDrag
+                      ? "bg-[var(--accent)]/55 border-[var(--accent)]/40"
+                      : "bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-[var(--border-subtle)]"
+                }`}
+              >
+                {splitDrag?.snapped && (
+                  <span className="pointer-events-none select-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-1.5 py-0.5 rounded bg-[var(--accent)] text-white text-[10px] font-semibold shadow-sm">
+                    50%
+                  </span>
+                )}
+              </div>
               <div
                 style={{ width: `${(1 - activeSplitRatio) * 100}%` }}
                 className="flex min-w-0 min-h-0"
