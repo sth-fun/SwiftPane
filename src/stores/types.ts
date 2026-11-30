@@ -21,6 +21,9 @@ import type {
   ThemeMode,
   ToolbarDisplayMode,
   ToolbarItem,
+  UpdateCheckResult,
+  UpdateProgress,
+  UpdateStatus,
   WslDistro,
 } from "../types";
 
@@ -50,6 +53,7 @@ export interface AppState {
   foldersFirst: boolean;
   doubleClickBlankToGoUp: boolean;
   minimizeToTray: boolean;
+  autoCheckUpdates: boolean;
   globalShortcut: string;
   defaultTerminal: string;
   visibleColumns: ColumnKey[];
@@ -87,6 +91,10 @@ export interface AppState {
   toastMessage: { id: number; text: string; kind: "info" | "error" } | null;
   fsRevision: number;
   lastFsChangedPath: string | null;
+  updateStatus: UpdateStatus;
+  updateInfo: UpdateCheckResult | null;
+  updateProgress: UpdateProgress | null;
+  updateError: string | null;
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
@@ -98,6 +106,7 @@ export interface AppState {
   setFoldersFirst: (val: boolean) => void;
   setDoubleClickBlankToGoUp: (val: boolean) => void;
   setMinimizeToTray: (val: boolean) => void;
+  setAutoCheckUpdates: (val: boolean) => void;
   setGlobalShortcut: (shortcut: string) => Promise<void>;
   setDefaultTerminal: (terminalId: string) => void;
   loadAvailableTerminals: () => Promise<void>;
@@ -161,6 +170,9 @@ export interface AppState {
   pruneDeletedPaths: (deletedPaths: string[]) => void;
   remapMovedPaths: (sources: string[], destDir: string) => void;
   remapRenamedPath: (oldPath: string, newName: string) => void;
+  checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
+  setUpdateProgress: (progress: UpdateProgress) => void;
+  installUpdate: () => Promise<void>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

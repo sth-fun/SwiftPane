@@ -19,6 +19,8 @@ const mockedApi = vi.hoisted(() => ({
   watchDirectory: vi.fn(async () => undefined),
   setMinimizeToTray: vi.fn(async () => undefined),
   setGlobalShortcut: vi.fn(async () => undefined),
+  checkForUpdate: vi.fn(),
+  downloadAndInstallUpdate: vi.fn(),
 }));
 
 vi.mock("../lib/tauri", () => ({
@@ -287,5 +289,31 @@ describe("useAppStore", () => {
 
     useAppStore.getState().setIsDualPane(true);
     expect(mockedApi.scanDirectory).toHaveBeenCalledWith("D:\\Right", false);
+  });
+
+  it("persists autoCheckUpdates and differentiates silent vs manual checkForUpdates errors", async () => {
+    expect(useAppStore.getState().autoCheckUpdates).toBe(true);
+
+    const preservedFalse = mergePersistedState(
+      { autoCheckUpdates: false },
+      useAppStore.getState()
+    );
+    expect(preservedFalse.autoCheckUpdates).toBe(false);
+
+    const sanitizedInvalid = mergePersistedState(
+      { autoCheckUpdates: "invalid" },
+      useAppStore.getState()
+    );
+    expect(sanitizedInvalid.autoCheckUpdates).toBe(true);
+
+    mockedApi.checkForUpdate.mockRejectedValueOnce(new Error("offline"));
+    await useAppStore.getState().checkForUpdates({ silent: true });
+    expect(useAppStore.getState().updateStatus).toBe("idle");
+    expect(useAppStore.getState().updateError).toBeNull();
+
+    mockedApi.checkForUpdate.mockRejectedValueOnce(new Error("timeout"));
+    await useAppStore.getState().checkForUpdates({ silent: false });
+    expect(useAppStore.getState().updateStatus).toBe("error");
+    expect(useAppStore.getState().updateError).toBe("timeout");
   });
 });

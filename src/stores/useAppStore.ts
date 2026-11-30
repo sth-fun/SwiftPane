@@ -12,6 +12,7 @@ import { createOverlaySlice } from "./slices/overlaySlice";
 import { createPaneSlice } from "./slices/paneSlice";
 import { createSettingsSlice } from "./slices/settingsSlice";
 import { createSidebarSlice } from "./slices/sidebarSlice";
+import { createUpdateSlice } from "./slices/updateSlice";
 import { makeTab } from "./storeHelpers";
 import {
   VIRTUAL_HOME,
@@ -201,6 +202,10 @@ export function mergePersistedState(
       currentState.doubleClickBlankToGoUp
     ),
     minimizeToTray: pickBoolean(persisted.minimizeToTray, currentState.minimizeToTray),
+    autoCheckUpdates: pickBoolean(
+      persisted.autoCheckUpdates,
+      currentState.autoCheckUpdates
+    ),
     globalShortcut:
       typeof persisted.globalShortcut === "string"
         ? persisted.globalShortcut
@@ -245,6 +250,7 @@ export const useAppStore = create<AppState>()(
       ...createSidebarSlice(...a),
       ...createPaneSlice(...a),
       ...createOverlaySlice(...a),
+      ...createUpdateSlice(...a),
     }),
     {
       name: "swiftpane-storage-v1",
@@ -259,6 +265,7 @@ export const useAppStore = create<AppState>()(
         foldersFirst: state.foldersFirst,
         doubleClickBlankToGoUp: state.doubleClickBlankToGoUp,
         minimizeToTray: state.minimizeToTray,
+        autoCheckUpdates: state.autoCheckUpdates,
         globalShortcut: state.globalShortcut,
         defaultTerminal: state.defaultTerminal,
         visibleColumns: state.visibleColumns,

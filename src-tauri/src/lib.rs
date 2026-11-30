@@ -8,6 +8,7 @@ mod icons;
 mod models;
 mod preview;
 mod recycle_bin;
+mod updater;
 mod win_util;
 
 use fs_watch::WatchManager;
@@ -187,6 +188,8 @@ fn quit_app(app: AppHandle, state: tauri::State<'_, AppRuntimeState>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::handle_post_update_startup();
+
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("com.swiftpane.explorer"));
     }
@@ -398,6 +401,8 @@ pub fn run() {
             context_menu::show_native_context_menu,
             preview::get_file_preview,
             fs_watch::watch_directory,
+            updater::check_for_update,
+            updater::download_and_install_update,
             set_minimize_to_tray,
             set_global_shortcut,
             get_app_info,

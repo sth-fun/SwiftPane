@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, ExternalLink } from "lucide-react";
-import { getDictionary } from "../../../i18n";
+import { Check, Copy, Download, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { AppInfo } from "../../../types";
@@ -52,6 +52,12 @@ export function formatSystemInfo(info: AppInfo): string {
 export const AboutSettingsTab: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
+  const updateStatus = useAppStore((s) => s.updateStatus);
+  const updateInfo = useAppStore((s) => s.updateInfo);
+  const updateProgress = useAppStore((s) => s.updateProgress);
+  const updateError = useAppStore((s) => s.updateError);
+  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
+  const installUpdate = useAppStore((s) => s.installUpdate);
 
   const [info, setInfo] = useState<AppInfo>(FALLBACK_APP_INFO);
   const [copied, setCopied] = useState(false);
@@ -135,11 +141,6 @@ export const AboutSettingsTab: React.FC = () => {
 
   const metadataRows = [
     {
-      label: t.settings.versionLabel,
-      value: versionDisplay,
-      mono: true,
-    },
-    {
       label: t.settings.architectureLabel,
       value: `${info.os} (${info.arch})`,
       mono: false,
@@ -155,6 +156,24 @@ export const AboutSettingsTab: React.FC = () => {
       mono: false,
     },
   ];
+
+  const isInstalling =
+    updateStatus === "downloading" ||
+    updateStatus === "verifying" ||
+    updateStatus === "installing" ||
+    updateStatus === "restarting";
+  const hasUpdate = Boolean(updateInfo?.updateAvailable);
+
+  const stageLabel =
+    updateStatus === "downloading"
+      ? formatMessage(t.settings.updateDownloading, {
+          percent: updateProgress?.percent ?? 0,
+        })
+      : updateStatus === "verifying"
+        ? t.settings.updateVerifying
+        : updateStatus === "installing"
+          ? t.settings.updateInstalling
+          : t.settings.updateRestarting;
 
   return (
     <div className="space-y-5">
@@ -193,6 +212,108 @@ export const AboutSettingsTab: React.FC = () => {
 
       {/* 2. Version & Environment Table */}
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)] text-[12.5px]">
+        <div className="px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-[var(--text-secondary)]">
+              {t.settings.versionLabel}
+            </span>
+            <div className="flex items-center gap-2.5 flex-wrap justify-end">
+              <span className="font-medium text-[var(--text-primary)] mono-font">
+                {versionDisplay}
+              </span>
+
+              {isInstalling ? (
+                <button
+                  type="button"
+                  disabled
+                  className="h-7 px-2.5 rounded-md text-[12px] font-medium bg-[var(--accent)] text-white opacity-90 flex items-center gap-1.5"
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{stageLabel}</span>
+                </button>
+              ) : hasUpdate && updateInfo ? (
+                updateInfo.canSelfUpdate ? (
+                  <button
+                    type="button"
+                    onClick={() => void installUpdate()}
+                    className="h-7 px-2.5 rounded-md text-[12px] font-medium bg-[var(--accent)] text-white hover:opacity-90 flex items-center gap-1.5 transition-opacity"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {formatMessage(t.settings.updateToVersion, {
+                        version: updateInfo.latestVersion,
+                      })}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenLink(updateInfo.releaseUrl)}
+                    className="h-7 px-2.5 rounded-md text-[12px] font-medium bg-[var(--accent)] text-white hover:opacity-90 flex items-center gap-1.5 transition-opacity"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>
+                      {formatMessage(t.settings.downloadVersion, {
+                        version: updateInfo.latestVersion,
+                      })}
+                    </span>
+                  </button>
+                )
+              ) : (
+                <>
+                  {updateStatus === "up-to-date" && (
+                    <span className="text-[11.5px] font-medium text-[var(--accent)]">
+                      {t.settings.upToDate}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={updateStatus === "checking"}
+                    onClick={() => void checkForUpdates({ silent: false })}
+                    className="h-7 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[12px] font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[var(--text-secondary)] ${
+                        updateStatus === "checking" ? "animate-spin" : ""
+                      }`}
+                    />
+                    <span>
+                      {updateStatus === "checking"
+                        ? t.settings.checkingUpdates
+                        : t.settings.checkForUpdates}
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {isInstalling && updateStatus === "downloading" && (
+            <div className="w-full h-1.5 rounded-full bg-[var(--bg-hover)] overflow-hidden mt-2">
+              <div
+                className="h-full bg-[var(--accent)] transition-all duration-150"
+                style={{
+                  width: `${Math.max(0, Math.min(100, updateProgress?.percent ?? 0))}%`,
+                }}
+              />
+            </div>
+          )}
+
+          {hasUpdate && updateInfo && !updateInfo.canSelfUpdate && (
+            <div className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+              {t.settings.updateReadOnlyHint}
+            </div>
+          )}
+
+          {updateError && (
+            <div className="mt-1.5 text-[11.5px] text-[var(--danger)] break-words">
+              {updateStatus === "error"
+                ? `${t.settings.updateCheckFailed}: ${updateError}`
+                : updateError}
+            </div>
+          )}
+        </div>
+
         {metadataRows.map((row) => (
           <div key={row.label} className="flex items-center justify-between px-3.5 py-2.5">
             <span className="text-[var(--text-secondary)]">{row.label}</span>

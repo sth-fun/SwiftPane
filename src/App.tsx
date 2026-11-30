@@ -29,7 +29,7 @@ import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
 import { SPLIT_CENTER_RATIO, computeSplitRatio } from "./lib/splitSnap";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
-import type { PaneId, SettingsTab } from "./types";
+import type { PaneId, SettingsTab, UpdateProgress } from "./types";
 
 const DragBadge: React.FC = React.memo(() => {
   const dragState = useAppStore((s) => s.dragState);
@@ -106,6 +106,35 @@ export function App() {
     void loadSystemSidebar();
     void api.setMinimizeToTray(minimizeToTray).catch(() => {});
     void api.setGlobalShortcut(globalShortcut).catch(() => {});
+  }, []);
+
+  // Delayed silent update check on startup
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().autoCheckUpdates) {
+        void useAppStore.getState().checkForUpdates({ silent: true });
+      }
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Listen to backend self-update download/install progress events
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<UpdateProgress>("update:progress", (event) => {
+      useAppStore.getState().setUpdateProgress(event.payload);
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
   }, []);
 
   // Listen to backend ReadDirectoryChangesW fs:changed events

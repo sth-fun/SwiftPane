@@ -24,6 +24,7 @@ export type SettingsSlice = Pick<
   | "foldersFirst"
   | "doubleClickBlankToGoUp"
   | "minimizeToTray"
+  | "autoCheckUpdates"
   | "globalShortcut"
   | "defaultTerminal"
   | "availableTerminals"
@@ -47,6 +48,7 @@ export type SettingsSlice = Pick<
   | "setFoldersFirst"
   | "setDoubleClickBlankToGoUp"
   | "setMinimizeToTray"
+  | "setAutoCheckUpdates"
   | "setGlobalShortcut"
   | "setDefaultTerminal"
   | "loadAvailableTerminals"
@@ -80,6 +82,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   foldersFirst: true,
   doubleClickBlankToGoUp: true,
   minimizeToTray: true,
+  autoCheckUpdates: true,
   globalShortcut: "Alt+E",
   defaultTerminal: "powershell",
   availableTerminals: FALLBACK_TERMINALS,
@@ -133,6 +136,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
     set({ minimizeToTray });
     void api.setMinimizeToTray(minimizeToTray).catch(() => {});
   },
+  setAutoCheckUpdates: (autoCheckUpdates) => set({ autoCheckUpdates }),
   setGlobalShortcut: async (globalShortcut) => {
     await api.setGlobalShortcut(globalShortcut);
     set({ globalShortcut });

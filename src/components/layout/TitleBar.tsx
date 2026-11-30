@@ -26,6 +26,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
   const isDualPane = useAppStore((s) => s.isDualPane);
   const toggleDualPane = useAppStore((s) => s.toggleDualPane);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
+  const hasUpdate = useAppStore((s) => Boolean(s.updateInfo?.updateAvailable));
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
 
@@ -128,10 +129,26 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
           <button
             type="button"
             onClick={onOpenSettings}
-            title={t.titlebar.settings}
-            className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            title={
+              hasUpdate
+                ? `${t.titlebar.settings} (${t.settings.updateAvailableShort})`
+                : t.titlebar.settings
+            }
+            aria-label={
+              hasUpdate
+                ? `${t.titlebar.settings} (${t.settings.updateAvailableShort})`
+                : t.titlebar.settings
+            }
+            className="relative h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
           >
             <Settings className="w-3.5 h-3.5" />
+            {hasUpdate && (
+              <span
+                data-testid="settings-update-dot"
+                aria-hidden="true"
+                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--danger)] ring-2 ring-[var(--bg-app)]"
+              />
+            )}
           </button>
         </div>
 

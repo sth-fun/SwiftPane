@@ -33,6 +33,8 @@ export const GeneralSettingsTab: React.FC = () => {
   const availableTerminals = useAppStore((s) => s.availableTerminals);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const setMinimizeToTray = useAppStore((s) => s.setMinimizeToTray);
+  const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
+  const setAutoCheckUpdates = useAppStore((s) => s.setAutoCheckUpdates);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
   const setGlobalShortcut = useAppStore((s) => s.setGlobalShortcut);
   const showToast = useAppStore((s) => s.showToast);
@@ -290,6 +292,11 @@ export const GeneralSettingsTab: React.FC = () => {
         label={t.settings.minimizeToTray}
         checked={minimizeToTray}
         onChange={setMinimizeToTray}
+      />
+      <SettingsToggleRow
+        label={t.settings.autoCheckUpdates}
+        checked={autoCheckUpdates}
+        onChange={setAutoCheckUpdates}
       />
 
       <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">

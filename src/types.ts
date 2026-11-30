@@ -189,3 +189,40 @@ export interface AppInfo {
   arch: string;
   os: string;
 }
+
+export interface UpdateCheckResult {
+  updateAvailable: boolean;
+  currentVersion: string;
+  currentBuild: number;
+  latestVersion: string;
+  latestBuild: number;
+  releaseName: string;
+  publishedAt: string;
+  releaseUrl: string;
+  assetName: string;
+  assetSize: number;
+  downloadUrl: string;
+  sha256: string;
+  canSelfUpdate: boolean;
+}
+
+export type UpdateStage =
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "restarting";
+
+export interface UpdateProgress {
+  stage: UpdateStage;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up-to-date"
+  | UpdateStage
+  | "error";

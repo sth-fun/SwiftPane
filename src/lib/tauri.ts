@@ -11,6 +11,7 @@ import type {
   PreviewData,
   RecycleBinEntry,
   TerminalProfile,
+  UpdateCheckResult,
   WslDistro,
 } from "../types";
 
@@ -76,6 +77,17 @@ export const api = {
   setGlobalShortcut: (shortcut: string) =>
     invoke<void>("set_global_shortcut", { shortcut }),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
+  downloadAndInstallUpdate: (
+    downloadUrl: string,
+    expectedSha256: string,
+    expectedSize: number
+  ) =>
+    invoke<void>("download_and_install_update", {
+      downloadUrl,
+      expectedSha256,
+      expectedSize,
+    }),
   revealMainWindow: () => invoke<void>("reveal_main_window"),
   quitApp: () => invoke<void>("quit_app"),
 };

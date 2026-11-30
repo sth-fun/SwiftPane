@@ -118,3 +118,30 @@ pub struct AppInfo {
     pub arch: String,
     pub os: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub update_available: bool,
+    pub current_version: String,
+    pub current_build: u64,
+    pub latest_version: String,
+    pub latest_build: u64,
+    pub release_name: String,
+    pub published_at: String,
+    pub release_url: String,
+    pub asset_name: String,
+    pub asset_size: u64,
+    pub download_url: String,
+    pub sha256: String,
+    pub can_self_update: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub stage: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+}

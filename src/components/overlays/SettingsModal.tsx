@@ -34,6 +34,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const locale = useAppStore((s) => s.locale);
   const t = getDictionary(locale);
   const loadAvailableTerminals = useAppStore((s) => s.loadAvailableTerminals);
+  const hasUpdate = useAppStore((s) => Boolean(s.updateInfo?.updateAvailable));
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
@@ -146,6 +147,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                     <span className={active ? "text-[var(--accent)]" : ""}>{item.icon}</span>
                     <span>{item.label}</span>
+                    {item.id === "about" && hasUpdate && (
+                      <span
+                        data-testid="about-update-dot"
+                        aria-hidden="true"
+                        className="ml-auto w-2 h-2 rounded-full bg-[var(--danger)] shrink-0"
+                      />
+                    )}
                   </button>
                 );
               })}
