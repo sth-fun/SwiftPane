@@ -13,7 +13,49 @@ export interface ActiveResizeState {
   col: ColumnKey;
   width: number;
   lockNameWidth: number;
-  lockScrollWidth: number;
+}
+
+export interface FileListColumnLayout {
+  gridTemplate: string;
+  containerMinWidth: number;
+}
+
+/**
+ * Computes the header/row CSS grid template and minimum scroll container width.
+ * During active resizing, tracks every column's live width directly (without a
+ * stale initial scrollWidth floor) so shrinking a column immediately shrinks
+ * the horizontal scrollbar.
+ */
+export function computeFileListColumnLayout(
+  visibleColumns: ColumnKey[],
+  columnWidths: Record<ColumnKey, number>,
+  activeResize: ActiveResizeState | null
+): FileListColumnLayout {
+  const widthFor = (col: ColumnKey): number =>
+    columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
+
+  const effectiveColWidth = (col: ColumnKey): number => {
+    if (activeResize) {
+      if (col === activeResize.col) return activeResize.width;
+      return col === "name" ? activeResize.lockNameWidth : widthFor(col);
+    }
+    return col === "name" ? Math.max(160, widthFor("name")) : widthFor(col);
+  };
+
+  const gridTemplate = activeResize
+    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
+    : visibleColumns
+        .map((col, idx) =>
+          idx === 0
+            ? `minmax(${Math.max(160, widthFor("name"))}px, 1fr)`
+            : `${widthFor(col)}px`
+        )
+        .join(" ");
+
+  const containerMinWidth =
+    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
+
+  return { gridTemplate, containerMinWidth };
 }
 
 export interface DragColumnState {
@@ -30,7 +72,6 @@ interface UseFileListColumnsOptions {
   sortedEntries: FileEntry[];
   t: Translations;
   headerRowRef: React.RefObject<HTMLDivElement | null>;
-  scrollParentRef: React.RefObject<HTMLDivElement | null>;
   setColumnWidth: (col: ColumnKey, width: number) => void;
   setColumnWidths: (widths: Record<ColumnKey, number>) => void;
   reorderColumn: (fromIdx: number, toIdx: number) => void;
@@ -44,7 +85,6 @@ export function useFileListColumns({
   sortedEntries,
   t,
   headerRowRef,
-  scrollParentRef,
   setColumnWidth,
   setColumnWidths,
   reorderColumn,
@@ -80,16 +120,13 @@ export function useFileListColumns({
     };
   }, []);
 
-  const colWidth = (col: ColumnKey): number =>
-    columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
-
   const startResize = useCallback((
     col: ColumnKey,
     startX: number,
     cellEl: HTMLElement | null
   ) => {
     resizeCleanupRef.current?.();
-    const { visibleColumns: cols, columnWidths: widths } = latestRef.current;
+    const { columnWidths: widths } = latestRef.current;
     const widthFor = (c: ColumnKey) => widths[c] ?? COLUMN_MAP[c].defaultWidth;
 
     const meta = COLUMN_MAP[col];
@@ -101,14 +138,6 @@ export function useFileListColumns({
     const lockNameWidth = nameCellEl
       ? Math.round(nameCellEl.getBoundingClientRect().width)
       : Math.max(160, widthFor("name"));
-    const fallbackMinWidth =
-      cols.reduce(
-        (sum, c, idx) => sum + (idx === 0 ? Math.max(160, widthFor("name")) : widthFor(c)),
-        0
-      ) + 20;
-    const lockScrollWidth = scrollParentRef.current
-      ? scrollParentRef.current.scrollWidth
-      : fallbackMinWidth;
 
     const minW = meta.minWidth;
     const maxW = meta.maxWidth;
@@ -119,7 +148,6 @@ export function useFileListColumns({
       col,
       width: latestWidth,
       lockNameWidth,
-      lockScrollWidth,
     });
 
     const prevCursor = document.body.style.cursor;
@@ -167,7 +195,7 @@ export function useFileListColumns({
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onFinish);
     window.addEventListener("blur", onFinish);
-  }, [headerRowRef, scrollParentRef, setColumnWidth]);
+  }, [headerRowRef, setColumnWidth]);
 
   const startColumnReorder = useCallback((
     col: ColumnKey,
@@ -298,30 +326,11 @@ export function useFileListColumns({
     setColumnWidths(next);
   }, [measureAutoFitWidth, setColumnWidths]);
 
-  const effectiveColWidth = (col: ColumnKey): number => {
-    if (activeResize) {
-      if (col === activeResize.col) return activeResize.width;
-      return col === "name" ? activeResize.lockNameWidth : colWidth(col);
-    }
-    return col === "name" ? Math.max(160, colWidth("name")) : colWidth(col);
-  };
-
-  const gridTemplate = activeResize
-    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
-    : visibleColumns
-        .map((col, idx) =>
-          idx === 0
-            ? `minmax(${Math.max(160, colWidth("name"))}px, 1fr)`
-            : `${colWidth(col)}px`
-        )
-        .join(" ");
-
-  const baseMinWidth =
-    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
-
-  const containerMinWidth = activeResize
-    ? Math.max(baseMinWidth, activeResize.lockScrollWidth)
-    : baseMinWidth;
+  const { gridTemplate, containerMinWidth } = computeFileListColumnLayout(
+    visibleColumns,
+    columnWidths,
+    activeResize
+  );
 
   return {
     activeResize,
