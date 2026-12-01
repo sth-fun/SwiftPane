@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-02
+
+### Added
+- Multi-language support for English, Simplified Chinese, Traditional Chinese, and Japanese, with automatic system language detection on first launch (falling back to English when unsupported) and localized system tray menu labels.
+- Top/Bottom split and 2×2 Grid pane layouts, accessible from the title bar layout picker and **Settings → Appearance**.
+
+### Improved
+- Reorganized **Settings** with grouped options in **General** (placing Language at the top), moved the automatic update check toggle into **Settings → About**, removed the duplicate columns entry from **Appearance**, and synced the live global hotkey in **Shortcuts**.
+- Routed in-app updates and website downloads through the official Cloudflare download proxy for faster access without requiring direct GitHub connectivity.
+
+### Fixed
+- Column resizing now widens and narrows smoothly without jumping or snapping back across all pane widths, keeping the horizontal scrollbar live and expanding the **Name** column to fill remaining width on release.
+- Transient "Up to date" and error notices in **Settings → About** now reset cleanly when switching tabs or closing Settings, and no longer appear from silent startup checks.
+- Performance improvements and bug fixes.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
