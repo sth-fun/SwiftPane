@@ -208,4 +208,62 @@ describe("AboutSettingsTab", () => {
       "https://github.com/sth-fun/SwiftPane/releases/tag/v0.3.0"
     );
   });
+
+  it("keeps status idle on silent up-to-date check and does not show Up to date in About", async () => {
+    await act(async () => {
+      await useAppStore.getState().checkForUpdates({ silent: true });
+    });
+
+    expect(useAppStore.getState().updateStatus).toBe("idle");
+    render(<AboutSettingsTab />);
+    expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+  });
+
+  it("resets transient up-to-date and error feedback when leaving/reopening About while keeping available update", async () => {
+    const user = userEvent.setup();
+    const first = render(<AboutSettingsTab />);
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+    expect(await screen.findByText("Up to date")).toBeInTheDocument();
+
+    first.unmount();
+    expect(useAppStore.getState().updateStatus).toBe("idle");
+
+    const reopened = render(<AboutSettingsTab />);
+    expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+    reopened.unmount();
+
+    useAppStore.setState({
+      updateStatus: "error",
+      updateError: "Network timeout",
+    });
+    const firstErr = render(<AboutSettingsTab />);
+    expect(screen.queryByText(/Network timeout/)).not.toBeInTheDocument();
+    expect(useAppStore.getState().updateStatus).toBe("idle");
+    expect(useAppStore.getState().updateError).toBeNull();
+    firstErr.unmount();
+
+    useAppStore.setState({
+      updateStatus: "available",
+      updateInfo: {
+        updateAvailable: true,
+        currentVersion: "0.2.3",
+        currentBuild: 128,
+        latestVersion: "0.3.0",
+        latestBuild: 140,
+        releaseName: "SwiftPane v0.3.0 (build 140)",
+        publishedAt: "2026-12-01T00:00:00Z",
+        releaseUrl: "https://github.com/sth-fun/SwiftPane/releases/tag/v0.3.0",
+        assetName: "swift-pane-v0.3.0-build140-windows-arm64.exe",
+        assetSize: 6500000,
+        downloadUrl:
+          "https://github.com/sth-fun/SwiftPane/releases/download/v0.3.0/swift-pane-v0.3.0-build140-windows-arm64.exe",
+        sha256: "b".repeat(64),
+        canSelfUpdate: true,
+      },
+    });
+    const avail = render(<AboutSettingsTab />);
+    avail.unmount();
+    render(<AboutSettingsTab />);
+    expect(screen.getByRole("button", { name: "Update to v0.3.0" })).toBeInTheDocument();
+  });
 });

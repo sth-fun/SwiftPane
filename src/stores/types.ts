@@ -179,6 +179,7 @@ export interface AppState {
   checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
   setUpdateProgress: (progress: UpdateProgress) => void;
   installUpdate: () => Promise<void>;
+  clearTransientUpdateFeedback: () => void;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

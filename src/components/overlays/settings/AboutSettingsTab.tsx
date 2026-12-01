@@ -66,6 +66,7 @@ export const AboutSettingsTab: React.FC = () => {
 
   useEffect(() => {
     mountedRef.current = true;
+    useAppStore.getState().clearTransientUpdateFeedback();
     void api
       .getAppInfo()
       .then((res) => {
@@ -74,6 +75,7 @@ export const AboutSettingsTab: React.FC = () => {
       .catch(() => {});
     return () => {
       mountedRef.current = false;
+      useAppStore.getState().clearTransientUpdateFeedback();
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }

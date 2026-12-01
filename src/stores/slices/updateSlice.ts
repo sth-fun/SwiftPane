@@ -11,6 +11,7 @@ export type UpdateSlice = Pick<
   | "checkForUpdates"
   | "setUpdateProgress"
   | "installUpdate"
+  | "clearTransientUpdateFeedback"
 >;
 
 function isActiveInstallStatus(status: UpdateStatus): boolean {
@@ -48,7 +49,11 @@ export const createUpdateSlice: AppSlice<UpdateSlice> = (set, get) => ({
       }
       set({
         updateInfo: result,
-        updateStatus: result.updateAvailable ? "available" : "up-to-date",
+        updateStatus: result.updateAvailable
+          ? "available"
+          : silent
+            ? "idle"
+            : "up-to-date",
         updateProgress: null,
         updateError: null,
       });
@@ -107,4 +112,15 @@ export const createUpdateSlice: AppSlice<UpdateSlice> = (set, get) => ({
       get().showToast(msg, "error");
     }
   },
+
+  clearTransientUpdateFeedback: () =>
+    set((s) => {
+      if (s.updateStatus === "up-to-date" || s.updateStatus === "error") {
+        return { updateStatus: "idle", updateError: null };
+      }
+      if (s.updateStatus === "available" && s.updateError !== null) {
+        return { updateError: null };
+      }
+      return s;
+    }),
 });
