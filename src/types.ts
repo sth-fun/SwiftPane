@@ -1,4 +1,15 @@
-export type PaneId = "left" | "right";
+export const ALL_PANE_IDS = [
+  "left",
+  "right",
+  "bottomLeft",
+  "bottomRight",
+] as const;
+export type PaneId = (typeof ALL_PANE_IDS)[number];
+export type PaneLayout =
+  | "single"
+  | "dual-horizontal"
+  | "dual-vertical"
+  | "grid";
 export type ThemeMode = "system" | "light" | "dark";
 export type DensityMode = "comfortable" | "compact";
 export type LocaleCode = "en";

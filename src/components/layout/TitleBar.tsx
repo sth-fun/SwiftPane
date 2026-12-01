@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Check,
+  ChevronDown,
   Columns2,
+  Grid2x2,
+  Rows2,
   Square,
   Sun,
   Moon,
@@ -14,6 +18,8 @@ import {
 } from "lucide-react";
 import { getDictionary } from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import type { PaneLayout } from "../../types";
+import { PopupMenuContainer } from "../common/PopupMenu";
 import { AppBrandIcon } from "../icons/AppBrandIcon";
 
 interface TitleBarProps {
@@ -23,8 +29,8 @@ interface TitleBarProps {
 export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
-  const isDualPane = useAppStore((s) => s.isDualPane);
-  const toggleDualPane = useAppStore((s) => s.toggleDualPane);
+  const paneLayout = useAppStore((s) => s.paneLayout);
+  const setPaneLayout = useAppStore((s) => s.setPaneLayout);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const hasUpdate = useAppStore((s) => Boolean(s.updateInfo?.updateAvailable));
   const locale = useAppStore((s) => s.locale);
@@ -32,6 +38,76 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
 
   const win = useMemo(() => getCurrentWindow(), []);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [layoutMenuPos, setLayoutMenuPos] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const layoutTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!layoutMenuPos) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (layoutTriggerRef.current?.contains(target)) return;
+      setLayoutMenuPos(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLayoutMenuPos(null);
+      }
+    };
+    const onBlur = () => setLayoutMenuPos(null);
+
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [layoutMenuPos]);
+
+  const layoutOptions: ReadonlyArray<{
+    id: PaneLayout;
+    label: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: "single",
+      label: t.titlebar.singlePane,
+      icon: <Square className="w-3.5 h-3.5 shrink-0" />,
+    },
+    {
+      id: "dual-horizontal",
+      label: t.titlebar.dualHorizontal,
+      icon: <Columns2 className="w-3.5 h-3.5 shrink-0" />,
+    },
+    {
+      id: "dual-vertical",
+      label: t.titlebar.dualVertical,
+      icon: <Rows2 className="w-3.5 h-3.5 shrink-0" />,
+    },
+    {
+      id: "grid",
+      label: t.titlebar.gridPane,
+      icon: <Grid2x2 className="w-3.5 h-3.5 shrink-0" />,
+    },
+  ];
+  const activeLayoutOption =
+    layoutOptions.find((opt) => opt.id === paneLayout) ?? layoutOptions[1];
+
+  const handleToggleLayoutMenu = () => {
+    if (layoutMenuPos) {
+      setLayoutMenuPos(null);
+      return;
+    }
+    const rect = layoutTriggerRef.current?.getBoundingClientRect();
+    setLayoutMenuPos({
+      x: rect ? rect.left : window.innerWidth - 220,
+      y: rect ? rect.bottom + 6 : 42,
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -104,18 +180,69 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
       <div className="flex items-center h-full">
         <div className="flex items-center gap-1 mr-2">
           <button
+            ref={layoutTriggerRef}
             type="button"
-            onClick={toggleDualPane}
-            title={`${isDualPane ? t.titlebar.dualPane : t.titlebar.singlePane} (F3)`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={handleToggleLayoutMenu}
+            aria-haspopup="menu"
+            aria-expanded={layoutMenuPos !== null}
+            aria-label={t.titlebar.layoutMenu}
+            title={`${t.titlebar.layoutMenu}: ${activeLayoutOption.label} (F3)`}
             className={`h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[12px] transition-colors ${
-              isDualPane
+              paneLayout !== "single"
                 ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             }`}
           >
-            {isDualPane ? <Columns2 className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-            <span>{isDualPane ? t.titlebar.dualPane : t.titlebar.singlePane}</span>
+            {activeLayoutOption.icon}
+            <span>{activeLayoutOption.label}</span>
+            <ChevronDown className="w-3 h-3 opacity-75" />
           </button>
+
+          {layoutMenuPos && (
+            <PopupMenuContainer
+              x={layoutMenuPos.x}
+              y={layoutMenuPos.y}
+              widthClass="w-[184px]"
+            >
+              {layoutOptions.map((opt) => {
+                const selected = paneLayout === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      setPaneLayout(opt.id);
+                      setLayoutMenuPos(null);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors ${
+                      selected
+                        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={
+                          selected
+                            ? "text-[var(--accent)]"
+                            : "text-[var(--text-secondary)]"
+                        }
+                      >
+                        {opt.icon}
+                      </span>
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    {selected && (
+                      <Check className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </PopupMenuContainer>
+          )}
 
           <button
             type="button"

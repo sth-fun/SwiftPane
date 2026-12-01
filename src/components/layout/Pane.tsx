@@ -20,6 +20,7 @@ import {
   VIRTUAL_RECYCLE_BIN,
   type FileEntry,
   type PaneId,
+  type PaneLayout,
 } from "../../types";
 import { FileList } from "../views/FileList";
 import {
@@ -54,6 +55,38 @@ interface PaneProps {
   refreshSignal: number;
 }
 
+function getPaneStatusLabel(
+  paneLayout: PaneLayout,
+  paneId: PaneId,
+  status: {
+    leftPane: string;
+    rightPane: string;
+    topPane: string;
+    bottomPane: string;
+    topLeftPane: string;
+    topRightPane: string;
+    bottomLeftPane: string;
+    bottomRightPane: string;
+  }
+): string {
+  if (paneLayout === "dual-vertical") {
+    return paneId === "left" ? status.topPane : status.bottomPane;
+  }
+  if (paneLayout === "grid") {
+    switch (paneId) {
+      case "left":
+        return status.topLeftPane;
+      case "right":
+        return status.topRightPane;
+      case "bottomLeft":
+        return status.bottomLeftPane;
+      case "bottomRight":
+        return status.bottomRightPane;
+    }
+  }
+  return paneId === "left" ? status.leftPane : status.rightPane;
+}
+
 export const Pane: React.FC<PaneProps> = ({
   paneId,
   onStartPointerDrag,
@@ -70,6 +103,7 @@ export const Pane: React.FC<PaneProps> = ({
   const t = getDictionary(locale);
 
   const activePane = useAppStore((s) => s.activePane);
+  const paneLayout = useAppStore((s) => s.paneLayout);
   const foldersFirst = useAppStore((s) => s.foldersFirst);
   const toolbarEnabled = useAppStore((s) => s.toolbarEnabled);
   const knownFolders = useAppStore((s) => s.knownFolders);
@@ -507,7 +541,7 @@ export const Pane: React.FC<PaneProps> = ({
           )}
         </div>
         <span className="text-[11px] text-[var(--text-muted)] uppercase">
-          {paneId === "left" ? t.status.leftPane : t.status.rightPane}
+          {getPaneStatusLabel(paneLayout, paneId, t.status)}
         </span>
       </footer>
     </section>

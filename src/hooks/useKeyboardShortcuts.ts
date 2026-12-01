@@ -8,6 +8,7 @@ import {
 } from "../lib/fileActions";
 import { isVirtualPath } from "../lib/folderPrefs";
 import { getParentPath } from "../lib/format";
+import { getNextPane, isMultiPaneLayout } from "../lib/paneLayout";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
 import type { FileEntry } from "../types";
@@ -70,9 +71,11 @@ export function useKeyboardShortcuts({
       }
 
       if (e.key === "Tab" && !e.ctrlKey && !e.altKey) {
-        if (store.isDualPane) {
+        if (isMultiPaneLayout(store.paneLayout)) {
           e.preventDefault();
-          store.setActivePane(pane === "left" ? "right" : "left");
+          store.setActivePane(
+            getNextPane(store.paneLayout, pane, e.shiftKey ? -1 : 1)
+          );
         }
         return;
       }

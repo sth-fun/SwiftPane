@@ -11,15 +11,29 @@ import { VIRTUAL_HOME, type PaneId, type SortDirection } from "../../types";
 import { emptyRuntime, makeTab } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
 
-const paneScanSeq: Record<PaneId, number> = { left: 0, right: 0 };
+const paneScanSeq: Record<PaneId, number> = {
+  left: 0,
+  right: 0,
+  bottomLeft: 0,
+  bottomRight: 0,
+};
 const lastPaneRefresh: Record<PaneId, { pathKey: string; at: number }> = {
   left: { pathKey: "", at: 0 },
   right: { pathKey: "", at: 0 },
+  bottomLeft: { pathKey: "", at: 0 },
+  bottomRight: { pathKey: "", at: 0 },
 };
-const pendingFsRefresh: Record<PaneId, string | null> = { left: null, right: null };
+const pendingFsRefresh: Record<PaneId, string | null> = {
+  left: null,
+  right: null,
+  bottomLeft: null,
+  bottomRight: null,
+};
 const pendingFsTimer: Record<PaneId, ReturnType<typeof setTimeout> | null> = {
   left: null,
   right: null,
+  bottomLeft: null,
+  bottomRight: null,
 };
 
 function clearPendingFsTimer(pane: PaneId): void {
@@ -70,6 +84,8 @@ function stripTrailingSlashes(path: string): string {
 
 const initialLeftTab = makeTab(VIRTUAL_HOME);
 const initialRightTab = makeTab(VIRTUAL_HOME);
+const initialBottomLeftTab = makeTab(VIRTUAL_HOME);
+const initialBottomRightTab = makeTab(VIRTUAL_HOME);
 
 export type PaneSlice = Pick<
   AppState,
@@ -97,14 +113,20 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
   tabs: {
     left: [initialLeftTab],
     right: [initialRightTab],
+    bottomLeft: [initialBottomLeftTab],
+    bottomRight: [initialBottomRightTab],
   },
   activeTabId: {
     left: initialLeftTab.id,
     right: initialRightTab.id,
+    bottomLeft: initialBottomLeftTab.id,
+    bottomRight: initialBottomRightTab.id,
   },
   paneRuntime: {
     left: emptyRuntime(),
     right: emptyRuntime(),
+    bottomLeft: emptyRuntime(),
+    bottomRight: emptyRuntime(),
   },
 
   setActivePane: (activePane) => set({ activePane }),

@@ -1,5 +1,6 @@
 import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath, getTabTitle } from "../../lib/format";
+import { getVisiblePanes } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import type { PaneId, TabState } from "../../types";
 import { joinChildPath, remapPathRecords, replacePathPrefix } from "../storeHelpers";
@@ -117,9 +118,8 @@ export const createSidebarSlice: AppSlice<SidebarSlice> = (set, get) => ({
     void get().refreshDrives();
     void get().loadAvailableTerminals();
 
-    void get().refreshPane("left");
-    if (get().isDualPane) {
-      void get().refreshPane("right");
+    for (const paneId of getVisiblePanes(get().paneLayout)) {
+      void get().refreshPane(paneId);
     }
   },
 

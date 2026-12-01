@@ -29,6 +29,7 @@ import {
 } from "../../lib/fileActions";
 import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
+import { getOpenInOtherTarget } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -58,7 +59,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const customPinned = useAppStore((s) => s.customPinned);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const openNewTab = useAppStore((s) => s.openNewTab);
-  const setIsDualPane = useAppStore((s) => s.setIsDualPane);
+  const setPaneLayout = useAppStore((s) => s.setPaneLayout);
   const pinFolder = useAppStore((s) => s.pinFolder);
   const unpinFolder = useAppStore((s) => s.unpinFolder);
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
@@ -165,9 +166,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 label={t.contextMenu.openOtherPane}
                 onClick={() =>
                   closeAndRun(() => {
-                    const other = paneId === "left" ? "right" : "left";
-                    setIsDualPane(true);
-                    void navigatePane(other, single.path, true);
+                    const currentLayout = useAppStore.getState().paneLayout;
+                    const { nextLayout, targetPane } = getOpenInOtherTarget(
+                      currentLayout,
+                      paneId
+                    );
+                    if (currentLayout !== nextLayout) {
+                      setPaneLayout(nextLayout);
+                    }
+                    void navigatePane(targetPane, single.path, true);
                   })
                 }
               />

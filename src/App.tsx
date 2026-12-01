@@ -26,7 +26,8 @@ import {
   sortAndFilterEntries,
 } from "./lib/fileActions";
 import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
-import { SPLIT_CENTER_RATIO, computeSplitRatio } from "./lib/splitSnap";
+import { getVisiblePanes } from "./lib/paneLayout";
+import { SPLIT_CENTER_RATIO, computeAxisSplitRatio } from "./lib/splitSnap";
 import { api } from "./lib/tauri";
 import { useAppStore } from "./stores/useAppStore";
 import type { PaneId, SettingsTab, UpdateProgress } from "./types";
@@ -59,16 +60,22 @@ export function App() {
   const t = getDictionary(locale);
 
   const theme = useAppStore((s) => s.theme);
-  const isDualPane = useAppStore((s) => s.isDualPane);
+  const paneLayout = useAppStore((s) => s.paneLayout);
   const splitRatio = useAppStore((s) => s.splitRatio);
   const setSplitRatio = useAppStore((s) => s.setSplitRatio);
+  const verticalSplitRatio = useAppStore((s) => s.verticalSplitRatio);
+  const setVerticalSplitRatio = useAppStore((s) => s.setVerticalSplitRatio);
   const minimizeToTray = useAppStore((s) => s.minimizeToTray);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
   const loadSystemSidebar = useAppStore((s) => s.loadSystemSidebar);
   const previewTarget = useAppStore((s) => s.previewTarget);
   const toastMessage = useAppStore((s) => s.toastMessage);
 
-  const [splitDrag, setSplitDrag] = useState<{ ratio: number; snapped: boolean } | null>(null);
+  const [splitDrag, setSplitDrag] = useState<{
+    axis: "x" | "y";
+    ratio: number;
+    snapped: boolean;
+  } | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
@@ -145,7 +152,9 @@ export function App() {
       const store = useAppStore.getState();
       const { paneIds, path } = event.payload;
       const targetKey = normalizeFolderKey(path);
+      const visibleSet = new Set(getVisiblePanes(store.paneLayout));
       const panesToRefresh = paneIds.filter((pid) => {
+        if (!visibleSet.has(pid)) return false;
         const tab = store.getActiveTab(pid);
         return (
           tab &&
@@ -215,30 +224,34 @@ export function App() {
     onRequestPermanentDelete,
   });
 
-  const startSplitResize = (e: React.MouseEvent) => {
+  const startSplitResize = (axis: "x" | "y", e: React.MouseEvent) => {
     e.preventDefault();
     splitResizeCleanupRef.current?.();
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    const containerSize = axis === "x" ? rect.width : rect.height;
+    const containerStart = axis === "x" ? rect.left : rect.top;
+    if (containerSize <= 0) return;
 
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
-    document.body.style.cursor = "col-resize";
+    document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
     document.body.style.userSelect = "none";
 
-    let latestRatio = splitRatio;
-    let isSnapped = Math.abs(splitRatio - SPLIT_CENTER_RATIO) < 1e-6;
+    const currentRatio = axis === "x" ? splitRatio : verticalSplitRatio;
+    const commitRatio = axis === "x" ? setSplitRatio : setVerticalSplitRatio;
+    let latestRatio = currentRatio;
+    let isSnapped = Math.abs(currentRatio - SPLIT_CENTER_RATIO) < 1e-6;
     let didMove = false;
     let rafId: number | null = null;
 
     const onMove = (ev: MouseEvent) => {
       didMove = true;
-      const next = computeSplitRatio({
-        clientX: ev.clientX,
-        containerLeft: rect.left,
-        containerWidth: rect.width,
+      const next = computeAxisSplitRatio({
+        clientPos: axis === "x" ? ev.clientX : ev.clientY,
+        containerStart,
+        containerSize,
         wasSnapped: isSnapped,
         disableSnap: ev.altKey,
       });
@@ -247,7 +260,7 @@ export function App() {
       if (rafId === null) {
         rafId = window.requestAnimationFrame(() => {
           rafId = null;
-          setSplitDrag({ ratio: latestRatio, snapped: isSnapped });
+          setSplitDrag({ axis, ratio: latestRatio, snapped: isSnapped });
         });
       }
     };
@@ -269,7 +282,7 @@ export function App() {
     const onFinish = () => {
       cleanup();
       if (didMove) {
-        setSplitRatio(latestRatio);
+        commitRatio(latestRatio);
       }
     };
     splitResizeCleanupRef.current = cleanup;
@@ -278,7 +291,62 @@ export function App() {
     window.addEventListener("blur", onFinish);
   };
 
-  const activeSplitRatio = splitDrag?.ratio ?? splitRatio;
+  const activeSplitRatio =
+    splitDrag?.axis === "x" ? splitDrag.ratio : splitRatio;
+  const activeVerticalRatio =
+    splitDrag?.axis === "y" ? splitDrag.ratio : verticalSplitRatio;
+
+  const renderPane = (paneId: PaneId) => (
+    <Pane
+      paneId={paneId}
+      onStartPointerDrag={handleStartPointerDrag}
+      onRequestNewFolder={onOpenNewFolder}
+      onRequestNewFile={onOpenNewFile}
+      onRequestPermanentDelete={onRequestPermanentDelete}
+      onCustomizeToolbar={onCustomizeToolbar}
+      onCustomizeColumns={onCustomizeColumns}
+      focusAddressSignal={focusAddressSignal}
+      focusFilterSignal={focusFilterSignal}
+      refreshSignal={refreshSignal}
+    />
+  );
+
+  const renderDivider = (axis: "x" | "y") => {
+    const activeDrag = splitDrag?.axis === axis ? splitDrag : null;
+    const isSnapped = Boolean(activeDrag?.snapped);
+    const resetRatio =
+      axis === "x"
+        ? () => setSplitRatio(SPLIT_CENTER_RATIO)
+        : () => setVerticalSplitRatio(SPLIT_CENTER_RATIO);
+
+    return (
+      <div
+        role="separator"
+        aria-orientation={axis === "x" ? "vertical" : "horizontal"}
+        aria-label={t.app.splitResizerTitle}
+        title={t.app.splitResizerTitle}
+        onMouseDown={(e) => startSplitResize(axis, e)}
+        onDoubleClick={resetRatio}
+        className={`relative shrink-0 transition-colors ${
+          axis === "x"
+            ? "w-[5px] cursor-col-resize border-x"
+            : "h-[5px] cursor-row-resize border-y"
+        } ${
+          isSnapped
+            ? "bg-[var(--accent)] border-[var(--accent)]"
+            : activeDrag
+              ? "bg-[var(--accent)]/55 border-[var(--accent)]/40"
+              : "bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-[var(--border-subtle)]"
+        }`}
+      >
+        {isSnapped && (
+          <span className="pointer-events-none select-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-1.5 py-0.5 rounded bg-[var(--accent)] text-white text-[10px] font-semibold shadow-sm">
+            50%
+          </span>
+        )}
+      </div>
+    );
+  };
 
   const stepPreviewEntry = useCallback((delta: -1 | 1) => {
     const store = useAppStore.getState();
@@ -336,64 +404,79 @@ export function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar />
 
-        <div ref={containerRef} className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
-          <div
-            style={{ width: isDualPane ? `${activeSplitRatio * 100}%` : "100%" }}
-            className="flex min-w-0 min-h-0"
-          >
-            <Pane
-              paneId="left"
-              onStartPointerDrag={handleStartPointerDrag}
-              onRequestNewFolder={onOpenNewFolder}
-              onRequestNewFile={onOpenNewFile}
-              onRequestPermanentDelete={onRequestPermanentDelete}
-              onCustomizeToolbar={onCustomizeToolbar}
-              onCustomizeColumns={onCustomizeColumns}
-              focusAddressSignal={focusAddressSignal}
-              focusFilterSignal={focusFilterSignal}
-              refreshSignal={refreshSignal}
-            />
-          </div>
+        <div
+          ref={containerRef}
+          className={`flex-1 flex min-w-0 min-h-0 overflow-hidden ${
+            paneLayout === "dual-vertical" || paneLayout === "grid"
+              ? "flex-col"
+              : "flex-row"
+          }`}
+        >
+          {paneLayout === "single" && (
+            <div className="flex-1 flex min-w-0 min-h-0">
+              {renderPane("left")}
+            </div>
+          )}
 
-          {isDualPane && (
+          {paneLayout === "dual-horizontal" && (
             <>
               <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t.app.splitResizerTitle}
-                title={t.app.splitResizerTitle}
-                onMouseDown={startSplitResize}
-                onDoubleClick={() => setSplitRatio(SPLIT_CENTER_RATIO)}
-                className={`relative w-[5px] shrink-0 cursor-col-resize border-x transition-colors ${
-                  splitDrag?.snapped
-                    ? "bg-[var(--accent)] border-[var(--accent)]"
-                    : splitDrag
-                      ? "bg-[var(--accent)]/55 border-[var(--accent)]/40"
-                      : "bg-[var(--bg-app)] hover:bg-[var(--accent)]/40 border-[var(--border-subtle)]"
-                }`}
+                style={{ width: `calc(${activeSplitRatio * 100}% - 2.5px)` }}
+                className="flex shrink-0 min-w-0 min-h-0"
               >
-                {splitDrag?.snapped && (
-                  <span className="pointer-events-none select-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-1.5 py-0.5 rounded bg-[var(--accent)] text-white text-[10px] font-semibold shadow-sm">
-                    50%
-                  </span>
-                )}
+                {renderPane("left")}
               </div>
+              {renderDivider("x")}
+              <div className="flex-1 flex min-w-0 min-h-0">
+                {renderPane("right")}
+              </div>
+            </>
+          )}
+
+          {paneLayout === "dual-vertical" && (
+            <>
               <div
-                style={{ width: `${(1 - activeSplitRatio) * 100}%` }}
-                className="flex min-w-0 min-h-0"
+                style={{ height: `calc(${activeVerticalRatio * 100}% - 2.5px)` }}
+                className="flex shrink-0 min-w-0 min-h-0"
               >
-                <Pane
-                  paneId="right"
-                  onStartPointerDrag={handleStartPointerDrag}
-                  onRequestNewFolder={onOpenNewFolder}
-                  onRequestNewFile={onOpenNewFile}
-                  onRequestPermanentDelete={onRequestPermanentDelete}
-                  onCustomizeToolbar={onCustomizeToolbar}
-                  onCustomizeColumns={onCustomizeColumns}
-                  focusAddressSignal={focusAddressSignal}
-                  focusFilterSignal={focusFilterSignal}
-                  refreshSignal={refreshSignal}
-                />
+                {renderPane("left")}
+              </div>
+              {renderDivider("y")}
+              <div className="flex-1 flex min-w-0 min-h-0">
+                {renderPane("right")}
+              </div>
+            </>
+          )}
+
+          {paneLayout === "grid" && (
+            <>
+              <div
+                style={{ height: `calc(${activeVerticalRatio * 100}% - 2.5px)` }}
+                className="flex shrink-0 min-w-0 min-h-0"
+              >
+                <div
+                  style={{ width: `calc(${activeSplitRatio * 100}% - 2.5px)` }}
+                  className="flex shrink-0 min-w-0 min-h-0"
+                >
+                  {renderPane("left")}
+                </div>
+                {renderDivider("x")}
+                <div className="flex-1 flex min-w-0 min-h-0">
+                  {renderPane("right")}
+                </div>
+              </div>
+              {renderDivider("y")}
+              <div className="flex-1 flex min-w-0 min-h-0">
+                <div
+                  style={{ width: `calc(${activeSplitRatio * 100}% - 2.5px)` }}
+                  className="flex shrink-0 min-w-0 min-h-0"
+                >
+                  {renderPane("bottomLeft")}
+                </div>
+                {renderDivider("x")}
+                <div className="flex-1 flex min-w-0 min-h-0">
+                  {renderPane("bottomRight")}
+                </div>
               </div>
             </>
           )}

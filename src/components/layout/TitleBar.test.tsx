@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -12,7 +13,17 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 
 vi.mock("../../lib/tauri", () => ({
-  api: {},
+  api: {
+    getDrives: vi.fn(async () => []),
+    getNetworkLocations: vi.fn(async () => []),
+    scanDirectory: vi.fn(async (path: string) => ({
+      path,
+      entries: [],
+      totalCount: 0,
+      totalSize: 0,
+    })),
+    watchDirectory: vi.fn(async () => undefined),
+  },
 }));
 
 import { useAppStore } from "../../stores/useAppStore";
@@ -52,5 +63,39 @@ describe("TitleBar update indicator", () => {
 
     rerender(<TitleBar onOpenSettings={vi.fn()} />);
     expect(screen.getByTestId("settings-update-dot")).toBeInTheDocument();
+  });
+
+  it("opens layout picker popup instead of toggling directly and switches layouts cleanly", async () => {
+    const user = userEvent.setup();
+    render(<TitleBar onOpenSettings={vi.fn()} />);
+
+    const trigger = screen.getByRole("button", { name: "Pane Layout" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(useAppStore.getState().paneLayout).toBe("dual-horizontal");
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(useAppStore.getState().paneLayout).toBe("dual-horizontal");
+
+    expect(screen.getByRole("menuitemradio", { name: "Single Pane" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: "Left / Right" })).toBeInTheDocument();
+    const verticalItem = screen.getByRole("menuitemradio", { name: "Top / Bottom" });
+    const gridItem = screen.getByRole("menuitemradio", { name: "2×2 Grid" });
+    expect(verticalItem).toBeInTheDocument();
+    expect(gridItem).toBeInTheDocument();
+
+    await user.click(verticalItem);
+    expect(useAppStore.getState().paneLayout).toBe("dual-vertical");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemradio", { name: "2×2 Grid" }));
+    expect(useAppStore.getState().paneLayout).toBe("grid");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 });

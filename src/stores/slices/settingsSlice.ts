@@ -6,19 +6,24 @@ import {
   sanitizeVisibleColumns,
 } from "../../lib/columns";
 import { clearFolderSortEntry, normalizeFolderKey } from "../../lib/folderPrefs";
+import { getVisiblePanes, isMultiPaneLayout } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import { DEFAULT_TOOLBAR_ITEMS } from "../../lib/toolbarActions";
-import type { FolderViewPrefs, PaneId } from "../../types";
+import type { FolderViewPrefs, PaneId, PaneLayout } from "../../types";
 import { FALLBACK_TERMINALS, syncAllPaneTabsSort } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
+
+let lastMultiPaneLayout: Exclude<PaneLayout, "single"> = "dual-horizontal";
 
 export type SettingsSlice = Pick<
   AppState,
   | "theme"
   | "density"
   | "locale"
+  | "paneLayout"
   | "isDualPane"
   | "splitRatio"
+  | "verticalSplitRatio"
   | "sidebarWidth"
   | "showHidden"
   | "foldersFirst"
@@ -41,9 +46,11 @@ export type SettingsSlice = Pick<
   | "toolbarItems"
   | "setTheme"
   | "setDensity"
+  | "setPaneLayout"
   | "setIsDualPane"
   | "toggleDualPane"
   | "setSplitRatio"
+  | "setVerticalSplitRatio"
   | "setShowHidden"
   | "setFoldersFirst"
   | "setDoubleClickBlankToGoUp"
@@ -75,8 +82,10 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   theme: "system",
   density: "comfortable",
   locale: "en",
+  paneLayout: "dual-horizontal",
   isDualPane: true,
   splitRatio: 0.5,
+  verticalSplitRatio: 0.5,
   sidebarWidth: 224,
   showHidden: false,
   foldersFirst: true,
@@ -100,33 +109,53 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
-  setIsDualPane: (isDualPane) => {
-    const wasDual = get().isDualPane;
+  setPaneLayout: (paneLayout) => {
+    const prevLayout = get().paneLayout;
+    if (prevLayout === paneLayout) return;
+    const prevVisible = getVisiblePanes(prevLayout);
+    const nextVisible = getVisiblePanes(paneLayout);
+    if (paneLayout !== "single") {
+      lastMultiPaneLayout = paneLayout;
+    }
     set((s) => ({
-      isDualPane,
-      activePane: isDualPane ? s.activePane : "left",
+      paneLayout,
+      isDualPane: isMultiPaneLayout(paneLayout),
+      activePane: nextVisible.includes(s.activePane) ? s.activePane : "left",
     }));
-    if (!wasDual && isDualPane) {
-      void get().refreshPane("right");
+    for (const paneId of nextVisible) {
+      if (!prevVisible.includes(paneId)) {
+        void get().refreshPane(paneId);
+      }
+    }
+    for (const paneId of prevVisible) {
+      if (!nextVisible.includes(paneId)) {
+        void api.watchDirectory(paneId, "").catch(() => {});
+      }
     }
   },
+  setIsDualPane: (isDualPane) => {
+    const cur = get().paneLayout;
+    const target = isDualPane
+      ? cur === "single"
+        ? lastMultiPaneLayout
+        : cur
+      : "single";
+    get().setPaneLayout(target);
+  },
   toggleDualPane: () => {
-    const nextDual = !get().isDualPane;
-    set((s) => ({
-      isDualPane: nextDual,
-      activePane: nextDual ? s.activePane : "left",
-    }));
-    if (nextDual) {
-      void get().refreshPane("right");
-    }
+    const cur = get().paneLayout;
+    get().setPaneLayout(cur === "single" ? lastMultiPaneLayout : "single");
   },
   setSplitRatio: (splitRatio) =>
     set({ splitRatio: Math.max(0.22, Math.min(0.78, splitRatio)) }),
+  setVerticalSplitRatio: (verticalSplitRatio) =>
+    set({
+      verticalSplitRatio: Math.max(0.22, Math.min(0.78, verticalSplitRatio)),
+    }),
   setShowHidden: (showHidden) => {
     set({ showHidden });
-    void get().refreshPane("left");
-    if (get().isDualPane) {
-      void get().refreshPane("right");
+    for (const paneId of getVisiblePanes(get().paneLayout)) {
+      void get().refreshPane(paneId);
     }
   },
   setFoldersFirst: (foldersFirst) => set({ foldersFirst }),

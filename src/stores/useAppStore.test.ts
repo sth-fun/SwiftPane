@@ -270,10 +270,15 @@ describe("useAppStore", () => {
     const leftTab = makeTab("D:\\Left");
     const rightTab = makeTab("D:\\Right");
     useAppStore.setState({
+      paneLayout: "single",
       isDualPane: false,
       activePane: "left",
-      tabs: { left: [leftTab], right: [rightTab] },
-      activeTabId: { left: leftTab.id, right: rightTab.id },
+      tabs: { ...INITIAL_SNAPSHOT.tabs, left: [leftTab], right: [rightTab] },
+      activeTabId: {
+        ...INITIAL_SNAPSHOT.activeTabId,
+        left: leftTab.id,
+        right: rightTab.id,
+      },
     });
 
     vi.clearAllMocks();
@@ -315,5 +320,59 @@ describe("useAppStore", () => {
     await useAppStore.getState().checkForUpdates({ silent: false });
     expect(useAppStore.getState().updateStatus).toBe("error");
     expect(useAppStore.getState().updateError).toBe("timeout");
+  });
+
+  it("migrates legacy pane layout, clamps grid ratios, and watches/unwatches revealed or hidden panes", () => {
+    const legacySingle = mergePersistedState(
+      { isDualPane: false, activePane: "right" },
+      useAppStore.getState()
+    );
+    expect(legacySingle.paneLayout).toBe("single");
+    expect(legacySingle.isDualPane).toBe(false);
+    expect(legacySingle.activePane).toBe("left");
+
+    const gridMerged = mergePersistedState(
+      {
+        paneLayout: "grid",
+        activePane: "bottomRight",
+        verticalSplitRatio: 5,
+        tabs: {
+          bottomLeft: [
+            { id: "bl-1", path: "E:\\Grid", history: ["E:\\Grid"], historyIndex: 0 },
+          ],
+        },
+        activeTabId: { bottomLeft: "bl-1" },
+      },
+      useAppStore.getState()
+    );
+    expect(gridMerged.paneLayout).toBe("grid");
+    expect(gridMerged.isDualPane).toBe(true);
+    expect(gridMerged.activePane).toBe("bottomRight");
+    expect(gridMerged.verticalSplitRatio).toBe(0.78);
+    expect(gridMerged.tabs.bottomLeft[0].path).toBe("E:\\Grid");
+    expect(gridMerged.tabs.bottomRight).toHaveLength(1);
+
+    const blTab = makeTab("E:\\BottomLeft");
+    const brTab = makeTab("F:\\BottomRight");
+    useAppStore.setState((s) => ({
+      paneLayout: "dual-horizontal",
+      isDualPane: true,
+      tabs: { ...s.tabs, bottomLeft: [blTab], bottomRight: [brTab] },
+      activeTabId: { ...s.activeTabId, bottomLeft: blTab.id, bottomRight: brTab.id },
+    }));
+    vi.clearAllMocks();
+
+    useAppStore.getState().setPaneLayout("grid");
+    expect(mockedApi.scanDirectory).toHaveBeenCalledWith("E:\\BottomLeft", false);
+    expect(mockedApi.scanDirectory).toHaveBeenCalledWith("F:\\BottomRight", false);
+
+    vi.clearAllMocks();
+    useAppStore.getState().setActivePane("bottomRight");
+    useAppStore.getState().setPaneLayout("single");
+    expect(useAppStore.getState().activePane).toBe("left");
+    expect(useAppStore.getState().isDualPane).toBe(false);
+    expect(mockedApi.watchDirectory).toHaveBeenCalledWith("right", "");
+    expect(mockedApi.watchDirectory).toHaveBeenCalledWith("bottomLeft", "");
+    expect(mockedApi.watchDirectory).toHaveBeenCalledWith("bottomRight", "");
   });
 });

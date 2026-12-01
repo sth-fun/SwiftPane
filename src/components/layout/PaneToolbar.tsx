@@ -27,6 +27,7 @@ import {
   transferToOtherPane,
 } from "../../lib/fileActions";
 import { isVirtualPath } from "../../lib/folderPrefs";
+import { getTransferTargetPane } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
 import { useAppStore } from "../../stores/useAppStore";
@@ -113,11 +114,16 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const showHidden = useAppStore((s) => s.showHidden);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
 
-  const otherPane: PaneId = paneId === "left" ? "right" : "left";
   const canTransferOther = useAppStore((s) => {
-    if (!s.isDualPane) return false;
-    const list = s.tabs[otherPane];
-    const id = s.activeTabId[otherPane];
+    const targetPane = getTransferTargetPane(s.paneLayout, paneId, (candidate) => {
+      const list = s.tabs[candidate];
+      const id = s.activeTabId[candidate];
+      const tab = list.find((tb) => tb.id === id) ?? list[0];
+      return Boolean(tab) && !isVirtualPath(tab.path);
+    });
+    if (!targetPane) return false;
+    const list = s.tabs[targetPane];
+    const id = s.activeTabId[targetPane];
     const tab = list.find((tb) => tb.id === id) ?? list[0];
     return Boolean(tab) && !isVirtualPath(tab.path);
   });

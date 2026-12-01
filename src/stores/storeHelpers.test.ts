@@ -55,6 +55,8 @@ describe("storeHelpers", () => {
     const tabs: Record<PaneId, TabState[]> = {
       left: [makeTab("C:\\Custom", "name", "asc"), makeTab(VIRTUAL_HOME, "name", "asc")],
       right: [makeTab("D:\\Normal", "size", "desc")],
+      bottomLeft: [makeTab(VIRTUAL_HOME, "name", "asc")],
+      bottomRight: [makeTab(VIRTUAL_HOME, "name", "asc")],
     };
     const folderPrefs = {
       "c:\\custom": { sortField: "modified" as const, sortDirection: "desc" as const, updatedAt: 1 },

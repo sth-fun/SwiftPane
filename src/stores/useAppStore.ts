@@ -7,6 +7,11 @@ import {
 } from "../lib/columns";
 import { sanitizeFolderPrefs } from "../lib/folderPrefs";
 import { getTabTitle } from "../lib/format";
+import {
+  PANE_LAYOUTS,
+  getVisiblePanes,
+  isMultiPaneLayout,
+} from "../lib/paneLayout";
 import { TOOLBAR_ACTION_MAP } from "../lib/toolbarActions";
 import { createOverlaySlice } from "./slices/overlaySlice";
 import { createPaneSlice } from "./slices/paneSlice";
@@ -15,11 +20,13 @@ import { createSidebarSlice } from "./slices/sidebarSlice";
 import { createUpdateSlice } from "./slices/updateSlice";
 import { makeTab } from "./storeHelpers";
 import {
+  ALL_PANE_IDS,
   VIRTUAL_HOME,
   type DateFormatMode,
   type DensityMode,
   type LocaleCode,
   type PaneId,
+  type PaneLayout,
   type PinnedCustomItem,
   type SizeFormatMode,
   type TabState,
@@ -145,13 +152,29 @@ export function mergePersistedState(
     persisted.defaultTerminal.trim()
       ? persisted.defaultTerminal
       : currentState.defaultTerminal;
-  const isDualPane = pickBoolean(persisted.isDualPane, currentState.isDualPane);
-  const activePane: PaneId = isDualPane
-    ? persisted.activePane === "right"
-      ? "right"
-      : "left"
-    : "left";
+  const paneLayout: PaneLayout =
+    typeof persisted.paneLayout === "string" &&
+    (PANE_LAYOUTS as readonly string[]).includes(persisted.paneLayout)
+      ? (persisted.paneLayout as PaneLayout)
+      : typeof persisted.isDualPane === "boolean"
+        ? persisted.isDualPane
+          ? "dual-horizontal"
+          : "single"
+        : currentState.paneLayout;
+  const isDualPane = isMultiPaneLayout(paneLayout);
+  const visiblePanes = getVisiblePanes(paneLayout);
+  const activePane: PaneId =
+    typeof persisted.activePane === "string" &&
+    visiblePanes.includes(persisted.activePane as PaneId)
+      ? (persisted.activePane as PaneId)
+      : "left";
   const splitRatio = pickClampedNumber(persisted.splitRatio, 0.22, 0.78, currentState.splitRatio);
+  const verticalSplitRatio = pickClampedNumber(
+    persisted.verticalSplitRatio,
+    0.22,
+    0.78,
+    currentState.verticalSplitRatio
+  );
   const sidebarWidth = pickClampedNumber(
     persisted.sidebarWidth,
     160,
@@ -177,23 +200,30 @@ export function mergePersistedState(
           item === "separator" || Boolean(TOOLBAR_ACTION_MAP[item])
       )
     : currentState.toolbarItems;
-  const leftTabs = sanitizePaneTabs(persisted.tabs?.left, currentState.tabs.left);
-  const rightTabs = sanitizePaneTabs(persisted.tabs?.right, currentState.tabs.right);
   const rawActiveTabIds = persisted.activeTabId as Partial<Record<PaneId, string>> | undefined;
-  const leftActiveId = leftTabs.some((t) => t.id === rawActiveTabIds?.left)
-    ? rawActiveTabIds!.left!
-    : leftTabs[0].id;
-  const rightActiveId = rightTabs.some((t) => t.id === rawActiveTabIds?.right)
-    ? rawActiveTabIds!.right!
-    : rightTabs[0].id;
+  const tabs = {} as Record<PaneId, TabState[]>;
+  const activeTabId = {} as Record<PaneId, string>;
+  for (const paneId of ALL_PANE_IDS) {
+    const cleanedTabs = sanitizePaneTabs(
+      persisted.tabs?.[paneId],
+      currentState.tabs[paneId]
+    );
+    tabs[paneId] = cleanedTabs;
+    const rawId = rawActiveTabIds?.[paneId];
+    activeTabId[paneId] = cleanedTabs.some((t) => t.id === rawId)
+      ? rawId!
+      : cleanedTabs[0].id;
+  }
   return {
     ...currentState,
     theme: pickEnum(persisted.theme, THEME_MODES, currentState.theme),
     density: pickEnum(persisted.density, DENSITY_MODES, currentState.density),
     locale: pickEnum(persisted.locale, LOCALE_CODES, currentState.locale),
+    paneLayout,
     isDualPane,
     activePane,
     splitRatio,
+    verticalSplitRatio,
     sidebarWidth,
     showHidden: pickBoolean(persisted.showHidden, currentState.showHidden),
     foldersFirst: pickBoolean(persisted.foldersFirst, currentState.foldersFirst),
@@ -238,8 +268,8 @@ export function mergePersistedState(
       currentState.toolbarDisplayMode
     ),
     toolbarItems,
-    tabs: { left: leftTabs, right: rightTabs },
-    activeTabId: { left: leftActiveId, right: rightActiveId },
+    tabs,
+    activeTabId,
   };
 }
 
@@ -258,8 +288,10 @@ export const useAppStore = create<AppState>()(
         theme: state.theme,
         density: state.density,
         locale: state.locale,
+        paneLayout: state.paneLayout,
         isDualPane: state.isDualPane,
         splitRatio: state.splitRatio,
+        verticalSplitRatio: state.verticalSplitRatio,
         sidebarWidth: state.sidebarWidth,
         showHidden: state.showHidden,
         foldersFirst: state.foldersFirst,
@@ -286,8 +318,16 @@ export const useAppStore = create<AppState>()(
         toolbarItems: state.toolbarItems,
         activePane: state.activePane,
         tabs: {
-          left: state.tabs.left.map((tab) => ({ ...tab, filter: "" })),
-          right: state.tabs.right.map((tab) => ({ ...tab, filter: "" })),
+          left: (state.tabs.left ?? []).map((tab) => ({ ...tab, filter: "" })),
+          right: (state.tabs.right ?? []).map((tab) => ({ ...tab, filter: "" })),
+          bottomLeft: (state.tabs.bottomLeft ?? []).map((tab) => ({
+            ...tab,
+            filter: "",
+          })),
+          bottomRight: (state.tabs.bottomRight ?? []).map((tab) => ({
+            ...tab,
+            filter: "",
+          })),
         },
         activeTabId: state.activeTabId,
       }),

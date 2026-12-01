@@ -18,9 +18,10 @@ import { formatMessage, getDictionary } from "../../../i18n";
 import { copyPathsToClipboard } from "../../../lib/fileActions";
 import { isPathPinned } from "../../../lib/folderPrefs";
 import { getTabTitle } from "../../../lib/format";
+import { getOpenInOtherTarget } from "../../../lib/paneLayout";
 import { api } from "../../../lib/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
-import { VIRTUAL_HOME, type PaneId } from "../../../types";
+import { ALL_PANE_IDS, VIRTUAL_HOME, type PaneId } from "../../../types";
 import {
   PopupMenuContainer,
   PopupMenuDivider,
@@ -103,7 +104,7 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
   const leaveDriveIfActive = async (drivePath: string) => {
     const drivePrefix = `${drivePath.slice(0, 2).toLowerCase()}\\`;
     const state = useAppStore.getState();
-    for (const p of ["left", "right"] as const) {
+    for (const p of ALL_PANE_IDS) {
       const tab = state.getActiveTab(p);
       if (tab && tab.path.toLowerCase().startsWith(drivePrefix)) {
         await navigatePane(p, VIRTUAL_HOME, true);
@@ -144,9 +145,15 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
             label={t.sidebar.openOtherPane}
             onClick={() =>
               closeAndRun(() => {
-                const other = activePane === "left" ? "right" : "left";
-                useAppStore.getState().setIsDualPane(true);
-                void navigatePane(other, menuPath, true);
+                const state = useAppStore.getState();
+                const { nextLayout, targetPane } = getOpenInOtherTarget(
+                  state.paneLayout,
+                  activePane
+                );
+                if (state.paneLayout !== nextLayout) {
+                  state.setPaneLayout(nextLayout);
+                }
+                void navigatePane(targetPane, menuPath, true);
               })
             }
           />

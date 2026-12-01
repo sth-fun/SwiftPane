@@ -5,6 +5,7 @@ import {
   SPLIT_MIN_RATIO,
   SPLIT_SNAP_ENTER_PX,
   SPLIT_SNAP_EXIT_PX,
+  computeAxisSplitRatio,
   computeSplitRatio,
 } from "./splitSnap";
 
@@ -115,5 +116,34 @@ describe("computeSplitRatio", () => {
         wasSnapped: true,
       })
     ).toEqual({ ratio: SPLIT_CENTER_RATIO, snapped: false });
+  });
+
+  it("computes vertical axis split ratio with clamp and midpoint snap", () => {
+    expect(
+      computeAxisSplitRatio({
+        clientPos: 50 + 600 * 0.5 + 8,
+        containerStart: 50,
+        containerSize: 600,
+        wasSnapped: false,
+      })
+    ).toEqual({ ratio: SPLIT_CENTER_RATIO, snapped: true });
+
+    expect(
+      computeAxisSplitRatio({
+        clientPos: 0,
+        containerStart: 50,
+        containerSize: 600,
+        wasSnapped: false,
+      })
+    ).toEqual({ ratio: SPLIT_MIN_RATIO, snapped: false });
+
+    expect(
+      computeAxisSplitRatio({
+        clientPos: 900,
+        containerStart: 50,
+        containerSize: 600,
+        wasSnapped: false,
+      })
+    ).toEqual({ ratio: SPLIT_MAX_RATIO, snapped: false });
   });
 });

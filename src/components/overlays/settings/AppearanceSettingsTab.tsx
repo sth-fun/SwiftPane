@@ -2,6 +2,7 @@ import React from "react";
 import { formatMessage, getDictionary } from "../../../i18n";
 import { ALL_COLUMNS } from "../../../lib/columns";
 import { useAppStore } from "../../../stores/useAppStore";
+import type { PaneLayout } from "../../../types";
 
 interface AppearanceSettingsTabProps {
   onCustomizeColumns: () => void;
@@ -17,8 +18,8 @@ export const AppearanceSettingsTab: React.FC<AppearanceSettingsTabProps> = ({
   const setTheme = useAppStore((s) => s.setTheme);
   const density = useAppStore((s) => s.density);
   const setDensity = useAppStore((s) => s.setDensity);
-  const isDualPane = useAppStore((s) => s.isDualPane);
-  const setIsDualPane = useAppStore((s) => s.setIsDualPane);
+  const paneLayout = useAppStore((s) => s.paneLayout);
+  const setPaneLayout = useAppStore((s) => s.setPaneLayout);
   const visibleColumns = useAppStore((s) => s.visibleColumns);
 
   return (
@@ -67,31 +68,30 @@ export const AppearanceSettingsTab: React.FC<AppearanceSettingsTabProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
-        <span className="text-[13px]">{t.settings.paneLayout}</span>
-        <div className="flex rounded-lg p-0.5 bg-[var(--bg-app)] border border-[var(--border-subtle)]">
-          <button
-            type="button"
-            onClick={() => setIsDualPane(true)}
-            className={`px-3 py-1 rounded-md text-[12px] transition-colors ${
-              isDualPane
-                ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {t.settings.dualPane}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsDualPane(false)}
-            className={`px-3 py-1 rounded-md text-[12px] transition-colors ${
-              !isDualPane
-                ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {t.settings.singlePane}
-          </button>
+      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] gap-3">
+        <span className="text-[13px] shrink-0">{t.settings.paneLayout}</span>
+        <div className="flex flex-wrap justify-end rounded-lg p-0.5 bg-[var(--bg-app)] border border-[var(--border-subtle)]">
+          {(
+            [
+              ["single", t.settings.singlePane],
+              ["dual-horizontal", t.settings.dualHorizontal],
+              ["dual-vertical", t.settings.dualVertical],
+              ["grid", t.settings.gridPane],
+            ] as ReadonlyArray<readonly [PaneLayout, string]>
+          ).map(([layoutId, label]) => (
+            <button
+              key={layoutId}
+              type="button"
+              onClick={() => setPaneLayout(layoutId)}
+              className={`px-2.5 py-1 rounded-md text-[12px] transition-colors ${
+                paneLayout === layoutId
+                  ? "bg-[var(--bg-pill-active)] shadow-[var(--shadow-card)] font-medium text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 

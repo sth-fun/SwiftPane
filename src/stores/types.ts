@@ -11,6 +11,7 @@ import type {
   LocaleCode,
   NetworkEntry,
   PaneId,
+  PaneLayout,
   PaneRuntime,
   PinnedCustomItem,
   SizeFormatMode,
@@ -46,8 +47,10 @@ export interface AppState {
   theme: ThemeMode;
   density: DensityMode;
   locale: LocaleCode;
+  paneLayout: PaneLayout;
   isDualPane: boolean;
   splitRatio: number;
+  verticalSplitRatio: number;
   sidebarWidth: number;
   showHidden: boolean;
   foldersFirst: boolean;
@@ -99,9 +102,11 @@ export interface AppState {
   // Actions
   setTheme: (theme: ThemeMode) => void;
   setDensity: (density: DensityMode) => void;
+  setPaneLayout: (layout: PaneLayout) => void;
   setIsDualPane: (dual: boolean) => void;
   toggleDualPane: () => void;
   setSplitRatio: (ratio: number) => void;
+  setVerticalSplitRatio: (ratio: number) => void;
   setShowHidden: (show: boolean) => void;
   setFoldersFirst: (val: boolean) => void;
   setDoubleClickBlankToGoUp: (val: boolean) => void;

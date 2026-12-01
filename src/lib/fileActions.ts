@@ -1,14 +1,15 @@
 import { formatMessage, getDictionary } from "../i18n";
 import { isVirtualPath, normalizeFolderKey } from "./folderPrefs";
 import { formatAttributes, getParentPath } from "./format";
+import { getTransferTargetPane, getVisiblePanes } from "./paneLayout";
 import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
-import type {
-  FileEntry,
-  PaneId,
-  SortDirection,
-  SortField,
-  SyncStatus,
+import {
+  type FileEntry,
+  type PaneId,
+  type SortDirection,
+  type SortField,
+  type SyncStatus,
 } from "../types";
 
 const SYNC_SORT_RANK: Record<SyncStatus, number> = {
@@ -139,11 +140,9 @@ export function filterValidTransferSources(
 export async function refreshBothPanes(): Promise<void> {
   const store = useAppStore.getState();
   store.notifyFsChanged(null);
-  if (store.isDualPane) {
-    await Promise.all([store.refreshPane("left"), store.refreshPane("right")]);
-  } else {
-    await store.refreshPane("left");
-  }
+  await Promise.all(
+    getVisiblePanes(store.paneLayout).map((paneId) => store.refreshPane(paneId))
+  );
 }
 
 export async function performPaste(destDir: string): Promise<void> {
@@ -210,16 +209,19 @@ export async function transferToOtherPane(
   mode: "copy" | "move"
 ): Promise<void> {
   const store = useAppStore.getState();
-  const targetPane: PaneId = sourcePane === "left" ? "right" : "left";
-  const targetTab = store.getActiveTab(targetPane);
+  const targetPane = getTransferTargetPane(
+    store.paneLayout,
+    sourcePane,
+    (candidate) => {
+      const tab = store.getActiveTab(candidate);
+      return Boolean(tab) && !isVirtualPath(tab.path);
+    }
+  );
+  const targetTab = targetPane ? store.getActiveTab(targetPane) : null;
   const selected = store.paneRuntime[sourcePane].selectedPaths;
 
   if (selected.length === 0) return;
-  if (
-    !store.isDualPane ||
-    !targetTab ||
-    isVirtualPath(targetTab.path)
-  ) {
+  if (!targetTab || isVirtualPath(targetTab.path)) {
     const t = getDictionary(store.locale);
     store.showToast(t.toasts.openDestOtherPane, "error");
     return;
