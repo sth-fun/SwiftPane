@@ -56,6 +56,8 @@ export const AboutSettingsTab: React.FC = () => {
   const updateInfo = useAppStore((s) => s.updateInfo);
   const updateProgress = useAppStore((s) => s.updateProgress);
   const updateError = useAppStore((s) => s.updateError);
+  const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
+  const setAutoCheckUpdates = useAppStore((s) => s.setAutoCheckUpdates);
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const installUpdate = useAppStore((s) => s.installUpdate);
 
@@ -312,6 +314,18 @@ export const AboutSettingsTab: React.FC = () => {
             </div>
           )}
         </div>
+
+        <label className="flex items-center justify-between px-3.5 py-2.5 gap-3 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors">
+          <span className="text-[var(--text-secondary)]">
+            {t.settings.autoCheckUpdates}
+          </span>
+          <input
+            type="checkbox"
+            checked={autoCheckUpdates}
+            onChange={(e) => setAutoCheckUpdates(e.target.checked)}
+            className="w-4 h-4 accent-[var(--accent)] cursor-pointer shrink-0"
+          />
+        </label>
 
         {metadataRows.map((row) => (
           <div key={row.label} className="flex items-center justify-between px-3.5 py-2.5">

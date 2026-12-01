@@ -4,7 +4,9 @@ import { useAppStore } from "../../../stores/useAppStore";
 
 export const ShortcutsSettingsTab: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
+  const globalShortcut = useAppStore((s) => s.globalShortcut);
   const t = getDictionary(locale);
+  const resolvedHotkey = globalShortcut.trim() || t.toasts.shortcutDisabled;
 
   return (
     <div className="space-y-4">
@@ -21,7 +23,7 @@ export const ShortcutsSettingsTab: React.FC = () => {
               >
                 <span className="text-[var(--text-secondary)]">{desc}</span>
                 <kbd className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] mono-font text-[11px] text-[var(--text-primary)]">
-                  {key}
+                  {key === "Alt + E" ? resolvedHotkey : key}
                 </kbd>
               </div>
             ))}

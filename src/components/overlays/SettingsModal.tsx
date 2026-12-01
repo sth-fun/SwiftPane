@@ -196,9 +196,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
             {activeTab === "general" && <GeneralSettingsTab />}
-            {activeTab === "appearance" && (
-              <AppearanceSettingsTab onCustomizeColumns={() => setActiveTab("columns")} />
-            )}
+            {activeTab === "appearance" && <AppearanceSettingsTab />}
             {activeTab === "toolbar" && <ToolbarSettingsTab />}
             {activeTab === "columns" && <ColumnsSettingsTab />}
             {activeTab === "shortcuts" && <ShortcutsSettingsTab />}

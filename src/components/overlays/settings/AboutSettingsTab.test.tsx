@@ -266,4 +266,18 @@ describe("AboutSettingsTab", () => {
     render(<AboutSettingsTab />);
     expect(screen.getByRole("button", { name: "Update to v0.3.0" })).toBeInTheDocument();
   });
+
+  it("renders and toggles autoCheckUpdates inside the About version table", async () => {
+    const user = userEvent.setup();
+    render(<AboutSettingsTab />);
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Automatically check for updates",
+    });
+    expect(checkbox).toBeChecked();
+
+    await user.click(checkbox);
+    expect(useAppStore.getState().autoCheckUpdates).toBe(false);
+    expect(checkbox).not.toBeChecked();
+  });
 });
