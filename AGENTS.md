@@ -18,7 +18,7 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 - `src/hooks/` — Reusable window/global interaction hooks (`useFileDrag.ts`, `useKeyboardShortcuts.ts`).
 - `src/stores/` — Domain Zustand slices (`slices/paneSlice.ts`, `slices/sidebarSlice.ts`, `slices/settingsSlice.ts`, `slices/overlaySlice.ts`), shared helpers/types (`storeHelpers.ts`, `types.ts`), and `useAppStore.ts` (`swiftpane-storage-v1` persistence & schema merge).
 - `src/lib/` — Pure helpers and boundary adapters: typed IPC bindings (`tauri.ts`), shared file operations (`fileActions.ts`), virtual-path/folder-key & view-preference helpers (`folderPrefs.ts`), formatting/path utilities (`format.ts`), column & toolbar registries (`columns.ts`, `toolbarActions.ts`), native menu bridge (`nativeMenu.ts`), and HTML sanitizer (`sanitizeHtml.ts`).
-- `src/i18n/` — Typed translation dictionaries (`en.ts`, `index.ts`). **Never hardcode UI copy in components**; add keys to `en.ts` first so future language packs remain drop-in.
+- `src/i18n/` — Typed multi-language dictionaries (`en.ts`, `zh-CN.ts`, `zh-TW.ts`, `ja.ts`), system locale detection & localized display helpers (`index.ts`), and parity tests (`i18n.test.ts`).
 - `src/types.ts` — Shared frontend domain types and virtual path constants (`VIRTUAL_HOME`, `VIRTUAL_RECYCLE_BIN`).
 - `src/test/setup.ts` & `vitest.config.ts` — Vitest + jsdom + React Testing Library setup for colocated `*.test.{ts,tsx}` suites.
 
@@ -37,6 +37,7 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 - `preview.rs` — Bounded 512 KB text/code reader (`UTF-8` / `UTF-16` / `GB18030`), dotfile recognition, and cloud-placeholder skip.
 
 ### Architectural Rules
+- **Think through the complete UI interaction logic before editing**: for any UI or interaction change (layout, resizing, drag & drop, selection, scrolling, keyboard/mouse flows), never patch only the immediate symptom. Map out the full state transitions (idle, active interaction, release/commit, boundary conditions, and layout-independent invariants) before writing code; whenever requirements or expected behavior are ambiguous, confirm with the user first.
 - Keep `src/App.tsx`, views, and Tauri `#[tauri::command]` handlers thin; separate pure parsing, validation, sorting, and path normalization from DOM/OS side effects (**Functional Core, Imperative Shell**).
 - Maintain a **Single Source of Truth**: route all IPC through `src/lib/tauri.ts`, use `isVirtualPath()` and `normalizeFolderKey()` (`src/lib/folderPrefs.ts`) instead of ad-hoc comparisons, and keep per-pane runtime state isolated.
 - Place new settings inside the categorized tabs of `src/components/overlays/settings/` rendered by `SettingsModal.tsx`.
@@ -74,6 +75,11 @@ Keep every change aligned with its core goals: **zero UI freezes, crash-isolated
 7. **Window Startup, Tray & Taskbar Integrity**:
    - Preserve `visible: false` startup in `tauri.conf.json`, exclude `StateFlags::VISIBLE` in `tauri-plugin-window-state`, and reveal via `setTimeout(..., 0)` -> `revealMainWindow` (do **not** use hidden-window `requestAnimationFrame`, which WebView2 throttles and causes maximize flicker).
    - Preserve `SetCurrentProcessExplicitAppUserModelID("com.swiftpane.explorer")`, explicit `win.set_icon(...)`, the 6-size Win32 `src-tauri/icons/icon.ico`, `window.label() == "main"` tray close guarding, and rollback to `state.current_shortcut` when `set_global_shortcut` fails to register.
+
+8. **Multi-Language (i18n) Discipline**:
+   - Support all four shipped locales (`en`, `zh-CN`, `zh-TW`, `ja`), detect OS/system language on first launch via `detectSystemLocale()` (falling back to `"en"` when unsupported), sync `<html lang>`, and keep the native system tray menu synchronized via `set_tray_labels`.
+   - Never hardcode user-visible strings in frontend components or backend UI payloads. Add new keys to `src/i18n/en.ts` first and mirror every key and `{placeholder}` across `zh-CN.ts`, `zh-TW.ts`, and `ja.ts` (enforced by `Translations` and `src/i18n/i18n.test.ts`). Use `formatMessage` templates instead of English grammar fragment concatenation.
+   - Localize dynamic or OS-sourced labels at render time (`getLocalizedTabTitle`, `getBreadcrumbSegments`, `getFileTypeLabel`, `getPreviewFileTypeLabel`, `getPreviewEncodingLabel`, `getDriveDisplayName` using raw OS `DriveInfo.label`, `getTerminalLabel`, `formatDateTime`, `formatAttributes`, `formatBytes`, and locale-aware `Intl.Collator`) so switching languages updates the entire UI immediately without stale persisted English text.
 
 ---
 
