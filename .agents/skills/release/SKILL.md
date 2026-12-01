@@ -103,9 +103,16 @@ git push origin vX.Y.Z
 Wait for [`.github/workflows/release.yml`](../../../.github/workflows/release.yml) to finish and confirm both artifacts are publicly attached:
 
 ```powershell
-gh run list --workflow release.yml --limit 3
-gh run watch <run-id> --exit-status
-gh release view vX.Y.Z --json tagName,name,isDraft,url,assets --jq '{tag: .tagName, name: .name, draft: .isDraft, url: .url, assets: [.assets[].name]}'
+$run = gh run list --workflow release.yml --limit 5 --json databaseId,headBranch,status,conclusion | ConvertFrom-Json | Where-Object { $_.headBranch -eq "vX.Y.Z" } | Select-Object -First 1
+gh run watch $run.databaseId --exit-status
+$rel = gh release view vX.Y.Z --json tagName,name,isDraft,url,assets | ConvertFrom-Json
+[pscustomobject]@{
+  tag    = $rel.tagName
+  name   = $rel.name
+  draft  = $rel.isDraft
+  url    = $rel.url
+  assets = $rel.assets | Select-Object name, size, url
+} | ConvertTo-Json -Depth 4
 ```
 
 Expected assets for build `#N`:
@@ -147,6 +154,27 @@ git add -- src/worker.js sites/swiftpane/index.html sites/swiftpane/app.js sites
 git commit -m "chore(swiftpane): update vX.Y.Z build N release metadata"
 git push origin main
 Pop-Location
+```
+
+5. After Cloudflare Workers Builds finishes auto-deploying (~30s), verify all live `swiftpane.sthfun.app` endpoints return `vX.Y.Z` (`build N`), both legacy `url` and Cloudflare `proxyUrl`, static HTML filenames/checksums, and HTTP `200` on both proxied binaries:
+
+```powershell
+$api = Invoke-RestMethod -Uri "https://swiftpane.sthfun.app/api/latest-release"
+$api | Select-Object tag, buildNumber, @{n="amd64";e={$_.assets.amd64 | Select-Object name,size,url,proxyUrl}}, @{n="arm64";e={$_.assets.arm64 | Select-Object name,size,url,proxyUrl}} | ConvertTo-Json -Depth 4
+
+$html = (Invoke-WebRequest -Uri "https://swiftpane.sthfun.app/" -UseBasicParsing).Content
+$html -match "swift-pane-vX\.Y\.Z-buildN-windows-amd64\.exe" -and $html -match "<sha256-amd64>"
+$html -match "swift-pane-vX\.Y\.Z-buildN-windows-arm64\.exe" -and $html -match "<sha256-arm64>"
+
+foreach ($arch in @("amd64", "arm64")) {
+  $url = "https://swiftpane.sthfun.app/downloads/vX.Y.Z/swift-pane-vX.Y.Z-buildN-windows-$arch.exe"
+  $head = Invoke-WebRequest -Method Head -Uri $url -UseBasicParsing
+  [pscustomobject]@{
+    arch          = $arch
+    status        = $head.StatusCode
+    contentLength = ($head.Headers["Content-Length"] | Select-Object -First 1)
+  }
+}
 ```
 
 ---
