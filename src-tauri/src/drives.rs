@@ -259,13 +259,13 @@ pub fn get_drives_sync() -> Vec<DriveInfo> {
             let effective_label = if label.is_empty() {
                 stub.fallback_label.to_string()
             } else {
-                label
+                label.clone()
             };
             let display_name = format!("{} ({}:)", effective_label, stub.letter);
             DriveInfo {
                 letter: stub.letter,
                 path: stub.drive_path,
-                label: effective_label,
+                label,
                 display_name,
                 is_system: stub.is_system,
                 drive_type: stub.drive_type.to_string(),

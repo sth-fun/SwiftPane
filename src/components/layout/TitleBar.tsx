@@ -16,7 +16,7 @@ import {
   Copy,
   X,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary } from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PaneLayout } from "../../types";
 import { PopupMenuContainer } from "../common/PopupMenu";
@@ -187,7 +187,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenSettings }) => {
             aria-haspopup="menu"
             aria-expanded={layoutMenuPos !== null}
             aria-label={t.titlebar.layoutMenu}
-            title={`${t.titlebar.layoutMenu}: ${activeLayoutOption.label} (F3)`}
+            title={formatMessage(t.titlebar.layoutButtonTitle, {
+              menu: t.titlebar.layoutMenu,
+              layout: activeLayoutOption.label,
+            })}
             className={`h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[12px] transition-colors ${
               paneLayout !== "single"
                 ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"

@@ -1,19 +1,27 @@
+import { formatMessage } from "../i18n";
+import { en, type Translations } from "../i18n/en";
 import { isVirtualPath } from "./folderPrefs";
 import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
   type DateFormatMode,
+  type LocaleCode,
   type SizeFormatMode,
 } from "../types";
 
-export function formatBytes(bytes: number, mode: SizeFormatMode = "auto"): string {
+export function formatBytes(
+  bytes: number,
+  mode: SizeFormatMode = "auto",
+  locale?: LocaleCode
+): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  const numberLocale = locale ?? "en-US";
   if (mode === "bytes") {
-    return `${Math.round(bytes).toLocaleString("en-US")} B`;
+    return `${Math.round(bytes).toLocaleString(numberLocale)} B`;
   }
   if (mode === "kb") {
     const kb = bytes === 0 ? 0 : Math.max(1, Math.ceil(bytes / 1024));
-    return `${kb.toLocaleString("en-US")} KB`;
+    return `${kb.toLocaleString(numberLocale)} KB`;
   }
   if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -26,7 +34,11 @@ export function formatBytes(bytes: number, mode: SizeFormatMode = "auto"): strin
   return `${value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)} ${units[idx]}`;
 }
 
-export function formatDateTime(ms: number, mode: DateFormatMode = "standard"): string {
+export function formatDateTime(
+  ms: number,
+  mode: DateFormatMode = "standard",
+  t?: Translations
+): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
   const d = new Date(ms);
   const y = d.getFullYear();
@@ -39,50 +51,65 @@ export function formatDateTime(ms: number, mode: DateFormatMode = "standard"): s
     return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
   }
   if (mode === "relative") {
+    const rel = t?.relativeTime ?? en.relativeTime;
     const diffMs = Date.now() - ms;
     if (diffMs < 0) return `${y}-${m}-${day}`;
     const mins = Math.floor(diffMs / 60_000);
-    if (mins < 1) return "Just now";
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 1) return rel.justNow;
+    if (mins < 60) return formatMessage(rel.minutesAgo, { count: mins });
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
+    if (hours < 24) return formatMessage(rel.hoursAgo, { count: hours });
     const days = Math.floor(hours / 24);
-    if (days === 1) return "Yesterday";
-    if (days <= 30) return `${days}d ago`;
+    if (days === 1) return rel.yesterday;
+    if (days <= 30) return formatMessage(rel.daysAgo, { count: days });
     return `${y}-${m}-${day}`;
   }
   return `${y}-${m}-${day} ${hh}:${mm}`;
 }
 
-const ATTRIBUTE_DEFS: Array<[number, string, string]> = [
-  [0x0001, "R", "Read-only"],
-  [0x0002, "H", "Hidden"],
-  [0x0004, "S", "System"],
-  [0x0020, "A", "Archive"],
-  [0x0400, "L", "Link"],
-  [0x0800, "C", "Compressed"],
-  [0x4000, "E", "Encrypted"],
-  [0x1000, "O", "Offline"],
+type AttributeLabelKey =
+  | "readOnly"
+  | "hidden"
+  | "system"
+  | "archive"
+  | "link"
+  | "compressed"
+  | "encrypted"
+  | "offline";
+
+const ATTRIBUTE_DEFS: Array<[number, string, AttributeLabelKey]> = [
+  [0x0001, "R", "readOnly"],
+  [0x0002, "H", "hidden"],
+  [0x0004, "S", "system"],
+  [0x0020, "A", "archive"],
+  [0x0400, "L", "link"],
+  [0x0800, "C", "compressed"],
+  [0x4000, "E", "encrypted"],
+  [0x1000, "O", "offline"],
 ];
 
-export function formatAttributes(attrs: number): { short: string; detail: string } {
+export function formatAttributes(
+  attrs: number,
+  t?: Translations
+): { short: string; detail: string } {
+  const attrDict = t?.attributes ?? en.attributes;
   const flags: string[] = [];
   const names: string[] = [];
-  for (const [mask, code, label] of ATTRIBUTE_DEFS) {
+  for (const [mask, code, labelKey] of ATTRIBUTE_DEFS) {
     if ((attrs & mask) !== 0) {
       flags.push(code);
-      names.push(label);
+      names.push(attrDict[labelKey]);
     }
   }
   return {
     short: flags.join("") || "—",
-    detail: names.join(", ") || "Normal",
+    detail: names.join(attrDict.separator) || attrDict.normal,
   };
 }
 
-export function getTabTitle(path: string): string {
-  if (path === VIRTUAL_HOME) return "Home";
-  if (path === VIRTUAL_RECYCLE_BIN) return "Recycle Bin";
+export function getTabTitle(path: string, t?: Translations): string {
+  if (path === VIRTUAL_HOME) return t?.sidebar.home ?? "Home";
+  if (path === VIRTUAL_RECYCLE_BIN) return t?.sidebar.recycleBin ?? "Recycle Bin";
   const trimmed = path.replace(/[\\/]+$/, "");
   if (!trimmed) return path;
   if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
@@ -118,9 +145,18 @@ export interface BreadcrumbSegment {
   path: string;
 }
 
-export function getBreadcrumbSegments(path: string): BreadcrumbSegment[] {
-  if (path === VIRTUAL_HOME) return [{ label: "Home", path: VIRTUAL_HOME }];
-  if (path === VIRTUAL_RECYCLE_BIN) return [{ label: "Recycle Bin", path: VIRTUAL_RECYCLE_BIN }];
+export function getBreadcrumbSegments(
+  path: string,
+  t?: Translations
+): BreadcrumbSegment[] {
+  if (path === VIRTUAL_HOME) {
+    return [{ label: t?.sidebar.home ?? "Home", path: VIRTUAL_HOME }];
+  }
+  if (path === VIRTUAL_RECYCLE_BIN) {
+    return [
+      { label: t?.sidebar.recycleBin ?? "Recycle Bin", path: VIRTUAL_RECYCLE_BIN },
+    ];
+  }
 
   const normalized = path.trim().replace(/\//g, "\\").replace(/\\+$/, "");
   if (normalized.startsWith("\\\\")) {

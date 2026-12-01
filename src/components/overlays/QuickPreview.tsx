@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Marked } from "marked";
 import { ExternalLink, Maximize2, Minimize2, X, File as FileIcon } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import {
+  formatMessage,
+  getDictionary,
+  getPreviewEncodingLabel,
+  getPreviewFileTypeLabel,
+} from "../../i18n";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
 import { api } from "../../lib/tauri";
@@ -162,11 +167,11 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="font-semibold text-[13.5px] truncate">{entry.name}</span>
             <span className="text-[11.5px] px-2 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-secondary)] shrink-0 tabular-nums">
-              {formatBytes(entry.size)}
+              {formatBytes(entry.size, "auto", locale)}
             </span>
             {data?.kind === "text" && (
               <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
-                {data.encoding}
+                {getPreviewEncodingLabel(data.encoding, t)}
               </span>
             )}
           </div>
@@ -263,7 +268,9 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
             <div className="flex-1 flex flex-col min-h-0">
               {data.truncated && (
                 <div className="px-4 py-1.5 text-[11.5px] bg-[var(--accent-soft)] text-[var(--accent)] border-b border-[var(--border-subtle)] shrink-0">
-                  {t.preview.truncatedNotice} {formatBytes(data.totalBytes)}
+                  {formatMessage(t.preview.truncatedNoticeTemplate, {
+                    size: formatBytes(data.totalBytes, "auto", locale),
+                  })}
                 </div>
               )}
               {data.isMarkdown && renderMarkdown ? (
@@ -289,19 +296,31 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
               <div className="w-[340px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3.5 space-y-2 text-[12.5px]">
                 <div className="flex justify-between">
                   <span className="text-[var(--text-muted)]">{t.preview.typeLabel}</span>
-                  <span>{data.fileType}</span>
+                  <span>
+                    {getPreviewFileTypeLabel(
+                      entry,
+                      Boolean(data.isCloudPlaceholder),
+                      t
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-muted)]">{t.preview.sizeLabel}</span>
-                  <span className="tabular-nums">{formatBytes(data.size)}</span>
+                  <span className="tabular-nums">
+                    {formatBytes(data.size, "auto", locale)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-muted)]">{t.preview.createdLabel}</span>
-                  <span className="tabular-nums">{formatDateTime(data.createdMs)}</span>
+                  <span className="tabular-nums">
+                    {formatDateTime(data.createdMs, "standard", t)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-muted)]">{t.preview.modifiedLabel}</span>
-                  <span className="tabular-nums">{formatDateTime(data.modifiedMs)}</span>
+                  <span className="tabular-nums">
+                    {formatDateTime(data.modifiedMs, "standard", t)}
+                  </span>
                 </div>
               </div>
             </div>

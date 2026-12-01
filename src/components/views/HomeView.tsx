@@ -1,7 +1,9 @@
 import React from "react";
 import { Clock } from "lucide-react";
 import {
+  formatMessage,
   getDictionary,
+  getDriveDisplayName,
   getDriveTypeLabel,
   getKnownFolderLabel,
 } from "../../i18n";
@@ -148,7 +150,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                 <DriveFluentIcon className="w-8 h-8 shrink-0 mt-0.5" isSystem={drive.isSystem} />
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                    {drive.displayName}
+                    {getDriveDisplayName(drive, t)}
                   </div>
                   {drive.totalBytes > 0 ? (
                     <>
@@ -161,7 +163,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                         />
                       </div>
                       <div className="text-[11.5px] text-[var(--text-secondary)] mt-1.5 tabular-nums">
-                        {formatBytes(drive.freeBytes)} {t.home.freeOf} {formatBytes(drive.totalBytes)}
+                        {formatMessage(t.home.freeOfTemplate, {
+                          free: formatBytes(drive.freeBytes, "auto", locale),
+                          total: formatBytes(drive.totalBytes, "auto", locale),
+                        })}
                       </div>
                     </>
                   ) : (
@@ -201,7 +206,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ paneId }) => {
                 >
                   <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                   <span className="text-[13px] font-medium text-[var(--text-primary)] shrink-0">
-                    {getTabTitle(rp)}
+                    {getTabTitle(rp, t)}
                   </span>
                   <span className="text-[12px] text-[var(--text-muted)] truncate">{rp}</span>
                 </button>

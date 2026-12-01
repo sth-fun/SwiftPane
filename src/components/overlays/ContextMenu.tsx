@@ -19,7 +19,7 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary, getTerminalLabel } from "../../i18n";
 import {
   copyPathsToClipboard,
   deleteSelectedPaths,
@@ -106,11 +106,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     single?.isDir &&
       isPathPinned(single.path, knownFolders, hiddenKnownIds, customPinned)
   );
-  const activeTerminalLabel = availableTerminals.find(
+  const activeTerminal = availableTerminals.find(
     (item) => item.id === defaultTerminal
-  )?.label;
-  const openTerminalLabel = activeTerminalLabel
-    ? `${t.contextMenu.openTerminalIn} ${activeTerminalLabel}`
+  );
+  const openTerminalLabel = activeTerminal
+    ? formatMessage(t.contextMenu.openTerminalTemplate, {
+        terminal: getTerminalLabel(activeTerminal, t),
+      })
     : t.contextMenu.openTerminal;
 
   const closeAndRun = (fn: () => void | Promise<void>) => {
@@ -319,7 +321,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       <PopupMenuItem
         icon={<MoreHorizontal className="w-3.5 h-3.5" />}
         label={t.contextMenu.showMoreOptions}
-        shortcut="Shift+RClick"
+        shortcut={t.contextMenu.shiftRightClick}
         onClick={() => {
           const cx = contextMenu.x;
           const cy = contextMenu.y;

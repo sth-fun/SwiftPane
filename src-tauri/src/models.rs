@@ -106,6 +106,7 @@ pub enum PreviewData {
         created_ms: i64,
         modified_ms: i64,
         file_type: String,
+        is_cloud_placeholder: bool,
     },
 }
 

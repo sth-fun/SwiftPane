@@ -76,6 +76,8 @@ export const api = {
     invoke<void>("set_minimize_to_tray", { enabled }),
   setGlobalShortcut: (shortcut: string) =>
     invoke<void>("set_global_shortcut", { shortcut }),
+  setTrayLabels: (showLabel: string, quitLabel: string) =>
+    invoke<void>("set_tray_labels", { showLabel, quitLabel }),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   checkForUpdate: () => invoke<UpdateCheckResult>("check_for_update"),
   downloadAndInstallUpdate: (

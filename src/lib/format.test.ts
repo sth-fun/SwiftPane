@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getDictionary } from "../i18n";
 import { VIRTUAL_HOME, VIRTUAL_RECYCLE_BIN } from "../types";
 import {
   formatAttributes,
@@ -89,5 +90,32 @@ describe("format helpers", () => {
     expect(thumbUrl("D:\\img test.png", 96)).toBe(
       "http://swiftthumb.localhost/thumb?path=D%3A%5Cimg%20test.png&size=96"
     );
+  });
+
+  it("formats relative time, attributes, tabs, and breadcrumbs using localized dictionaries", () => {
+    const zhCN = getDictionary("zh-CN");
+    const zhTW = getDictionary("zh-TW");
+    const ja = getDictionary("ja");
+
+    const now = new Date(2025, 0, 10, 12, 0, 0).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    expect(formatDateTime(now - 20_000, "relative", zhCN)).toBe("刚刚");
+    expect(formatDateTime(now - 5 * 60_000, "relative", zhCN)).toBe("5 分钟前");
+    expect(formatDateTime(now - 24 * 3600_000, "relative", zhCN)).toBe("昨天");
+
+    expect(formatAttributes(0, zhCN)).toEqual({ short: "—", detail: "正常" });
+    expect(formatAttributes(0x0001 | 0x0002 | 0x1000, zhCN)).toEqual({
+      short: "RHO",
+      detail: "只读、隐藏、脱机",
+    });
+
+    expect(getTabTitle(VIRTUAL_HOME, zhCN)).toBe("主页");
+    expect(getTabTitle(VIRTUAL_RECYCLE_BIN, zhTW)).toBe("資源回收筒");
+    expect(getBreadcrumbSegments(VIRTUAL_HOME, ja)).toEqual([
+      { label: "ホーム", path: VIRTUAL_HOME },
+    ]);
+    expect(getBreadcrumbSegments(VIRTUAL_RECYCLE_BIN, zhCN)).toEqual([
+      { label: "回收站", path: VIRTUAL_RECYCLE_BIN },
+    ]);
   });
 });

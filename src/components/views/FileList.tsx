@@ -181,6 +181,7 @@ export const FileList: React.FC<FileListProps> = ({
     columnWidths,
     dateFormat,
     sizeFormat,
+    locale,
     sortedEntries,
     t,
     headerRowRef,
@@ -541,6 +542,7 @@ export const FileList: React.FC<FileListProps> = ({
                     visibleColumns={visibleColumns}
                     dateFormat={dateFormat}
                     sizeFormat={sizeFormat}
+                    locale={locale}
                     isSelected={selectedSet.has(entry.path)}
                     isFocused={
                       activePane === paneId && runtime.focusedPath === entry.path

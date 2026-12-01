@@ -17,7 +17,7 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { getDictionary, getTerminalLabel } from "../../i18n";
 import {
   copyPathsToClipboard,
   deleteSelectedPaths,
@@ -203,9 +203,12 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   }, [runtime.entries, runtime.selectedPaths]);
 
   const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
-  const activeTerminalLabel =
-    availableTerminals.find((item) => item.id === defaultTerminal)?.label ??
-    t.toolbarActions.openTerminal;
+  const activeTerminal = availableTerminals.find(
+    (item) => item.id === defaultTerminal
+  );
+  const activeTerminalLabel = activeTerminal
+    ? getTerminalLabel(activeTerminal, t)
+    : t.toolbarActions.openTerminal;
 
   const isActionDisabled = (meta: ToolbarActionMeta): boolean => {
     if (meta.requiresSelection && runtime.selectedPaths.length === 0) return true;

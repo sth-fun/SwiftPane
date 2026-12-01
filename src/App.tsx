@@ -100,6 +100,12 @@ export function App() {
     return () => mq.removeEventListener("change", apply);
   }, [theme]);
 
+  // Sync <html lang> and tray context menu labels with active locale
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    void api.setTrayLabels(t.tray.show, t.tray.quit).catch(() => {});
+  }, [locale, t.tray.show, t.tray.quit]);
+
   // Reveal main window immediately after first commit without waiting on throttled hidden rAF ticks
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -358,7 +364,9 @@ export function App() {
       tab.filter,
       tab.sortField,
       tab.sortDirection,
-      store.foldersFirst
+      store.foldersFirst,
+      getDictionary(store.locale),
+      store.locale
     ).filter((e) => !e.isDir);
     if (list.length === 0) return;
     const idx = list.findIndex((e) => e.path === target.entry.path);
@@ -527,7 +535,9 @@ export function App() {
       <ConfirmDialog
         open={permDeletePaths !== null}
         title={t.dialogs.confirmDeleteTitle}
-        message={`${t.dialogs.confirmDeleteMsg} (${permDeletePaths?.length ?? 0})`}
+        message={formatMessage(t.dialogs.confirmDeleteCountMsg, {
+          count: permDeletePaths?.length ?? 0,
+        })}
         confirmLabel={t.dialogs.confirm}
         cancelLabel={t.dialogs.cancel}
         onConfirm={() => {

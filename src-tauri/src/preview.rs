@@ -195,7 +195,8 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
                 size,
                 created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
                 modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
-                file_type: format!("{} (Cloud placeholder)", file_type),
+                file_type,
+                is_cloud_placeholder: true,
             });
         }
 
@@ -215,6 +216,7 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
                 created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
                 modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
                 file_type,
+                is_cloud_placeholder: false,
             });
         }
 
@@ -272,6 +274,7 @@ pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
             created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
             modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
             file_type,
+            is_cloud_placeholder: false,
         })
     })
     .await

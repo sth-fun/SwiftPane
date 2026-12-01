@@ -174,7 +174,14 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
           <RecycleBinFluentIcon className="w-5 h-5" />
           <span className="font-semibold text-[13.5px]">{t.recycleBin.title}</span>
           <span className="text-[12px] text-[var(--text-muted)] tabular-nums">
-            ({items.length} {t.recycleBin.itemsCount})
+            (
+            {formatMessage(
+              items.length === 1
+                ? t.recycleBin.itemsCountSingle
+                : t.recycleBin.itemsCountPlural,
+              { count: items.length }
+            )}
+            )
           </span>
         </div>
 
@@ -253,10 +260,10 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
                     {item.originalPath}
                   </div>
                   <div className="text-[var(--text-secondary)] tabular-nums">
-                    {formatDateTime(item.deletedMs)}
+                    {formatDateTime(item.deletedMs, "standard", t)}
                   </div>
                   <div className="text-right text-[var(--text-secondary)] tabular-nums">
-                    {item.isDir ? "—" : formatBytes(item.size)}
+                    {item.isDir ? "—" : formatBytes(item.size, "auto", locale)}
                   </div>
                 </div>
               );

@@ -12,7 +12,7 @@ export type PaneLayout =
   | "grid";
 export type ThemeMode = "system" | "light" | "dark";
 export type DensityMode = "comfortable" | "compact";
-export type LocaleCode = "en";
+export type LocaleCode = "en" | "zh-CN" | "zh-TW" | "ja";
 export type ColumnKey =
   | "name"
   | "created"
@@ -150,6 +150,7 @@ export type PreviewData =
       createdMs: number;
       modifiedMs: number;
       fileType: string;
+      isCloudPlaceholder?: boolean;
     };
 
 export interface PinnedCustomItem {

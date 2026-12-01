@@ -1,4 +1,5 @@
-import { formatMessage, getDictionary } from "../i18n";
+import { formatMessage, getDictionary, getFileTypeLabel } from "../i18n";
+import type { Translations } from "../i18n/en";
 import { isVirtualPath, normalizeFolderKey } from "./folderPrefs";
 import { formatAttributes, getParentPath } from "./format";
 import { getTransferTargetPane, getVisiblePanes } from "./paneLayout";
@@ -6,6 +7,7 @@ import { api } from "./tauri";
 import { useAppStore } from "../stores/useAppStore";
 import {
   type FileEntry,
+  type LocaleCode,
   type PaneId,
   type SortDirection,
   type SortField,
@@ -19,21 +21,37 @@ const SYNC_SORT_RANK: Record<SyncStatus, number> = {
   pinned: 3,
 };
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const collatorCache = new Map<string, Intl.Collator>();
+
+function getCollator(locale?: LocaleCode): Intl.Collator {
+  const key = locale ?? "";
+  let cached = collatorCache.get(key);
+  if (!cached) {
+    cached = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+    collatorCache.set(key, cached);
+  }
+  return cached;
+}
 
 export function sortAndFilterEntries(
   entries: FileEntry[],
   filter: string,
   sortField: SortField,
   sortDirection: SortDirection,
-  foldersFirst: boolean
+  foldersFirst: boolean,
+  t?: Translations,
+  locale?: LocaleCode
 ): FileEntry[] {
+  const collator = getCollator(locale);
+  const typeLabelFor = (e: FileEntry) =>
+    t ? getFileTypeLabel(e, t) : e.fileType;
+
   const q = filter.trim().toLowerCase();
   const filtered = q
     ? entries.filter(
         (e) =>
           e.name.toLowerCase().includes(q) ||
-          e.fileType.toLowerCase().includes(q)
+          typeLabelFor(e).toLowerCase().includes(q)
       )
     : [...entries];
 
@@ -73,7 +91,7 @@ export function sortAndFilterEntries(
         cmp = collator.compare(a.extension, b.extension);
         break;
       case "file_type":
-        cmp = collator.compare(a.fileType, b.fileType);
+        cmp = collator.compare(typeLabelFor(a), typeLabelFor(b));
         break;
       case "size":
         cmp = a.size - b.size;

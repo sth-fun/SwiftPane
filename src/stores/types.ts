@@ -102,6 +102,7 @@ export interface AppState {
   // Actions
   setTheme: (theme: ThemeMode) => void;
   setDensity: (density: DensityMode) => void;
+  setLocale: (locale: LocaleCode) => void;
   setPaneLayout: (layout: PaneLayout) => void;
   setIsDualPane: (dual: boolean) => void;
   toggleDualPane: () => void;

@@ -13,6 +13,7 @@ import {
   isMultiPaneLayout,
 } from "../lib/paneLayout";
 import { TOOLBAR_ACTION_MAP } from "../lib/toolbarActions";
+import { SUPPORTED_LOCALES } from "../i18n";
 import { createOverlaySlice } from "./slices/overlaySlice";
 import { createPaneSlice } from "./slices/paneSlice";
 import { createSettingsSlice } from "./slices/settingsSlice";
@@ -24,7 +25,6 @@ import {
   VIRTUAL_HOME,
   type DateFormatMode,
   type DensityMode,
-  type LocaleCode,
   type PaneId,
   type PaneLayout,
   type PinnedCustomItem,
@@ -77,7 +77,6 @@ export function sanitizePaneTabs(
 
 const THEME_MODES: readonly ThemeMode[] = ["system", "light", "dark"];
 const DENSITY_MODES: readonly DensityMode[] = ["comfortable", "compact"];
-const LOCALE_CODES: readonly LocaleCode[] = ["en"];
 const DATE_FORMAT_MODES: readonly DateFormatMode[] = ["standard", "seconds", "relative"];
 const SIZE_FORMAT_MODES: readonly SizeFormatMode[] = ["auto", "kb", "bytes"];
 const TOOLBAR_DISPLAY_MODES: readonly ToolbarDisplayMode[] = ["icons", "icons-labels"];
@@ -218,7 +217,7 @@ export function mergePersistedState(
     ...currentState,
     theme: pickEnum(persisted.theme, THEME_MODES, currentState.theme),
     density: pickEnum(persisted.density, DENSITY_MODES, currentState.density),
-    locale: pickEnum(persisted.locale, LOCALE_CODES, currentState.locale),
+    locale: pickEnum(persisted.locale, SUPPORTED_LOCALES, currentState.locale),
     paneLayout,
     isDualPane,
     activePane,

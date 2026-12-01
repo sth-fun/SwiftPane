@@ -1,3 +1,4 @@
+import { detectSystemLocale } from "../../i18n";
 import {
   COLUMN_MAP,
   DEFAULT_COLUMN_WIDTHS,
@@ -46,6 +47,7 @@ export type SettingsSlice = Pick<
   | "toolbarItems"
   | "setTheme"
   | "setDensity"
+  | "setLocale"
   | "setPaneLayout"
   | "setIsDualPane"
   | "toggleDualPane"
@@ -81,7 +83,7 @@ export type SettingsSlice = Pick<
 export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   theme: "system",
   density: "comfortable",
-  locale: "en",
+  locale: detectSystemLocale(),
   paneLayout: "dual-horizontal",
   isDualPane: true,
   splitRatio: 0.5,
@@ -109,6 +111,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
+  setLocale: (locale) => set({ locale }),
   setPaneLayout: (paneLayout) => {
     const prevLayout = get().paneLayout;
     if (prevLayout === paneLayout) return;

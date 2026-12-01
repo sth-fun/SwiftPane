@@ -375,4 +375,19 @@ describe("useAppStore", () => {
     expect(mockedApi.watchDirectory).toHaveBeenCalledWith("bottomLeft", "");
     expect(mockedApi.watchDirectory).toHaveBeenCalledWith("bottomRight", "");
   });
+
+  it("supports switching locales and persists valid locale codes across merges", () => {
+    useAppStore.getState().setLocale("zh-CN");
+    expect(useAppStore.getState().locale).toBe("zh-CN");
+
+    useAppStore.getState().setLocale("ja");
+    expect(useAppStore.getState().locale).toBe("ja");
+
+    const base = useAppStore.getState();
+    const validMerged = mergePersistedState({ locale: "zh-TW" }, base);
+    expect(validMerged.locale).toBe("zh-TW");
+
+    const invalidMerged = mergePersistedState({ locale: "xx" }, base);
+    expect(invalidMerged.locale).toBe(base.locale);
+  });
 });

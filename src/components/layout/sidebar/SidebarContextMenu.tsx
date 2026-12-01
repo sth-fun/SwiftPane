@@ -14,7 +14,7 @@ import {
   Unplug,
   X,
 } from "lucide-react";
-import { formatMessage, getDictionary } from "../../../i18n";
+import { formatMessage, getDictionary, getTerminalLabel } from "../../../i18n";
 import { copyPathsToClipboard } from "../../../lib/fileActions";
 import { isPathPinned } from "../../../lib/folderPrefs";
 import { getTabTitle } from "../../../lib/format";
@@ -89,11 +89,13 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
       menu.source !== "network" &&
       menu.source !== "wsl"
   );
-  const activeTerminalLabel = availableTerminals.find(
+  const activeTerminal = availableTerminals.find(
     (item) => item.id === defaultTerminal
-  )?.label;
-  const openTerminalLabel = activeTerminalLabel
-    ? `${t.contextMenu.openTerminalIn} ${activeTerminalLabel}`
+  );
+  const openTerminalLabel = activeTerminal
+    ? formatMessage(t.contextMenu.openTerminalTemplate, {
+        terminal: getTerminalLabel(activeTerminal, t),
+      })
     : t.contextMenu.openTerminal;
 
   const closeAndRun = (fn: () => void | Promise<void>) => {
@@ -213,7 +215,7 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
               label={t.sidebar.pinFolder}
               onClick={() =>
                 closeAndRun(() => {
-                  pinFolder(getTabTitle(menuPath), menuPath);
+                  pinFolder(getTabTitle(menuPath, t), menuPath);
                 })
               }
             />
@@ -263,7 +265,7 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
           <PopupMenuItem
             icon={<MoreHorizontal className="w-3.5 h-3.5" />}
             label={t.contextMenu.showMoreOptions}
-            shortcut="Shift+RClick"
+            shortcut={t.contextMenu.shiftRightClick}
             onClick={() => {
               const cx = menu.x;
               const cy = menu.y;

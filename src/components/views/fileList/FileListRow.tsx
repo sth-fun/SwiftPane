@@ -1,5 +1,6 @@
 import React from "react";
 import { CheckCircle2, Cloud, HardDrive } from "lucide-react";
+import { getFileTypeLabel } from "../../../i18n";
 import type { Translations } from "../../../i18n/en";
 import {
   formatAttributes,
@@ -11,6 +12,7 @@ import type {
   ColumnKey,
   DateFormatMode,
   FileEntry,
+  LocaleCode,
   SizeFormatMode,
 } from "../../../types";
 import { KnownFolderFluentIcon } from "../../icons/FluentIcons";
@@ -23,6 +25,7 @@ interface FileListRowProps {
   visibleColumns: ColumnKey[];
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
+  locale: LocaleCode;
   isSelected: boolean;
   isFocused: boolean;
   isDropTarget: boolean;
@@ -71,6 +74,7 @@ export const FileListRow = React.memo<FileListRowProps>(({
   visibleColumns,
   dateFormat,
   sizeFormat,
+  locale,
   isSelected,
   isFocused,
   isDropTarget,
@@ -207,10 +211,10 @@ export const FileListRow = React.memo<FileListRowProps>(({
             return (
               <div
                 key={col}
-                title={formatDateTime(ts, "seconds")}
+                title={formatDateTime(ts, "seconds", t)}
                 className="truncate text-[var(--text-secondary)] tabular-nums pr-2"
               >
-                {formatDateTime(ts, dateFormat)}
+                {formatDateTime(ts, dateFormat, t)}
               </div>
             );
           }
@@ -226,21 +230,23 @@ export const FileListRow = React.memo<FileListRowProps>(({
           case "file_type":
             return (
               <div key={col} className="truncate text-[var(--text-secondary)] pr-2">
-                {entry.fileType}
+                {getFileTypeLabel(entry, t)}
               </div>
             );
           case "size":
             return (
               <div
                 key={col}
-                title={entry.isDir ? undefined : formatBytes(entry.size, "bytes")}
+                title={
+                  entry.isDir ? undefined : formatBytes(entry.size, "bytes", locale)
+                }
                 className="truncate text-right text-[var(--text-secondary)] tabular-nums pr-2"
               >
-                {entry.isDir ? "—" : formatBytes(entry.size, sizeFormat)}
+                {entry.isDir ? "—" : formatBytes(entry.size, sizeFormat, locale)}
               </div>
             );
           case "attributes": {
-            const attr = formatAttributes(entry.attributes ?? 0);
+            const attr = formatAttributes(entry.attributes ?? 0, t);
             return (
               <div
                 key={col}

@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { getDictionary } from "../../i18n";
+import { formatMessage, getDictionary, getLocalizedTabTitle } from "../../i18n";
 import { findKnownFolderByPath, isVirtualPath } from "../../lib/folderPrefs";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
@@ -221,7 +221,9 @@ export const Pane: React.FC<PaneProps> = ({
         currentTab.filter,
         currentTab.sortField,
         currentTab.sortDirection,
-        foldersFirst
+        foldersFirst,
+        t,
+        locale
       ),
     [
       runtime.entries,
@@ -229,6 +231,8 @@ export const Pane: React.FC<PaneProps> = ({
       currentTab.sortField,
       currentTab.sortDirection,
       foldersFirst,
+      t,
+      locale,
     ]
   );
 
@@ -242,8 +246,8 @@ export const Pane: React.FC<PaneProps> = ({
   }, [runtime.entries, runtime.selectedPaths]);
 
   const segments = useMemo(
-    () => getBreadcrumbSegments(currentTab.path),
-    [currentTab.path]
+    () => getBreadcrumbSegments(currentTab.path, t),
+    [currentTab.path, t]
   );
 
   const parentPath = getParentPath(currentTab.path);
@@ -309,7 +313,7 @@ export const Pane: React.FC<PaneProps> = ({
               }`}
             >
               {tabIcon(tab.path)}
-              <span className="truncate flex-1">{tab.title}</span>
+              <span className="truncate flex-1">{getLocalizedTabTitle(tab, t)}</span>
               <button
                 type="button"
                 title={t.toolbar.closeTab}
@@ -519,21 +523,31 @@ export const Pane: React.FC<PaneProps> = ({
       <footer className="h-[25px] px-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] flex items-center justify-between text-[11.5px] text-[var(--text-secondary)] shrink-0 tabular-nums">
         <div className="flex items-center gap-2 truncate">
           {isVirtual ? (
-            <span>{currentTab.title}</span>
+            <span>{getLocalizedTabTitle(currentTab, t)}</span>
           ) : (
             <>
               <span>
-                {filteredEntries.length}{" "}
-                {filteredEntries.length === 1 ? t.status.item : t.status.items}
+                {formatMessage(
+                  filteredEntries.length === 1
+                    ? t.status.itemCountSingle
+                    : t.status.itemCountPlural,
+                  { count: filteredEntries.length }
+                )}
                 {currentTab.filter &&
-                  ` (${t.status.filteredOf} ${runtime.entries.length})`}
+                  formatMessage(t.status.filteredSuffix, {
+                    total: runtime.entries.length,
+                  })}
               </span>
               {runtime.selectedPaths.length > 0 && (
                 <>
                   <span>·</span>
                   <span className="text-[var(--text-primary)] font-medium">
-                    {runtime.selectedPaths.length} {t.status.selected}
-                    {selectedBytes > 0 ? ` (${formatBytes(selectedBytes)})` : ""}
+                    {formatMessage(t.status.selectedCount, {
+                      count: runtime.selectedPaths.length,
+                    })}
+                    {selectedBytes > 0
+                      ? ` (${formatBytes(selectedBytes, "auto", locale)})`
+                      : ""}
                   </span>
                 </>
               )}

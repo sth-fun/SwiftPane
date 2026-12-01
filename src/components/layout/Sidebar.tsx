@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { getDictionary, getKnownFolderLabel } from "../../i18n";
+import { getDictionary, getDriveDisplayName, getKnownFolderLabel } from "../../i18n";
 import { findKnownFolderByPath, normalizeFolderKey } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
@@ -269,7 +269,7 @@ export const Sidebar: React.FC = () => {
                 <TreeBranch
                   key={drive.path}
                   path={drive.path}
-                  label={drive.displayName}
+                  label={getDriveDisplayName(drive, t)}
                   depth={1}
                   icon={<DriveFluentIcon className="w-[17px] h-[17px]" isSystem={drive.isSystem} />}
                   activePath={activePath}
@@ -389,7 +389,7 @@ export const Sidebar: React.FC = () => {
                   return (
                     <SidebarRow
                       key={rp}
-                      label={getTabTitle(rp)}
+                      label={getTabTitle(rp, t)}
                       title={rp}
                       icon={
                         kf ? (

@@ -4,6 +4,10 @@ export const en = {
     tagline: "Fast, native, open-source file explorer",
     splitResizerTitle: "Drag to resize panes (double-click to center)",
   },
+  tray: {
+    show: "Show SwiftPane",
+    quit: "Quit",
+  },
   titlebar: {
     singlePane: "Single Pane",
     dualPane: "Dual Pane",
@@ -11,6 +15,7 @@ export const en = {
     dualVertical: "Top / Bottom",
     gridPane: "2×2 Grid",
     layoutMenu: "Pane Layout",
+    layoutButtonTitle: "{menu}: {layout} (F3)",
     themeLight: "Light Theme",
     themeDark: "Dark Theme",
     themeSystem: "Follow System",
@@ -109,8 +114,12 @@ export const en = {
   status: {
     items: "items",
     item: "item",
+    itemCountSingle: "{count} item",
+    itemCountPlural: "{count} items",
     selected: "selected",
+    selectedCount: "{count} selected",
     filteredOf: "of",
+    filteredSuffix: " (of {total})",
     leftPane: "Left",
     rightPane: "Right",
     topPane: "Top",
@@ -128,7 +137,9 @@ export const en = {
     recentSection: "Recent Folders",
     noRecent: "Folders you visit will appear here",
     freeOf: "free of",
+    freeOfTemplate: "{free} free of {total}",
     used: "used",
+    systemDriveLabel: "System",
     recycleBinSubtitle: "System Trash",
     driveTypes: {
       fixed: "Local Disk",
@@ -152,6 +163,8 @@ export const en = {
     colDeleted: "Date Deleted",
     colSize: "Size",
     itemsCount: "deleted items",
+    itemsCountSingle: "{count} deleted item",
+    itemsCountPlural: "{count} deleted items",
   },
   contextMenu: {
     open: "Open",
@@ -164,6 +177,7 @@ export const en = {
     copyPath: "Copy Path",
     openTerminal: "Open in Terminal",
     openTerminalIn: "Open in",
+    openTerminalTemplate: "Open in {terminal}",
     pinToSidebar: "Pin to Sidebar",
     unpinFromSidebar: "Unpin from Sidebar",
     newFolder: "New Folder",
@@ -173,6 +187,7 @@ export const en = {
     deletePermanent: "Delete Permanently",
     properties: "Properties",
     showMoreOptions: "Show more options (System)",
+    shiftRightClick: "Shift+RClick",
     quickPreview: "Quick Preview",
   },
   preview: {
@@ -185,6 +200,8 @@ export const en = {
     renderedMd: "Rendered",
     sourceMd: "Source",
     truncatedNotice: "Preview truncated at 512 KB of",
+    truncatedNoticeTemplate: "Preview truncated at 512 KB of {size}",
+    encodingLossy: "UTF-8 (lossy)",
     binaryTitle: "Binary or non-text file",
     openDefault: "Open with Default App",
     closePreview: "Close preview",
@@ -192,6 +209,56 @@ export const en = {
     modifiedLabel: "Date Modified",
     sizeLabel: "Size",
     typeLabel: "Type",
+  },
+  relativeTime: {
+    justNow: "Just now",
+    minutesAgo: "{count}m ago",
+    hoursAgo: "{count}h ago",
+    yesterday: "Yesterday",
+    daysAgo: "{count}d ago",
+  },
+  attributes: {
+    readOnly: "Read-only",
+    hidden: "Hidden",
+    system: "System",
+    archive: "Archive",
+    link: "Link",
+    compressed: "Compressed",
+    encrypted: "Encrypted",
+    offline: "Offline",
+    normal: "Normal",
+    separator: ", ",
+  },
+  fileTypes: {
+    folder: "Folder",
+    file: "File",
+    extFile: "{ext} File",
+    extImage: "{ext} Image",
+    extVideo: "{ext} Video",
+    extAudio: "{ext} Audio",
+    pdf: "PDF Document",
+    word: "Word Document",
+    spreadsheet: "Spreadsheet",
+    presentation: "Presentation",
+    text: "Text Document",
+    markdown: "Markdown Document",
+    json: "JSON File",
+    config: "Config File",
+    rust: "Rust Source",
+    typescript: "TypeScript",
+    javascript: "JavaScript",
+    python: "Python Script",
+    shell: "Shell Script",
+    cpp: "C/C++ Source",
+    stylesheet: "Stylesheet",
+    archive: "Archive",
+    application: "Application",
+    systemLibrary: "System Library",
+    shortcut: "Shortcut",
+    cloudPlaceholder: "{type} (Cloud placeholder)",
+  },
+  terminals: {
+    cmd: "Command Prompt (CMD)",
   },
   settings: {
     title: "Settings",
@@ -228,8 +295,11 @@ export const en = {
     singlePane: "Single Pane",
     visibleColumns: "Visible Columns",
     language: "Language",
-    languageEn: "English (US)",
-    languageHint: "i18n architecture ready; additional languages coming soon",
+    languageEn: "English",
+    languageZhCn: "简体中文",
+    languageZhTw: "繁體中文",
+    languageJa: "日本語",
+    languageHint: "Choose the display language for SwiftPane",
     showHidden: "Show hidden & system files",
     foldersFirst: "Keep folders above files",
     doubleClickGoUp: "Double-click blank area to go to parent folder",
@@ -264,6 +334,7 @@ export const en = {
     updateRestarting: "Restarting...",
     updateReadOnlyHint: "Current folder is read-only. Download the update from GitHub instead.",
     updateCheckFailed: "Could not check for updates",
+    updateCheckFailedDetail: "Could not check for updates: {error}",
     openReleasePage: "Open Releases",
     linksTitle: "Resources & Support",
     linkRepo: "GitHub Repository",
@@ -327,6 +398,7 @@ export const en = {
     defaultNewFile: "untitled.txt",
     confirmDeleteTitle: "Delete Permanently",
     confirmDeleteMsg: "Permanently delete the selected item(s)? They will bypass the Recycle Bin.",
+    confirmDeleteCountMsg: "Permanently delete {count} selected item(s)? They will bypass the Recycle Bin.",
     confirm: "Confirm",
     cancel: "Cancel",
     create: "Create",
@@ -397,4 +469,14 @@ export const en = {
   },
 } as const;
 
-export type Translations = typeof en;
+type DeepString<T> = T extends string
+  ? string
+  : T extends readonly (readonly [string, string])[]
+  ? readonly (readonly [string, string])[]
+  : T extends readonly (infer U)[]
+  ? readonly DeepString<U>[]
+  : T extends object
+  ? { readonly [K in keyof T]: DeepString<T[K]> }
+  : T;
+
+export type Translations = DeepString<typeof en>;

@@ -303,7 +303,9 @@ export const AboutSettingsTab: React.FC = () => {
           {updateError && (
             <div className="mt-1.5 text-[11.5px] text-[var(--danger)] break-words">
               {updateStatus === "error"
-                ? `${t.settings.updateCheckFailed}: ${updateError}`
+                ? formatMessage(t.settings.updateCheckFailedDetail, {
+                    error: updateError,
+                  })
                 : updateError}
             </div>
           )}

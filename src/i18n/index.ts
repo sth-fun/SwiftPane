@@ -1,12 +1,68 @@
 import { en, type Translations } from "./en";
-import type { LocaleCode } from "../types";
+import { ja } from "./ja";
+import { zhCN } from "./zh-CN";
+import { zhTW } from "./zh-TW";
+import {
+  VIRTUAL_HOME,
+  VIRTUAL_RECYCLE_BIN,
+  type DriveInfo,
+  type LocaleCode,
+  type TerminalProfile,
+} from "../types";
+
+export const SUPPORTED_LOCALES: readonly LocaleCode[] = [
+  "en",
+  "zh-CN",
+  "zh-TW",
+  "ja",
+];
 
 const dictionaries: Record<LocaleCode, Translations> = {
   en,
+  "zh-CN": zhCN,
+  "zh-TW": zhTW,
+  ja,
 };
 
 export function getDictionary(locale: LocaleCode = "en"): Translations {
   return dictionaries[locale] ?? en;
+}
+
+export function detectSystemLocale(candidates?: readonly string[]): LocaleCode {
+  const list =
+    candidates ??
+    (typeof navigator !== "undefined"
+      ? navigator.languages && navigator.languages.length > 0
+        ? navigator.languages
+        : navigator.language
+        ? [navigator.language]
+        : []
+      : []);
+
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    const norm = raw.trim().toLowerCase().replace(/_/g, "-");
+    if (!norm) continue;
+    if (norm === "zh" || norm.startsWith("zh-")) {
+      if (
+        norm.includes("-hant") ||
+        norm.includes("-tw") ||
+        norm.includes("-hk") ||
+        norm.includes("-mo")
+      ) {
+        return "zh-TW";
+      }
+      return "zh-CN";
+    }
+    if (norm === "ja" || norm.startsWith("ja-")) {
+      return "ja";
+    }
+    if (norm === "en" || norm.startsWith("en-")) {
+      return "en";
+    }
+  }
+
+  return "en";
 }
 
 export function formatMessage(
@@ -56,4 +112,165 @@ export function getDriveTypeLabel(driveType: string, t: Translations): string {
     default:
       return t.home.driveTypes.unknown;
   }
+}
+
+export function getDriveDisplayName(drive: DriveInfo, t: Translations): string {
+  const volumeLabel = drive.label.trim();
+  if (volumeLabel) {
+    return `${volumeLabel} (${drive.letter}:)`;
+  }
+  if (drive.driveType === "fixed" && drive.isSystem) {
+    return `${t.home.systemDriveLabel} (${drive.letter}:)`;
+  }
+  return `${getDriveTypeLabel(drive.driveType, t)} (${drive.letter}:)`;
+}
+
+export function getFileTypeLabel(
+  entry: { isDir: boolean; extension: string },
+  t: Translations
+): string {
+  if (entry.isDir) {
+    return t.fileTypes.folder;
+  }
+  const ext = entry.extension.trim().replace(/^\./, "").toLowerCase();
+  if (!ext) {
+    return t.fileTypes.file;
+  }
+  const extUpper = ext.toUpperCase();
+  switch (ext) {
+    case "png":
+    case "jpg":
+    case "jpeg":
+    case "gif":
+    case "webp":
+    case "bmp":
+    case "ico":
+    case "svg":
+    case "avif":
+    case "heic":
+      return formatMessage(t.fileTypes.extImage, { ext: extUpper });
+    case "mp4":
+    case "mkv":
+    case "avi":
+    case "mov":
+    case "wmv":
+    case "webm":
+    case "flv":
+      return formatMessage(t.fileTypes.extVideo, { ext: extUpper });
+    case "mp3":
+    case "wav":
+    case "flac":
+    case "aac":
+    case "ogg":
+    case "m4a":
+      return formatMessage(t.fileTypes.extAudio, { ext: extUpper });
+    case "pdf":
+      return t.fileTypes.pdf;
+    case "doc":
+    case "docx":
+      return t.fileTypes.word;
+    case "xls":
+    case "xlsx":
+    case "csv":
+      return t.fileTypes.spreadsheet;
+    case "ppt":
+    case "pptx":
+      return t.fileTypes.presentation;
+    case "txt":
+    case "log":
+      return t.fileTypes.text;
+    case "md":
+    case "markdown":
+      return t.fileTypes.markdown;
+    case "json":
+      return t.fileTypes.json;
+    case "yaml":
+    case "yml":
+    case "toml":
+    case "ini":
+    case "conf":
+    case "cfg":
+      return t.fileTypes.config;
+    case "xml":
+    case "html":
+    case "htm":
+      return formatMessage(t.fileTypes.extFile, { ext: extUpper });
+    case "rs":
+      return t.fileTypes.rust;
+    case "ts":
+    case "tsx":
+      return t.fileTypes.typescript;
+    case "js":
+    case "jsx":
+    case "mjs":
+    case "cjs":
+      return t.fileTypes.javascript;
+    case "py":
+      return t.fileTypes.python;
+    case "ps1":
+    case "bat":
+    case "cmd":
+    case "sh":
+      return t.fileTypes.shell;
+    case "c":
+    case "cpp":
+    case "cc":
+    case "h":
+    case "hpp":
+      return t.fileTypes.cpp;
+    case "css":
+    case "scss":
+      return t.fileTypes.stylesheet;
+    case "zip":
+    case "7z":
+    case "rar":
+    case "tar":
+    case "gz":
+    case "xz":
+      return t.fileTypes.archive;
+    case "exe":
+    case "msi":
+      return t.fileTypes.application;
+    case "dll":
+    case "sys":
+      return t.fileTypes.systemLibrary;
+    case "lnk":
+      return t.fileTypes.shortcut;
+    default:
+      return formatMessage(t.fileTypes.extFile, { ext: extUpper });
+  }
+}
+
+export function getPreviewFileTypeLabel(
+  entry: { isDir: boolean; extension: string },
+  isCloudPlaceholder: boolean,
+  t: Translations
+): string {
+  const base = getFileTypeLabel(entry, t);
+  return isCloudPlaceholder
+    ? formatMessage(t.fileTypes.cloudPlaceholder, { type: base })
+    : base;
+}
+
+export function getPreviewEncodingLabel(
+  encoding: string,
+  t: Translations
+): string {
+  return encoding === "UTF-8 (lossy)" ? t.preview.encodingLossy : encoding;
+}
+
+export function getTerminalLabel(
+  profile: TerminalProfile,
+  t: Translations
+): string {
+  return profile.kind === "cmd" ? t.terminals.cmd : profile.label;
+}
+
+export function getLocalizedTabTitle(
+  tab: { path: string; title: string },
+  t: Translations
+): string {
+  if (tab.path === VIRTUAL_HOME) return t.sidebar.home;
+  if (tab.path === VIRTUAL_RECYCLE_BIN) return t.sidebar.recycleBin;
+  return tab.title;
 }

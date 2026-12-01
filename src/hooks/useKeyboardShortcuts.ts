@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { getDictionary } from "../i18n";
 import {
   deleteSelectedPaths,
   performPaste,
@@ -155,7 +156,9 @@ export function useKeyboardShortcuts({
             tab.filter,
             tab.sortField,
             tab.sortDirection,
-            store.foldersFirst
+            store.foldersFirst,
+            getDictionary(store.locale),
+            store.locale
           );
         }
         return cachedSorted;

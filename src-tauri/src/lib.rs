@@ -35,6 +35,8 @@ pub struct AppRuntimeState {
     pub is_quitting: AtomicBool,
     pub window_ready: AtomicBool,
     pub current_shortcut: Mutex<String>,
+    pub tray_show_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    pub tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 impl Default for AppRuntimeState {
@@ -44,6 +46,8 @@ impl Default for AppRuntimeState {
             is_quitting: AtomicBool::new(false),
             window_ready: AtomicBool::new(false),
             current_shortcut: Mutex::new("Alt+E".to_string()),
+            tray_show_item: Mutex::new(None),
+            tray_quit_item: Mutex::new(None),
         }
     }
 }
@@ -172,6 +176,30 @@ fn get_app_info() -> AppInfo {
         tauri_version: tauri::VERSION.to_string(),
         arch: format_arch_label(std::env::consts::ARCH),
         os: "Windows".to_string(),
+    }
+}
+
+#[tauri::command]
+fn set_tray_labels(
+    state: tauri::State<'_, AppRuntimeState>,
+    show_label: String,
+    quit_label: String,
+) {
+    let show_item = state
+        .tray_show_item
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone());
+    let quit_item = state
+        .tray_quit_item
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone());
+    if let Some(item) = show_item {
+        let _ = item.set_text(show_label);
+    }
+    if let Some(item) = quit_item {
+        let _ = item.set_text(quit_label);
     }
 }
 
@@ -308,6 +336,15 @@ pub fn run() {
 
             let show_item = MenuItem::with_id(app, "show", "Show SwiftPane", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            {
+                let state = app.state::<AppRuntimeState>();
+                if let Ok(mut guard) = state.tray_show_item.lock() {
+                    *guard = Some(show_item.clone());
+                };
+                if let Ok(mut guard) = state.tray_quit_item.lock() {
+                    *guard = Some(quit_item.clone());
+                };
+            }
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             let _tray = TrayIconBuilder::new()
@@ -405,6 +442,7 @@ pub fn run() {
             updater::download_and_install_update,
             set_minimize_to_tray,
             set_global_shortcut,
+            set_tray_labels,
             get_app_info,
             reveal_main_window,
             quit_app,

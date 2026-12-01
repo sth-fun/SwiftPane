@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { formatMessage, getDictionary } from "../../../i18n";
+import { formatMessage, getDictionary, getTerminalLabel } from "../../../i18n";
 import { ALL_COLUMNS } from "../../../lib/columns";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { SortDirection, SortField } from "../../../types";
+import type { LocaleCode, SortDirection, SortField } from "../../../types";
 import { SettingsToggleRow } from "./SettingsToggleRow";
 
 export const GeneralSettingsTab: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
+  const setLocale = useAppStore((s) => s.setLocale);
   const t = getDictionary(locale);
 
   const showHidden = useAppStore((s) => s.showHidden);
@@ -282,7 +283,7 @@ export const GeneralSettingsTab: React.FC = () => {
         >
           {availableTerminals.map((term) => (
             <option key={term.id} value={term.id}>
-              {term.label}
+              {getTerminalLabel(term, t)}
             </option>
           ))}
         </select>
@@ -335,10 +336,13 @@ export const GeneralSettingsTab: React.FC = () => {
         <select
           aria-label={t.settings.language}
           value={locale}
-          disabled
-          className="h-8 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-primary)]"
+          onChange={(e) => setLocale(e.target.value as LocaleCode)}
+          className="h-8 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12.5px] text-[var(--text-primary)]"
         >
           <option value="en">{t.settings.languageEn}</option>
+          <option value="zh-CN">{t.settings.languageZhCn}</option>
+          <option value="zh-TW">{t.settings.languageZhTw}</option>
+          <option value="ja">{t.settings.languageJa}</option>
         </select>
       </div>
     </div>

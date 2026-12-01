@@ -5,6 +5,7 @@ import type {
   ColumnKey,
   DateFormatMode,
   FileEntry,
+  LocaleCode,
   SizeFormatMode,
 } from "../../../types";
 import { getCellDisplayText } from "./cellText";
@@ -107,6 +108,7 @@ interface UseFileListColumnsOptions {
   columnWidths: Record<ColumnKey, number>;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
+  locale?: LocaleCode;
   sortedEntries: FileEntry[];
   t: Translations;
   headerRowRef: React.RefObject<HTMLDivElement | null>;
@@ -121,6 +123,7 @@ export function useFileListColumns({
   columnWidths,
   dateFormat,
   sizeFormat,
+  locale = "en",
   sortedEntries,
   t,
   headerRowRef,
@@ -138,6 +141,7 @@ export function useFileListColumns({
     columnWidths,
     dateFormat,
     sizeFormat,
+    locale,
     sortedEntries,
     t,
   });
@@ -146,6 +150,7 @@ export function useFileListColumns({
     columnWidths,
     dateFormat,
     sizeFormat,
+    locale,
     sortedEntries,
     t,
   };
@@ -338,6 +343,7 @@ export function useFileListColumns({
     const {
       dateFormat: df,
       sizeFormat: sf,
+      locale: loc,
       sortedEntries: entries,
       t: dict,
     } = latestRef.current;
@@ -360,7 +366,7 @@ export function useFileListColumns({
     const sampleLimit = Math.min(entries.length, 300);
     const extraPad = col === "name" ? 42 : col === "sync_status" ? 38 : 22;
     for (let i = 0; i < sampleLimit; i++) {
-      const text = getCellDisplayText(entries[i], col, df, sf, dict);
+      const text = getCellDisplayText(entries[i], col, df, sf, dict, loc);
       const w = ctx.measureText(text).width + extraPad;
       if (w > maxW) maxW = w;
     }
