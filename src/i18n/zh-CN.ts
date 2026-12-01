@@ -335,7 +335,7 @@ export const zhCN: Translations = {
     updateVerifying: "正在校验...",
     updateInstalling: "正在安装...",
     updateRestarting: "正在重启...",
-    updateReadOnlyHint: "当前所在目录为只读，请前往 GitHub 手动下载更新。",
+    updateReadOnlyHint: "当前所在目录为只读，请前往官网手动下载更新。",
     updateCheckFailed: "检查更新失败",
     updateCheckFailedDetail: "检查更新失败：{error}",
     openReleasePage: "打开 Releases",

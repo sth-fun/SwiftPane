@@ -335,7 +335,7 @@ export const zhTW: Translations = {
     updateVerifying: "驗證中...",
     updateInstalling: "安裝中...",
     updateRestarting: "重新啟動中...",
-    updateReadOnlyHint: "目前目錄為唯讀，請改從 GitHub 下載更新。",
+    updateReadOnlyHint: "目前目錄為唯讀，請改從官網手動下載更新。",
     updateCheckFailed: "無法檢查更新",
     updateCheckFailedDetail: "無法檢查更新：{error}",
     openReleasePage: "開啟 Releases",

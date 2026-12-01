@@ -334,7 +334,7 @@ export const en = {
     updateVerifying: "Verifying...",
     updateInstalling: "Installing...",
     updateRestarting: "Restarting...",
-    updateReadOnlyHint: "Current folder is read-only. Download the update from GitHub instead.",
+    updateReadOnlyHint: "Current folder is read-only. Download the update from the official website instead.",
     updateCheckFailed: "Could not check for updates",
     updateCheckFailedDetail: "Could not check for updates: {error}",
     openReleasePage: "Open Releases",

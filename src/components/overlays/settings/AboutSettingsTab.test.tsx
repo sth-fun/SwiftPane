@@ -173,7 +173,7 @@ describe("AboutSettingsTab", () => {
     resolveInstall();
   });
 
-  it("falls back to opening GitHub Releases when installation folder is read-only", async () => {
+  it("falls back to opening official website download section when installation folder is read-only", async () => {
     const user = userEvent.setup();
     useAppStore.setState({
       updateStatus: "available",
@@ -198,14 +198,14 @@ describe("AboutSettingsTab", () => {
     render(<AboutSettingsTab />);
     expect(
       screen.getByText(
-        "Current folder is read-only. Download the update from GitHub instead."
+        "Current folder is read-only. Download the update from the official website instead."
       )
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Download v0.3.0" }));
     expect(mockedApi.downloadAndInstallUpdate).not.toHaveBeenCalled();
     expect(mockedApi.openExternalUrl).toHaveBeenCalledWith(
-      "https://github.com/sth-fun/SwiftPane/releases/tag/v0.3.0"
+      "https://swiftpane.sthfun.app/#download"
     );
   });
 

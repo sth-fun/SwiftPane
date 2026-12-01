@@ -335,7 +335,7 @@ export const ja: Translations = {
     updateVerifying: "検証中...",
     updateInstalling: "インストール中...",
     updateRestarting: "再起動中...",
-    updateReadOnlyHint: "現在のフォルダーは読み取り専用です。GitHub から更新版をダウンロードしてください。",
+    updateReadOnlyHint: "現在のフォルダーは読み取り専用です。公式サイトから更新版をダウンロードしてください。",
     updateCheckFailed: "アップデートを確認できませんでした",
     updateCheckFailedDetail: "アップデートを確認できませんでした: {error}",
     openReleasePage: "Releases を開く",

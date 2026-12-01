@@ -247,7 +247,7 @@ export const AboutSettingsTab: React.FC = () => {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleOpenLink(updateInfo.releaseUrl)}
+                    onClick={() => void handleOpenLink("https://swiftpane.sthfun.app/#download")}
                     className="h-7 px-2.5 rounded-md text-[12px] font-medium bg-[var(--accent)] text-white hover:opacity-90 flex items-center gap-1.5 transition-opacity"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />

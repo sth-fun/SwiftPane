@@ -131,8 +131,8 @@ git pull --ff-only origin main
 ```
 
 3. Update SwiftPane metadata across `../sthfun-site`:
-   - `src/worker.js` — update `SWIFTPANE_FALLBACK` (`tag`, `version`, `buildNumber`, `name`, `publishedAt`, `releaseUrl`, `assets.amd64`, and `assets.arm64`).
-   - `sites/swiftpane/index.html` — update `#hero-version-text`, `#hero-dl-amd64`, `#hero-dl-arm64`, `#release-badge`, `#release-notes-link`, `#size-amd64`, `#file-amd64`, `#card-dl-amd64`, `#sha-amd64`, `#size-arm64`, `#file-arm64`, `#card-dl-arm64`, `#sha-arm64` (and refresh feature copy if notable user-facing features shipped).
+   - `src/worker.js` — update `SWIFTPANE_FALLBACK` (`tag`, `version`, `buildNumber`, `name`, `publishedAt`, `releaseUrl`, `assets.amd64`, and `assets.arm64`). Both `amd64` and `arm64` MUST retain `url` (direct GitHub download URL for legacy `v0.1.1` compatibility) and set `proxyUrl` (`https://swiftpane.sthfun.app/downloads/vX.Y.Z/<asset>` for Cloudflare-proxied updates in `v0.1.2+`).
+   - `sites/swiftpane/index.html` — update `#hero-version-text`, `#hero-dl-amd64`, `#hero-dl-arm64`, `#release-badge`, `#release-notes-link`, `#size-amd64`, `#file-amd64`, `#card-dl-amd64`, `#sha-amd64`, `#size-arm64`, `#file-arm64`, `#card-dl-arm64`, `#sha-arm64` (point `#hero-dl-amd64`, `#hero-dl-arm64`, `#card-dl-amd64`, and `#card-dl-arm64` `href` attributes to `https://swiftpane.sthfun.app/downloads/vX.Y.Z/<asset>`, and refresh feature copy if notable user-facing features shipped).
    - `sites/swiftpane/app.js` — update the fallback tag default and comment.
    - `sites/home/index.html` — update `#swiftpane-version` fallback pill.
    - `scripts/dev-server.mjs` — update the local fallback SwiftPane tag.

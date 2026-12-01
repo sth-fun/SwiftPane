@@ -17,6 +17,7 @@ use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCES
 const PRIMARY_FEED_URL: &str = "https://swiftpane.sthfun.app/api/latest-release";
 const GITHUB_FALLBACK_URL: &str = "https://api.github.com/repos/sth-fun/SwiftPane/releases/latest";
 const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/sth-fun/SwiftPane/releases/download/";
+const ALLOWED_PROXY_DOWNLOAD_PREFIX: &str = "https://swiftpane.sthfun.app/downloads/";
 const ALLOWED_RELEASE_PREFIX: &str = "https://github.com/sth-fun/SwiftPane/releases/";
 const DEFAULT_RELEASES_URL: &str = "https://github.com/sth-fun/SwiftPane/releases";
 const MAX_UPDATE_BYTES: u64 = 100 * 1024 * 1024;
@@ -111,6 +112,8 @@ struct WorkerFeedAsset {
     #[serde(default)]
     url: String,
     #[serde(default)]
+    proxy_url: String,
+    #[serde(default)]
     sha256: String,
 }
 
@@ -190,10 +193,16 @@ fn is_newer_release(cur_ver: &str, cur_build: u64, remote_ver: &str, remote_buil
 }
 
 fn validate_download_url(url: &str) -> Result<(), String> {
-    if url.trim() != url || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if url.trim() != url
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || url.contains("..")
+        || url.contains('?')
+        || url.contains('#')
+    {
         return Err("Invalid update download URL".to_string());
     }
-    if !url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+    if !url.starts_with(ALLOWED_PROXY_DOWNLOAD_PREFIX) && !url.starts_with(ALLOWED_DOWNLOAD_PREFIX)
+    {
         return Err("Untrusted update download URL".to_string());
     }
     if !url.to_ascii_lowercase().ends_with(".exe") {
@@ -288,6 +297,13 @@ fn parse_worker_feed(body: &str, arch_key: &str) -> Result<RemoteRelease, String
         feed.name.trim().to_string()
     };
     let sha256 = validate_sha256_hex(&asset.sha256).unwrap_or_default();
+    let raw_proxy_url = asset.proxy_url.trim();
+    let download_url = if !raw_proxy_url.is_empty() && validate_download_url(raw_proxy_url).is_ok()
+    {
+        raw_proxy_url.to_string()
+    } else {
+        asset.url.trim().to_string()
+    };
 
     Ok(RemoteRelease {
         version: normalized_version,
@@ -297,7 +313,7 @@ fn parse_worker_feed(body: &str, arch_key: &str) -> Result<RemoteRelease, String
         release_url: sanitize_release_url(&feed.release_url),
         asset_name: asset.name.clone(),
         asset_size: asset.size,
-        download_url: asset.url.trim().to_string(),
+        download_url,
         sha256,
     })
 }
@@ -798,6 +814,10 @@ mod tests {
     #[test]
     fn validate_download_url_restricts_prefix_extension_and_chars() {
         assert!(validate_download_url(
+            "https://swiftpane.sthfun.app/downloads/v0.1.2/swift-pane-v0.1.2-build80-windows-amd64.exe"
+        )
+        .is_ok());
+        assert!(validate_download_url(
             "https://github.com/sth-fun/SwiftPane/releases/download/v0.1.0/swift-pane-v0.1.0-build60-windows-amd64.exe"
         )
         .is_ok());
@@ -807,6 +827,18 @@ mod tests {
         .is_err());
         assert!(validate_download_url(
             "https://evil.example.com/sth-fun/SwiftPane/releases/download/v0.1.0/app.exe"
+        )
+        .is_err());
+        assert!(validate_download_url(
+            "https://swiftpane.sthfun.app/downloads/v0.1.2/../v0.1.1/app.exe"
+        )
+        .is_err());
+        assert!(validate_download_url(
+            "https://swiftpane.sthfun.app/downloads/v0.1.2/app.exe?foo=1"
+        )
+        .is_err());
+        assert!(validate_download_url(
+            "https://swiftpane.sthfun.app/downloads/v0.1.2/app.exe#frag"
         )
         .is_err());
         assert!(validate_download_url(
@@ -850,6 +882,7 @@ mod tests {
                   "name": "swift-pane-v0.2.0-build75-windows-amd64.exe",
                   "size": 7000000,
                   "url": "https://github.com/sth-fun/SwiftPane/releases/download/v0.2.0/swift-pane-v0.2.0-build75-windows-amd64.exe",
+                  "proxyUrl": "https://swiftpane.sthfun.app/downloads/v0.2.0/swift-pane-v0.2.0-build75-windows-amd64.exe",
                   "sha256": "{sha}"
                 }},
                 "arm64": {{
@@ -866,11 +899,19 @@ mod tests {
         assert_eq!(amd64.version, "0.2.0");
         assert_eq!(amd64.build_number, 75);
         assert_eq!(amd64.asset_size, 7_000_000);
+        assert_eq!(
+            amd64.download_url,
+            "https://swiftpane.sthfun.app/downloads/v0.2.0/swift-pane-v0.2.0-build75-windows-amd64.exe"
+        );
         assert_eq!(amd64.sha256, sha);
 
         let arm64 = parse_worker_feed(&json, "arm64").expect("parse arm64");
         assert!(arm64.asset_name.ends_with("windows-arm64.exe"));
         assert_eq!(arm64.asset_size, 6_500_000);
+        assert_eq!(
+            arm64.download_url,
+            "https://github.com/sth-fun/SwiftPane/releases/download/v0.2.0/swift-pane-v0.2.0-build75-windows-arm64.exe"
+        );
 
         assert!(parse_worker_feed(&json, "x86").is_err());
     }
