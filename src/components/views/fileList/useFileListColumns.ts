@@ -22,9 +22,10 @@ export interface FileListColumnLayout {
 
 /**
  * Computes the header/row CSS grid template and minimum scroll container width.
- * During active resizing, tracks every column's live width directly (without a
- * stale initial scrollWidth floor) so shrinking a column immediately shrinks
- * the horizontal scrollbar.
+ * Locks all tracks to fixed pixel widths while actively dragging (preserving
+ * right-aligned columns at their current positions and shrinking/growing the
+ * horizontal scrollbar live), and returns Name to `minmax(<width>px, 1fr)` on
+ * release so remaining pane width is filled seamlessly.
  */
 export function computeFileListColumnLayout(
   visibleColumns: ColumnKey[],
@@ -37,7 +38,7 @@ export function computeFileListColumnLayout(
   const effectiveColWidth = (col: ColumnKey): number => {
     if (activeResize) {
       if (col === activeResize.col) return activeResize.width;
-      return col === "name" ? activeResize.lockNameWidth : widthFor(col);
+      if (col === "name") return activeResize.lockNameWidth;
     }
     return col === "name" ? Math.max(160, widthFor("name")) : widthFor(col);
   };
@@ -45,17 +46,54 @@ export function computeFileListColumnLayout(
   const gridTemplate = activeResize
     ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
     : visibleColumns
-        .map((col, idx) =>
-          idx === 0
-            ? `minmax(${Math.max(160, widthFor("name"))}px, 1fr)`
-            : `${widthFor(col)}px`
-        )
+        .map((col) => {
+          const colW = effectiveColWidth(col);
+          return col === "name" ? `minmax(${colW}px, 1fr)` : `${colW}px`;
+        })
         .join(" ");
 
   const containerMinWidth =
     visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
 
   return { gridTemplate, containerMinWidth };
+}
+
+/**
+ * Resolves the persisted column widths after a column drag finishes.
+ * When dragging a non-Name column past the pane width, also persists Name's
+ * locked width so columns never snap back on release; when total live width
+ * fits within the pane, leaves stored Name untouched so `1fr` expands Name to
+ * fill the pane cleanly.
+ */
+export function resolveResizeCommit(
+  visibleColumns: ColumnKey[],
+  columnWidths: Record<ColumnKey, number>,
+  col: ColumnKey,
+  finalWidth: number,
+  lockNameWidth: number,
+  paneWidth: number
+): Record<ColumnKey, number> {
+  const widthFor = (c: ColumnKey): number =>
+    columnWidths[c] ?? COLUMN_MAP[c].defaultWidth;
+
+  const totalLiveWidth =
+    visibleColumns.reduce(
+      (sum, c) =>
+        sum +
+        (c === col ? finalWidth : c === "name" ? lockNameWidth : widthFor(c)),
+      0
+    ) + 20;
+
+  const next: Record<ColumnKey, number> = {
+    ...columnWidths,
+    [col]: finalWidth,
+  };
+
+  if (col !== "name" && paneWidth > 0 && totalLiveWidth > paneWidth) {
+    next.name = lockNameWidth;
+  }
+
+  return next;
 }
 
 export interface DragColumnState {
@@ -72,6 +110,7 @@ interface UseFileListColumnsOptions {
   sortedEntries: FileEntry[];
   t: Translations;
   headerRowRef: React.RefObject<HTMLDivElement | null>;
+  scrollParentRef: React.RefObject<HTMLDivElement | null>;
   setColumnWidth: (col: ColumnKey, width: number) => void;
   setColumnWidths: (widths: Record<ColumnKey, number>) => void;
   reorderColumn: (fromIdx: number, toIdx: number) => void;
@@ -85,6 +124,7 @@ export function useFileListColumns({
   sortedEntries,
   t,
   headerRowRef,
+  scrollParentRef,
   setColumnWidth,
   setColumnWidths,
   reorderColumn,
@@ -131,17 +171,18 @@ export function useFileListColumns({
 
     const meta = COLUMN_MAP[col];
     const initW = cellEl
-      ? Math.round(cellEl.getBoundingClientRect().width)
+      ? Math.floor(cellEl.getBoundingClientRect().width)
       : widthFor(col);
     const nameCellEl =
       headerRowRef.current?.querySelector<HTMLElement>('[data-col="name"]') ?? null;
     const lockNameWidth = nameCellEl
-      ? Math.round(nameCellEl.getBoundingClientRect().width)
+      ? Math.floor(nameCellEl.getBoundingClientRect().width)
       : Math.max(160, widthFor("name"));
 
     const minW = meta.minWidth;
-    const maxW = meta.maxWidth;
+    const maxW = Math.max(meta.maxWidth, initW + 1000);
     let latestWidth = Math.max(minW, Math.min(maxW, initW));
+    let didMove = false;
     let rafId: number | null = null;
 
     setActiveResize({
@@ -156,6 +197,7 @@ export function useFileListColumns({
     document.body.style.userSelect = "none";
 
     const onMove = (ev: MouseEvent) => {
+      didMove = true;
       latestWidth = Math.max(
         minW,
         Math.min(maxW, Math.round(initW + (ev.clientX - startX)))
@@ -188,14 +230,27 @@ export function useFileListColumns({
 
     const onFinish = () => {
       cleanup();
-      setColumnWidth(col, latestWidth);
+      if (!didMove) return;
+      const paneWidth = scrollParentRef.current?.clientWidth ?? 0;
+      const { visibleColumns: cols, columnWidths: latestWidths } =
+        latestRef.current;
+      setColumnWidths(
+        resolveResizeCommit(
+          cols,
+          latestWidths,
+          col,
+          latestWidth,
+          lockNameWidth,
+          paneWidth
+        )
+      );
     };
 
     resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onFinish);
     window.addEventListener("blur", onFinish);
-  }, [headerRowRef, setColumnWidth]);
+  }, [headerRowRef, scrollParentRef, setColumnWidths]);
 
   const startColumnReorder = useCallback((
     col: ColumnKey,

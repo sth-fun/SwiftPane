@@ -184,6 +184,7 @@ export const FileList: React.FC<FileListProps> = ({
     sortedEntries,
     t,
     headerRowRef,
+    scrollParentRef,
     setColumnWidth,
     setColumnWidths,
     reorderColumn,
