@@ -146,3 +146,10 @@ pub struct UpdateProgressEvent {
     pub total_bytes: u64,
     pub percent: u8,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutostartState {
+    pub enabled: bool,
+    pub start_minimized: bool,
+}

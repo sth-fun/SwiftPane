@@ -1,3 +1,4 @@
+mod autostart;
 mod clipboard;
 mod context_menu;
 mod drives;
@@ -34,9 +35,19 @@ pub struct AppRuntimeState {
     pub minimize_to_tray: AtomicBool,
     pub is_quitting: AtomicBool,
     pub window_ready: AtomicBool,
+    pub start_hidden: AtomicBool,
     pub current_shortcut: Mutex<String>,
     pub tray_show_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+}
+
+impl AppRuntimeState {
+    fn with_start_hidden(start_hidden: bool) -> Self {
+        Self {
+            start_hidden: AtomicBool::new(start_hidden),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for AppRuntimeState {
@@ -45,6 +56,7 @@ impl Default for AppRuntimeState {
             minimize_to_tray: AtomicBool::new(true),
             is_quitting: AtomicBool::new(false),
             window_ready: AtomicBool::new(false),
+            start_hidden: AtomicBool::new(false),
             current_shortcut: Mutex::new("Alt+E".to_string()),
             tray_show_item: Mutex::new(None),
             tray_quit_item: Mutex::new(None),
@@ -117,9 +129,9 @@ fn toggle_main_window(app: &AppHandle) {
 }
 
 fn show_main_window(app: &AppHandle) {
-    app.state::<AppRuntimeState>()
-        .window_ready
-        .store(true, Ordering::Release);
+    let state = app.state::<AppRuntimeState>();
+    state.start_hidden.store(false, Ordering::Release);
+    state.window_ready.store(true, Ordering::Release);
     if let Some(win) = app.get_webview_window("main") {
         if win.is_minimized().unwrap_or(false) {
             let _ = win.unminimize();
@@ -205,6 +217,11 @@ fn set_tray_labels(
 
 #[tauri::command]
 fn reveal_main_window(app: AppHandle) {
+    let state = app.state::<AppRuntimeState>();
+    if state.start_hidden.swap(false, Ordering::AcqRel) {
+        state.window_ready.store(true, Ordering::Release);
+        return;
+    }
     show_main_window(&app);
 }
 
@@ -222,9 +239,13 @@ pub fn run() {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("com.swiftpane.explorer"));
     }
 
+    let runtime_state = AppRuntimeState::with_start_hidden(autostart::has_silent_startup_arg(
+        std::env::args().skip(1),
+    ));
+
     tauri::Builder::default()
         .manage(WatchManager::default())
-        .manage(AppRuntimeState::default())
+        .manage(runtime_state)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
@@ -382,10 +403,9 @@ pub fn run() {
             let fallback_app = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1200));
-                if !fallback_app
-                    .state::<AppRuntimeState>()
-                    .window_ready
-                    .load(Ordering::Acquire)
+                let state = fallback_app.state::<AppRuntimeState>();
+                if !state.window_ready.load(Ordering::Acquire)
+                    && !state.start_hidden.load(Ordering::Acquire)
                 {
                     show_main_window(&fallback_app);
                 }
@@ -440,6 +460,8 @@ pub fn run() {
             fs_watch::watch_directory,
             updater::check_for_update,
             updater::download_and_install_update,
+            autostart::get_autostart_state,
+            autostart::set_autostart,
             set_minimize_to_tray,
             set_global_shortcut,
             set_tray_labels,

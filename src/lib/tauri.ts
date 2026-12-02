@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  AutostartState,
   ClipboardState,
   DirectoryListing,
   DriveInfo,
@@ -76,6 +77,9 @@ export const api = {
     invoke<void>("set_minimize_to_tray", { enabled }),
   setGlobalShortcut: (shortcut: string) =>
     invoke<void>("set_global_shortcut", { shortcut }),
+  getAutostartState: () => invoke<AutostartState>("get_autostart_state"),
+  setAutostart: (enabled: boolean, startMinimized: boolean) =>
+    invoke<AutostartState>("set_autostart", { enabled, startMinimized }),
   setTrayLabels: (showLabel: string, quitLabel: string) =>
     invoke<void>("set_tray_labels", { showLabel, quitLabel }),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),

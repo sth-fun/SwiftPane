@@ -4,6 +4,7 @@ import type { AppInfo, UpdateCheckResult } from "../../types";
 
 const mockedApi = vi.hoisted(() => ({
   getAvailableTerminals: vi.fn(async () => []),
+  getAutostartState: vi.fn(async () => ({ enabled: false, startMinimized: true })),
   getAppInfo: vi.fn<() => Promise<AppInfo>>(async () => ({
     version: "0.1.0",
     buildNumber: "60",

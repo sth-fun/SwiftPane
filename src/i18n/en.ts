@@ -319,6 +319,10 @@ export const en = {
     defaultTerminalHint:
       "Shell used by Open Terminal (auto-detects PowerShell 7 and WSL distros)",
     minimizeToTray: "Minimize to system tray on close",
+    launchAtStartup: "Launch SwiftPane at Windows startup",
+    launchAtStartupHint: "Automatically start SwiftPane when you sign in to Windows",
+    startMinimizedToTray: "Start minimized to system tray",
+    startMinimizedToTrayHint: "Launch silently in the background without opening a window",
     autoCheckUpdates: "Automatically check for updates",
     globalHotkey: "Global Toggle Hotkey",
     applyHotkey: "Apply",

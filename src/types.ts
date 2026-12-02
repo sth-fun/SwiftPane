@@ -215,6 +215,11 @@ export interface AppInfo {
   os: string;
 }
 
+export interface AutostartState {
+  enabled: boolean;
+  startMinimized: boolean;
+}
+
 export interface UpdateCheckResult {
   updateAvailable: boolean;
   currentVersion: string;

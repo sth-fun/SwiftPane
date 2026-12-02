@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { formatMessage, getDictionary, getTerminalLabel } from "../../../i18n";
 import { ALL_COLUMNS } from "../../../lib/columns";
+import { api } from "../../../lib/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { LocaleCode, SortDirection, SortField } from "../../../types";
+import type { AutostartState, LocaleCode, SortDirection, SortField } from "../../../types";
 import { SettingsToggleRow } from "./SettingsToggleRow";
 
 export const GeneralSettingsTab: React.FC = () => {
@@ -40,6 +41,45 @@ export const GeneralSettingsTab: React.FC = () => {
 
   const [hotkeyDraft, setHotkeyDraft] = useState(globalShortcut);
   const [limitDraft, setLimitDraft] = useState(String(recentLimit));
+  const [autostart, setAutostart] = useState<AutostartState>({
+    enabled: false,
+    startMinimized: true,
+  });
+  const [autostartLoaded, setAutostartLoaded] = useState(false);
+  const [autostartSaving, setAutostartSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getAutostartState()
+      .then((res) => {
+        if (!cancelled) {
+          setAutostart(res);
+          setAutostartLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAutostartLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updateAutostart = async (nextEnabled: boolean, nextStartMinimized: boolean) => {
+    if (!autostartLoaded || autostartSaving) return;
+    setAutostartSaving(true);
+    try {
+      const updated = await api.setAutostart(nextEnabled, nextStartMinimized);
+      setAutostart(updated);
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      setAutostartSaving(false);
+    }
+  };
 
   useEffect(() => {
     setHotkeyDraft(globalShortcut);
@@ -113,6 +153,54 @@ export const GeneralSettingsTab: React.FC = () => {
           checked={minimizeToTray}
           onChange={setMinimizeToTray}
         />
+
+        <div className="rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+          <label className="flex items-center justify-between px-3.5 py-2.5 gap-3 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors">
+            <div>
+              <div className="text-[13px] text-[var(--text-primary)]">
+                {t.settings.launchAtStartup}
+              </div>
+              <div className="text-[11.5px] text-[var(--text-muted)]">
+                {t.settings.launchAtStartupHint}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              disabled={!autostartLoaded || autostartSaving}
+              checked={autostart.enabled}
+              onChange={(e) =>
+                void updateAutostart(e.target.checked, autostart.startMinimized)
+              }
+              className="w-4 h-4 accent-[var(--accent)] cursor-pointer shrink-0 disabled:opacity-50"
+            />
+          </label>
+
+          <label
+            className={`flex items-center justify-between px-3.5 py-2.5 gap-3 transition-colors ${
+              autostart.enabled
+                ? "cursor-pointer hover:bg-[var(--bg-hover)]"
+                : "opacity-55 cursor-default"
+            }`}
+          >
+            <div>
+              <div className="text-[13px] text-[var(--text-primary)]">
+                {t.settings.startMinimizedToTray}
+              </div>
+              <div className="text-[11.5px] text-[var(--text-muted)]">
+                {t.settings.startMinimizedToTrayHint}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              disabled={!autostartLoaded || !autostart.enabled || autostartSaving}
+              checked={autostart.startMinimized}
+              onChange={(e) =>
+                void updateAutostart(autostart.enabled, e.target.checked)
+              }
+              className="w-4 h-4 accent-[var(--accent)] cursor-pointer shrink-0 disabled:opacity-50"
+            />
+          </label>
+        </div>
 
         <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)]">
           <span className="text-[13px]">{t.settings.globalHotkey}</span>
