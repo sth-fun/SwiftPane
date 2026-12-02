@@ -133,6 +133,7 @@ export const en = {
     viewGridLarge: "Large Icons",
     viewModeLabel: "View mode",
     sortByLabel: "Sort by",
+    typeAheadLabel: "Type-ahead jump",
   },
   home: {
     title: "Home",
@@ -455,6 +456,7 @@ export const en = {
           ["Alt+Left / Alt+Right", "Back / Forward in history"],
           ["Ctrl+L / Alt+D", "Edit address bar path"],
           ["Ctrl+F", "Filter items in active folder"],
+          ["Type characters", "Jump to matching item (supports Pinyin & Romaji)"],
           ["Ctrl+Shift+1/2/3", "Switch Details / Medium / Large Icons view"],
           ["Ctrl + Wheel", "Zoom view mode in / out"],
         ],

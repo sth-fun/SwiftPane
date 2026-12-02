@@ -8,6 +8,7 @@ export type OverlaySlice = Pick<
   | "previewTarget"
   | "contextMenu"
   | "renamingPath"
+  | "typeAhead"
   | "dragState"
   | "overlayModalOpen"
   | "toastMessage"
@@ -16,6 +17,7 @@ export type OverlaySlice = Pick<
   | "setPreviewTarget"
   | "setContextMenu"
   | "setRenamingPath"
+  | "setTypeAhead"
   | "setDragState"
   | "setOverlayModalOpen"
   | "showToast"
@@ -26,6 +28,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   previewTarget: null,
   contextMenu: null,
   renamingPath: null,
+  typeAhead: null,
   dragState: null,
   overlayModalOpen: false,
   toastMessage: null,
@@ -35,6 +38,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   setPreviewTarget: (previewTarget) => set({ previewTarget }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   setRenamingPath: (renamingPath) => set({ renamingPath }),
+  setTypeAhead: (typeAhead) => set({ typeAhead }),
   setDragState: (dragState) => set({ dragState }),
   setOverlayModalOpen: (overlayModalOpen) => set({ overlayModalOpen }),
   showToast: (text, kind = "info") => {

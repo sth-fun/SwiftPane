@@ -135,6 +135,7 @@ export const zhTW: Translations = {
     viewGridLarge: "大圖示",
     viewModeLabel: "檢視模式",
     sortByLabel: "排序方式",
+    typeAheadLabel: "鍵入定位",
   },
   home: {
     title: "首頁",
@@ -456,6 +457,7 @@ export const zhTW: Translations = {
           ["Alt+Left / Alt+Right", "歷程記錄上一頁 / 下一頁"],
           ["Ctrl+L / Alt+D", "編輯位址列路徑"],
           ["Ctrl+F", "篩選目前資料夾項目"],
+          ["直接輸入字元", "鍵入即定位符合項目（支援簡繁拼音與羅馬音）"],
           ["Ctrl+Shift+1/2/3", "切換詳細資料 / 中圖示 / 大圖示檢視"],
           ["Ctrl + 滾輪", "縮放切換檢視模式"],
         ],

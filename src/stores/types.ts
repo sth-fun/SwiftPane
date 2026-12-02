@@ -44,6 +44,12 @@ export interface DragOperationState {
   handedOffToOs: boolean;
 }
 
+export interface TypeAheadState {
+  paneId: PaneId;
+  query: string;
+  matched: boolean;
+}
+
 export interface AppState {
   // Persisted settings & layout
   theme: ThemeMode;
@@ -93,6 +99,7 @@ export interface AppState {
   previewTarget: { paneId: PaneId; entry: FileEntry } | null;
   contextMenu: ContextMenuTarget | null;
   renamingPath: { paneId: PaneId; path: string } | null;
+  typeAhead: TypeAheadState | null;
   dragState: DragOperationState | null;
   overlayModalOpen: boolean;
   toastMessage: { id: number; text: string; kind: "info" | "error" } | null;
@@ -176,6 +183,7 @@ export interface AppState {
   setPreviewTarget: (target: { paneId: PaneId; entry: FileEntry } | null) => void;
   setContextMenu: (menu: ContextMenuTarget | null) => void;
   setRenamingPath: (val: { paneId: PaneId; path: string } | null) => void;
+  setTypeAhead: (val: TypeAheadState | null) => void;
   setDragState: (state: DragOperationState | null) => void;
   setOverlayModalOpen: (open: boolean) => void;
   showToast: (text: string, kind?: "info" | "error") => void;

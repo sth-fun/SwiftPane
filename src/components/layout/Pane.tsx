@@ -126,6 +126,9 @@ export const Pane: React.FC<PaneProps> = ({
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
+  const typeAhead = useAppStore((s) =>
+    s.typeAhead?.paneId === paneId ? s.typeAhead : null
+  );
   const isHoverDropPane = useAppStore((s) =>
     Boolean(
       s.dragState?.active &&
@@ -556,6 +559,27 @@ export const Pane: React.FC<PaneProps> = ({
           onStartPointerDrag={onStartPointerDrag}
           onCustomizeColumns={onCustomizeColumns}
         />
+      )}
+
+      {/* Type-Ahead Jump Indicator */}
+      {!isVirtual && typeAhead && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label={t.status.typeAheadLabel}
+          className={`absolute right-3 bottom-[33px] z-30 pointer-events-none select-none flex items-center gap-1.5 max-w-[240px] px-2.5 py-1 rounded-md border bg-[var(--bg-menu)] shadow-[var(--shadow-menu)] backdrop-blur-md text-[12px] font-medium ${
+            typeAhead.matched
+              ? "border-[var(--accent)]/60 text-[var(--text-primary)]"
+              : "border-[var(--danger)]/60 text-[var(--danger)]"
+          }`}
+        >
+          <Search
+            className={`w-3 h-3 shrink-0 ${
+              typeAhead.matched ? "text-[var(--accent)]" : "text-[var(--danger)]"
+            }`}
+          />
+          <span className="truncate font-mono whitespace-pre">{typeAhead.query}</span>
+        </div>
       )}
 
       {/* Status Bar */}

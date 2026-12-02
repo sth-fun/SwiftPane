@@ -135,6 +135,7 @@ export const ja: Translations = {
     viewGridLarge: "大アイコン",
     viewModeLabel: "表示モード",
     sortByLabel: "並び替え",
+    typeAheadLabel: "タイプアヘッド移動",
   },
   home: {
     title: "ホーム",
@@ -456,6 +457,7 @@ export const ja: Translations = {
           ["Alt+Left / Alt+Right", "履歴を戻る / 進む"],
           ["Ctrl+L / Alt+D", "アドレスバーのパスを編集"],
           ["Ctrl+F", "現在のフォルダー内を絞り込み"],
+          ["文字を直接入力", "一致する項目へ移動（ローマ字・ピンイン対応）"],
           ["Ctrl+Shift+1/2/3", "詳細 / 中アイコン / 大アイコン表示を切り替え"],
           ["Ctrl + ホイール", "表示モードを拡大・縮小切り替え"],
         ],

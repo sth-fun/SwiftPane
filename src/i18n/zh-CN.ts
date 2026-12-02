@@ -135,6 +135,7 @@ export const zhCN: Translations = {
     viewGridLarge: "大图标",
     viewModeLabel: "视图模式",
     sortByLabel: "排序方式",
+    typeAheadLabel: "键入定位",
   },
   home: {
     title: "主页",
@@ -456,6 +457,7 @@ export const zhCN: Translations = {
           ["Alt+Left / Alt+Right", "历史记录后退 / 前进"],
           ["Ctrl+L / Alt+D", "编辑地址栏路径"],
           ["Ctrl+F", "筛选当前文件夹内容"],
+          ["直接输入字符", "键入即定位匹配项（支持简繁拼音与罗马音）"],
           ["Ctrl+Shift+1/2/3", "切换详细信息 / 中图标 / 大图标视图"],
           ["Ctrl + 滚轮", "缩放切换视图模式"],
         ],

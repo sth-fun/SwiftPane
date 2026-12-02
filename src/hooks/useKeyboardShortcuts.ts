@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { getDictionary } from "../i18n";
 import {
   copyPathsToClipboard,
@@ -13,13 +13,19 @@ import { isVirtualPath } from "../lib/folderPrefs";
 import { getParentPath } from "../lib/format";
 import { getNextPane, isMultiPaneLayout } from "../lib/paneLayout";
 import { api } from "../lib/tauri";
+import {
+  TYPE_AHEAD_TIMEOUT_MS,
+  extractTypeAheadChar,
+  findTypeAheadMatch,
+  resolveNextTypeAhead,
+} from "../lib/typeAhead";
 import { useAppStore } from "../stores/useAppStore";
 import {
   getPaneGridColumns,
   stepGridIndex,
   type GridNavKey,
 } from "../components/views/fileList/gridMetrics";
-import type { FileEntry } from "../types";
+import type { FileEntry, PaneId } from "../types";
 
 interface UseKeyboardShortcutsOptions {
   modalOpen: boolean;
@@ -51,6 +57,72 @@ export function useKeyboardShortcuts({
   onOpenNewFolder,
   onRequestPermanentDelete,
 }: UseKeyboardShortcutsOptions) {
+  const typeAheadTimerRef = useRef<number | null>(null);
+  const typeAheadContextRef = useRef<{
+    paneId: PaneId;
+    tabId: string;
+    path: string;
+  } | null>(null);
+
+  const clearTypeAhead = useCallback(() => {
+    if (typeAheadTimerRef.current !== null) {
+      window.clearTimeout(typeAheadTimerRef.current);
+      typeAheadTimerRef.current = null;
+    }
+    typeAheadContextRef.current = null;
+    if (useAppStore.getState().typeAhead) {
+      useAppStore.getState().setTypeAhead(null);
+    }
+  }, []);
+
+  const armTypeAheadTimer = useCallback(() => {
+    if (typeAheadTimerRef.current !== null) {
+      window.clearTimeout(typeAheadTimerRef.current);
+    }
+    typeAheadTimerRef.current = window.setTimeout(() => {
+      typeAheadTimerRef.current = null;
+      typeAheadContextRef.current = null;
+      if (useAppStore.getState().typeAhead) {
+        useAppStore.getState().setTypeAhead(null);
+      }
+    }, TYPE_AHEAD_TIMEOUT_MS);
+  }, []);
+
+  useEffect(() => {
+    if (modalOpen) {
+      clearTypeAhead();
+    }
+    const unsubscribe = useAppStore.subscribe((state) => {
+      if (!state.typeAhead) return;
+      if (
+        state.overlayModalOpen ||
+        state.previewTarget ||
+        state.contextMenu ||
+        state.renamingPath ||
+        state.activePane !== state.typeAhead.paneId
+      ) {
+        clearTypeAhead();
+        return;
+      }
+      const ctx = typeAheadContextRef.current;
+      if (ctx) {
+        const activeTab = state.getActiveTab(state.typeAhead.paneId);
+        if (activeTab.id !== ctx.tabId || activeTab.path !== ctx.path) {
+          clearTypeAhead();
+        }
+      }
+    });
+    const onPointerOrBlur = () => clearTypeAhead();
+    window.addEventListener("mousedown", onPointerOrBlur);
+    window.addEventListener("blur", onPointerOrBlur);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("mousedown", onPointerOrBlur);
+      window.removeEventListener("blur", onPointerOrBlur);
+      clearTypeAhead();
+    };
+  }, [modalOpen, clearTypeAhead]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey) return;
@@ -59,7 +131,8 @@ export function useKeyboardShortcuts({
         modalOpen ||
         store.overlayModalOpen ||
         store.previewTarget ||
-        store.contextMenu
+        store.contextMenu ||
+        store.renamingPath
       ) {
         return;
       }
@@ -74,6 +147,7 @@ export function useKeyboardShortcuts({
 
       if (e.key === "F3" || (ctrlOnly && e.key === "\\")) {
         e.preventDefault();
+        clearTypeAhead();
         store.toggleDualPane();
         return;
       }
@@ -81,6 +155,7 @@ export function useKeyboardShortcuts({
       if (e.key === "Tab" && !e.ctrlKey && !e.altKey) {
         if (isMultiPaneLayout(store.paneLayout)) {
           e.preventDefault();
+          clearTypeAhead();
           store.setActivePane(
             getNextPane(store.paneLayout, pane, e.shiftKey ? -1 : 1)
           );
@@ -90,24 +165,28 @@ export function useKeyboardShortcuts({
 
       if (ctrlOnly && keyLower === "t") {
         e.preventDefault();
+        clearTypeAhead();
         void store.openNewTab(pane);
         return;
       }
 
       if (ctrlOnly && keyLower === "w") {
         e.preventDefault();
+        clearTypeAhead();
         store.closeTab(pane, tab.id);
         return;
       }
 
       if (e.ctrlKey && e.shiftKey && !e.altKey && keyLower === "t") {
         e.preventDefault();
+        clearTypeAhead();
         void store.reopenClosedTab(pane);
         return;
       }
 
       if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
+        clearTypeAhead();
         const tabsList = store.tabs[pane];
         if (tabsList.length > 1) {
           const curIdx = tabsList.findIndex((tb) => tb.id === tab.id);
@@ -120,28 +199,33 @@ export function useKeyboardShortcuts({
 
       if ((ctrlOnly && keyLower === "l") || (e.altKey && !e.ctrlKey && keyLower === "d")) {
         e.preventDefault();
+        clearTypeAhead();
         onFocusAddress();
         return;
       }
 
       if (ctrlOnly && keyLower === "f") {
         e.preventDefault();
+        clearTypeAhead();
         onFocusFilter();
         return;
       }
 
       if (e.altKey && !e.ctrlKey && e.key === "ArrowLeft") {
         e.preventDefault();
+        clearTypeAhead();
         void store.goBack(pane);
         return;
       }
       if (e.altKey && !e.ctrlKey && e.key === "ArrowRight") {
         e.preventDefault();
+        clearTypeAhead();
         void store.goForward(pane);
         return;
       }
       if (e.altKey && !e.ctrlKey && e.key === "ArrowUp") {
         e.preventDefault();
+        clearTypeAhead();
         const p = getParentPath(tab.path);
         if (p) void store.navigatePane(pane, p, true);
         return;
@@ -149,6 +233,7 @@ export function useKeyboardShortcuts({
 
       if (ctrlOnly && keyLower === "r") {
         e.preventDefault();
+        clearTypeAhead();
         onRefreshPane();
         return;
       }
@@ -157,6 +242,7 @@ export function useKeyboardShortcuts({
 
       if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Enter") {
         e.preventDefault();
+        clearTypeAhead();
         const targets =
           runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [tab.path];
         void api
@@ -169,21 +255,25 @@ export function useKeyboardShortcuts({
       if (e.ctrlKey && e.shiftKey && !e.altKey) {
         if (e.code === "Digit1") {
           e.preventDefault();
+          clearTypeAhead();
           store.setTabViewMode(pane, "details");
           return;
         }
         if (e.code === "Digit2") {
           e.preventDefault();
+          clearTypeAhead();
           store.setTabViewMode(pane, "grid-medium");
           return;
         }
         if (e.code === "Digit3") {
           e.preventDefault();
+          clearTypeAhead();
           store.setTabViewMode(pane, "grid-large");
           return;
         }
         if (keyLower === "c") {
           e.preventDefault();
+          clearTypeAhead();
           const targets =
             runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [tab.path];
           void copyPathsToClipboard(targets);
@@ -191,6 +281,7 @@ export function useKeyboardShortcuts({
         }
         if (keyLower === "n") {
           e.preventDefault();
+          clearTypeAhead();
           onOpenNewFolder();
           return;
         }
@@ -214,6 +305,7 @@ export function useKeyboardShortcuts({
 
       if (ctrlOnly && keyLower === "a") {
         e.preventDefault();
+        clearTypeAhead();
         const sorted = getSorted();
         const validFocused =
           runtime.focusedPath && sorted.some((x) => x.path === runtime.focusedPath)
@@ -231,6 +323,7 @@ export function useKeyboardShortcuts({
       if (ctrlOnly && keyLower === "c") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
+          clearTypeAhead();
           void setClipboardFiles(runtime.selectedPaths, false);
         }
         return;
@@ -239,6 +332,7 @@ export function useKeyboardShortcuts({
       if (ctrlOnly && keyLower === "x") {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
+          clearTypeAhead();
           void setClipboardFiles(runtime.selectedPaths, true);
         }
         return;
@@ -246,17 +340,20 @@ export function useKeyboardShortcuts({
 
       if (ctrlOnly && keyLower === "v") {
         e.preventDefault();
+        clearTypeAhead();
         void performPaste(tab.path);
         return;
       }
 
       if (e.key === "F5" && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
+        clearTypeAhead();
         void transferToOtherPane(pane, "copy");
         return;
       }
       if (e.key === "F6" && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
+        clearTypeAhead();
         void transferToOtherPane(pane, "move");
         return;
       }
@@ -264,6 +361,7 @@ export function useKeyboardShortcuts({
       if (e.key === "F2" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length === 1) {
           e.preventDefault();
+          clearTypeAhead();
           store.setRenamingPath({ paneId: pane, path: runtime.selectedPaths[0] });
         }
         return;
@@ -272,6 +370,7 @@ export function useKeyboardShortcuts({
       if (e.key === "Delete" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length > 0) {
           e.preventDefault();
+          clearTypeAhead();
           if (e.shiftKey) {
             onRequestPermanentDelete(runtime.selectedPaths);
           } else {
@@ -282,6 +381,71 @@ export function useKeyboardShortcuts({
       }
 
       const interactiveTarget = isInteractiveControl(e.target);
+      const activeTypeAhead =
+        store.typeAhead?.paneId === pane ? store.typeAhead : null;
+
+      if (activeTypeAhead && !interactiveTarget && !e.ctrlKey && !e.altKey) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          clearTypeAhead();
+          return;
+        }
+
+        if (e.key === "Backspace") {
+          e.preventDefault();
+          if (activeTypeAhead.query.length <= 1) {
+            clearTypeAhead();
+            return;
+          }
+          const nextQuery = activeTypeAhead.query.slice(0, -1);
+          const hit = findTypeAheadMatch(
+            getSorted(),
+            nextQuery,
+            runtime.focusedPath,
+            false
+          );
+          typeAheadContextRef.current = {
+            paneId: pane,
+            tabId: tab.id,
+            path: tab.path,
+          };
+          store.setTypeAhead({
+            paneId: pane,
+            query: nextQuery,
+            matched: Boolean(hit),
+          });
+          armTypeAheadTimer();
+          if (hit) {
+            store.setSelection(pane, [hit.path], hit.path, hit.path);
+          }
+          return;
+        }
+
+        if (e.key === " " || (e.key === "Process" && e.code === "Space")) {
+          e.preventDefault();
+          const res = resolveNextTypeAhead(
+            getSorted(),
+            activeTypeAhead.query,
+            " ",
+            runtime.focusedPath
+          );
+          typeAheadContextRef.current = {
+            paneId: pane,
+            tabId: tab.id,
+            path: tab.path,
+          };
+          store.setTypeAhead({
+            paneId: pane,
+            query: res.query,
+            matched: Boolean(res.match),
+          });
+          armTypeAheadTimer();
+          if (res.match) {
+            store.setSelection(pane, [res.match.path], res.match.path, res.match.path);
+          }
+          return;
+        }
+      }
 
       if (e.key === " " && !e.ctrlKey && !e.altKey) {
         if (interactiveTarget) return;
@@ -290,6 +454,7 @@ export function useKeyboardShortcuts({
         const target = sorted.find((x) => x.path === activePath);
         if (target && !target.isDir) {
           e.preventDefault();
+          clearTypeAhead();
           store.setPreviewTarget({ paneId: pane, entry: target });
         }
         return;
@@ -298,6 +463,7 @@ export function useKeyboardShortcuts({
       if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) {
         if (interactiveTarget) return;
         e.preventDefault();
+        clearTypeAhead();
         const p = getParentPath(tab.path);
         if (p) void store.navigatePane(pane, p, true);
         return;
@@ -310,6 +476,7 @@ export function useKeyboardShortcuts({
         const target = sorted.find((x) => x.path === activePath);
         if (target) {
           e.preventDefault();
+          clearTypeAhead();
           if (target.isDir) {
             void store.navigatePane(pane, target.path, true);
           } else {
@@ -334,6 +501,7 @@ export function useKeyboardShortcuts({
         const sorted = getSorted();
         if (sorted.length === 0) return;
         e.preventDefault();
+        clearTypeAhead();
         const curIdx = sorted.findIndex((x) => x.path === runtime.focusedPath);
         const cols = isGridMode ? getPaneGridColumns(pane) : 1;
         const nextIdx = stepGridIndex(
@@ -358,6 +526,36 @@ export function useKeyboardShortcuts({
           }
         }
         store.setSelection(pane, [nextEntry.path], nextEntry.path, nextEntry.path);
+        return;
+      }
+
+      if (!interactiveTarget) {
+        const ch = extractTypeAheadChar(e, false);
+        if (ch !== null) {
+          const sorted = getSorted();
+          if (sorted.length === 0) return;
+          e.preventDefault();
+          const res = resolveNextTypeAhead(
+            sorted,
+            activeTypeAhead?.query ?? "",
+            ch,
+            runtime.focusedPath
+          );
+          typeAheadContextRef.current = {
+            paneId: pane,
+            tabId: tab.id,
+            path: tab.path,
+          };
+          store.setTypeAhead({
+            paneId: pane,
+            query: res.query,
+            matched: Boolean(res.match),
+          });
+          armTypeAheadTimer();
+          if (res.match) {
+            store.setSelection(pane, [res.match.path], res.match.path, res.match.path);
+          }
+        }
       }
     };
 
@@ -370,5 +568,7 @@ export function useKeyboardShortcuts({
     onRefreshPane,
     onOpenNewFolder,
     onRequestPermanentDelete,
+    clearTypeAhead,
+    armTypeAheadTimer,
   ]);
 }
