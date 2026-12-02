@@ -49,7 +49,7 @@ export const api = {
   getAvailableTerminals: () => invoke<TerminalProfile[]>("get_available_terminals"),
   openInTerminal: (dir: string, profile?: string) =>
     invoke<void>("open_in_terminal", { dir, profile }),
-  showProperties: (path: string) => invoke<void>("show_properties", { path }),
+  showProperties: (paths: string[]) => invoke<void>("show_properties", { paths }),
   filterDirectories: (paths: string[]) =>
     invoke<string[]>("filter_directories", { paths }),
 

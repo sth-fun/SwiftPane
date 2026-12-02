@@ -100,6 +100,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const { paneId, cwd, entries, isBlankArea } = contextMenu;
   const single = entries.length === 1 ? entries[0] : null;
+  const isFolderTarget = isBlankArea || Boolean(single?.isDir);
+  const folderTargetPath = single?.isDir ? single.path : cwd;
   const paths = entries.map((e) => e.path);
   const targetPaths = paths.length > 0 ? paths : [cwd];
   const isPinned = Boolean(
@@ -208,17 +210,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
-      <PopupMenuItem
-        icon={<ClipboardPaste className="w-3.5 h-3.5" />}
-        label={t.contextMenu.paste}
-        shortcut="Ctrl+V"
-        onClick={() =>
-          closeAndRun(() => {
-            const dest = single?.isDir ? single.path : cwd;
-            return performPaste(dest);
-          })
-        }
-      />
+      {isFolderTarget && (
+        <PopupMenuItem
+          icon={<ClipboardPaste className="w-3.5 h-3.5" />}
+          label={t.contextMenu.paste}
+          shortcut="Ctrl+V"
+          onClick={() => closeAndRun(() => performPaste(folderTargetPath))}
+        />
+      )}
 
       <PopupMenuItem
         icon={<ClipboardCopy className="w-3.5 h-3.5" />}
@@ -226,34 +225,35 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
       />
 
-      <PopupMenuDivider />
+      {isFolderTarget && (
+        <>
+          <PopupMenuDivider />
 
-      <PopupMenuItem
-        icon={<Terminal className="w-3.5 h-3.5" />}
-        label={openTerminalLabel}
-        onClick={() =>
-          closeAndRun(() =>
-            api
-              .openInTerminal(
-                single?.isDir ? single.path : cwd,
-                defaultTerminal
+          <PopupMenuItem
+            icon={<Terminal className="w-3.5 h-3.5" />}
+            label={openTerminalLabel}
+            onClick={() =>
+              closeAndRun(() =>
+                api
+                  .openInTerminal(folderTargetPath, defaultTerminal)
+                  .catch((err) => showToast(String(err), "error"))
               )
-              .catch((err) => showToast(String(err), "error"))
-          )
-        }
-      />
+            }
+          />
 
-      {single?.isDir && (
-        <PopupMenuItem
-          icon={isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-          label={isPinned ? t.contextMenu.unpinFromSidebar : t.contextMenu.pinToSidebar}
-          onClick={() =>
-            closeAndRun(() => {
-              if (isPinned) unpinFolder(single.path);
-              else pinFolder(single.name, single.path);
-            })
-          }
-        />
+          {single?.isDir && (
+            <PopupMenuItem
+              icon={isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+              label={isPinned ? t.contextMenu.unpinFromSidebar : t.contextMenu.pinToSidebar}
+              onClick={() =>
+                closeAndRun(() => {
+                  if (isPinned) unpinFolder(single.path);
+                  else pinFolder(single.name, single.path);
+                })
+              }
+            />
+          )}
+        </>
       )}
 
       {isBlankArea && (
@@ -311,7 +311,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onClick={() =>
           closeAndRun(() =>
             api
-              .showProperties(single ? single.path : cwd)
+              .showProperties(targetPaths)
               .then(refreshBothPanes)
               .catch((err) => showToast(String(err), "error"))
           )

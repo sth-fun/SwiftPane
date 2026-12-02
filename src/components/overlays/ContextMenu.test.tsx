@@ -1,0 +1,273 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DirectoryListing, FileEntry } from "../../types";
+
+const mockedApi = vi.hoisted(() => ({
+  showProperties: vi.fn<(paths: string[]) => Promise<void>>(async () => undefined),
+  openInTerminal: vi.fn<(dir: string, profile?: string) => Promise<void>>(
+    async () => undefined
+  ),
+  clipboardGetFiles: vi.fn(async () => ({
+    paths: ["C:\\Clip\\item.txt"],
+    isCut: false,
+  })),
+  copyItems: vi.fn<(sources: string[], destDir: string) => Promise<void>>(
+    async () => undefined
+  ),
+  moveItems: vi.fn<(sources: string[], destDir: string) => Promise<void>>(
+    async () => undefined
+  ),
+  clipboardPasteVirtualFiles: vi.fn(async () => 0),
+  clipboardSetFiles: vi.fn(async () => undefined),
+  clipboardCopyText: vi.fn(async () => undefined),
+  scanDirectory: vi.fn<(path: string, showHidden: boolean) => Promise<DirectoryListing>>(
+    async (path) => ({
+      path,
+      entries: [],
+      totalCount: 0,
+      totalSize: 0,
+    })
+  ),
+  watchDirectory: vi.fn(async () => undefined),
+}));
+
+vi.mock("../../lib/tauri", () => ({
+  api: mockedApi,
+}));
+
+import { useAppStore } from "../../stores/useAppStore";
+import { ContextMenu } from "./ContextMenu";
+
+const INITIAL_STATE = useAppStore.getState();
+
+function makeEntry(name: string, path: string, isDir: boolean): FileEntry {
+  return {
+    name,
+    path,
+    isDir,
+    isHidden: false,
+    isSystem: false,
+    size: isDir ? 0 : 1024,
+    createdMs: 0,
+    modifiedMs: 0,
+    accessedMs: 0,
+    extension: isDir ? "" : "7z",
+    fileType: isDir ? "Folder" : "Archive",
+    attributes: 0,
+    syncStatus: "",
+  };
+}
+
+function assertCleanDividers() {
+  const menu = screen.getByRole("menu");
+  const kinds = Array.from(menu.children).map((el) =>
+    el.getAttribute("role") === "menuitem" ? "item" : "divider"
+  );
+  expect(kinds.length).toBeGreaterThan(0);
+  expect(kinds[0]).toBe("item");
+  expect(kinds[kinds.length - 1]).toBe("item");
+  for (let i = 1; i < kinds.length; i++) {
+    expect(kinds[i] === "divider" && kinds[i - 1] === "divider").toBe(false);
+  }
+}
+
+function openMenu(
+  entries: FileEntry[],
+  isBlankArea: boolean,
+  cwd = "D:\\Work"
+) {
+  act(() => {
+    useAppStore.setState({
+      contextMenu: {
+        x: 100,
+        y: 120,
+        paneId: "left",
+        cwd,
+        entries,
+        isBlankArea,
+      },
+    });
+  });
+}
+
+function renderMenu(
+  entries: FileEntry[],
+  isBlankArea: boolean,
+  cwd = "D:\\Work"
+) {
+  const result = render(
+    <ContextMenu
+      onRequestNewFolder={vi.fn()}
+      onRequestNewFile={vi.fn()}
+      onRequestPermanentDelete={vi.fn()}
+    />
+  );
+  openMenu(entries, isBlankArea, cwd);
+  return result;
+}
+
+describe("ContextMenu", () => {
+  beforeEach(() => {
+    useAppStore.setState({ ...INITIAL_STATE, locale: "en" }, true);
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    useAppStore.setState(INITIAL_STATE, true);
+    vi.clearAllMocks();
+  });
+
+  it("hides folder actions on multi-select and passes all selected paths to Properties", async () => {
+    const user = userEvent.setup();
+    const fileA = makeEntry("a.7z", "D:\\Work\\a.7z", false);
+    const fileB = makeEntry("b.7z", "D:\\Work\\b.7z", false);
+
+    renderMenu([fileA, fileB], false);
+
+    expect(screen.getByRole("menuitem", { name: /^CutCtrl\+X$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^CopyCtrl\+C$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Copy Path/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Delete/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Show more options/i })).toBeInTheDocument();
+
+    for (const hiddenName of [
+      /^OpenEnter$/i,
+      /^Open With/i,
+      /^Quick Preview/i,
+      /^Open in Other Pane/i,
+      /^Open in New Tab/i,
+      /^Paste/i,
+      /^Open in (Terminal|Windows PowerShell)/i,
+      /^Pin to Sidebar/i,
+      /^New Folder/i,
+      /^New Text File/i,
+      /^Rename/i,
+    ]) {
+      expect(screen.queryByRole("menuitem", { name: hiddenName })).not.toBeInTheDocument();
+    }
+
+    assertCleanDividers();
+
+    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    expect(mockedApi.showProperties).toHaveBeenCalledWith([
+      "D:\\Work\\a.7z",
+      "D:\\Work\\b.7z",
+    ]);
+  });
+
+  it("hides Paste and Open in Terminal on single-file selection and passes file path to Properties", async () => {
+    const user = userEvent.setup();
+    const file = makeEntry("movie.7z", "D:\\Work\\movie.7z", false);
+
+    renderMenu([file], false);
+
+    expect(screen.getByRole("menuitem", { name: /^OpenEnter$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Open With/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Quick Preview/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Rename/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+
+    for (const hiddenName of [
+      /^Paste/i,
+      /^Open in (Terminal|Windows PowerShell)/i,
+      /^Open in Other Pane/i,
+      /^Open in New Tab/i,
+      /^Pin to Sidebar/i,
+      /^New Folder/i,
+      /^New Text File/i,
+    ]) {
+      expect(screen.queryByRole("menuitem", { name: hiddenName })).not.toBeInTheDocument();
+    }
+
+    assertCleanDividers();
+
+    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Work\\movie.7z"]);
+  });
+
+  it("shows Paste, Open in Terminal, Pin, and Properties targeting the selected folder", async () => {
+    const user = userEvent.setup();
+    const dir = makeEntry("SubFolder", "D:\\Work\\SubFolder", true);
+
+    renderMenu([dir], false);
+
+    expect(screen.getByRole("menuitem", { name: /^OpenEnter$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Open in Other Pane/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Open in New Tab/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Paste/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Pin to Sidebar/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Rename/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Open With/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Quick Preview/i })).not.toBeInTheDocument();
+
+    assertCleanDividers();
+
+    await user.click(screen.getByRole("menuitem", { name: /^Paste/i }));
+    await vi.waitFor(() => {
+      expect(mockedApi.copyItems).toHaveBeenCalledWith(
+        ["C:\\Clip\\item.txt"],
+        "D:\\Work\\SubFolder"
+      );
+    });
+
+    openMenu([dir], false);
+    await user.click(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i }));
+    expect(mockedApi.openInTerminal).toHaveBeenCalledWith(
+      "D:\\Work\\SubFolder",
+      "powershell"
+    );
+
+    openMenu([dir], false);
+    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Work\\SubFolder"]);
+  });
+
+  it("shows Paste, Open in Terminal, New Folder/File, and Properties targeting cwd on blank area", async () => {
+    const user = userEvent.setup();
+
+    renderMenu([], true, "D:\\Workspace");
+
+    expect(screen.getByRole("menuitem", { name: /^Paste/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Copy Path/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^New Folder/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^New Text File/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+
+    for (const hiddenName of [
+      /^OpenEnter$/i,
+      /^Cut/i,
+      /^CopyCtrl/i,
+      /^Rename/i,
+      /^Delete/i,
+      /^Pin to Sidebar/i,
+    ]) {
+      expect(screen.queryByRole("menuitem", { name: hiddenName })).not.toBeInTheDocument();
+    }
+
+    assertCleanDividers();
+
+    await user.click(screen.getByRole("menuitem", { name: /^Paste/i }));
+    await vi.waitFor(() => {
+      expect(mockedApi.copyItems).toHaveBeenCalledWith(
+        ["C:\\Clip\\item.txt"],
+        "D:\\Workspace"
+      );
+    });
+
+    openMenu([], true, "D:\\Workspace");
+    await user.click(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i }));
+    expect(mockedApi.openInTerminal).toHaveBeenCalledWith(
+      "D:\\Workspace",
+      "powershell"
+    );
+
+    openMenu([], true, "D:\\Workspace");
+    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Workspace"]);
+  });
+});

@@ -328,10 +328,12 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
         case "toggle-hidden":
           setShowHidden(!showHidden);
           break;
-        case "properties":
-          await api.showProperties(single ? single.path : cwd);
+        case "properties": {
+          const targets = runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
+          await api.showProperties(targets);
           await refreshBothPanes();
           break;
+        }
       }
     } catch (err) {
       showToast(String(err), "error");

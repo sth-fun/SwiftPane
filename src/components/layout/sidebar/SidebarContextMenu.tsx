@@ -257,7 +257,7 @@ export const SidebarContextMenu: React.FC<SidebarContextMenuProps> = ({
             onClick={() =>
               closeAndRun(() =>
                 api
-                  .showProperties(menuPath)
+                  .showProperties([menuPath])
                   .catch((e) => showToast(String(e), "error"))
               )
             }

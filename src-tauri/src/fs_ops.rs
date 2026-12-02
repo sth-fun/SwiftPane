@@ -2,9 +2,10 @@ use crate::drives::is_internal_wsl_distro;
 use crate::fs_scan::normalize_dir_path;
 use crate::win_util::{
     create_shell_item, is_invalid_win_filename_char, is_reserved_dos_name, run_file_operation,
-    run_sta, to_wide,
+    run_sta, to_wide, OleGuard,
 };
 use serde::Serialize;
+use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
@@ -12,10 +13,13 @@ use std::path::Path;
 use std::process::Command;
 use windows::core::{w, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, OAIF_ALLOW_REGISTRATION,
-    OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
-    SHELLEXECUTEINFOW,
+    BHID_DataObject, IShellItemArray, SHCreateShellItemArrayFromIDLists, SHMultiFileProperties,
+    SHOpenWithDialog, SHParseDisplayName, ShellExecuteExW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -532,27 +536,90 @@ pub async fn open_in_terminal(dir: String, profile: Option<String>) -> Result<()
     .map_err(|e| e.to_string())?
 }
 
+struct PidlListGuard(Vec<*mut ITEMIDLIST>);
+
+impl Drop for PidlListGuard {
+    fn drop(&mut self) {
+        for pidl in self.0.drain(..) {
+            if !pidl.is_null() {
+                unsafe {
+                    CoTaskMemFree(Some(pidl as *const c_void));
+                }
+            }
+        }
+    }
+}
+
+fn normalize_property_paths(paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|p| normalize_dir_path(p))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
 #[tauri::command]
-pub async fn show_properties(path: String) -> Result<(), String> {
+pub async fn show_properties(paths: Vec<String>) -> Result<(), String> {
+    let normalized = normalize_property_paths(&paths);
+    if normalized.is_empty() {
+        return Ok(());
+    }
+    if normalized.len() == 1 {
+        let single_path = normalized.into_iter().next().unwrap_or_default();
+        return tokio::task::spawn_blocking(move || {
+            run_sta(move || unsafe {
+                let verb = to_wide("properties");
+                let target = to_wide(&single_path);
+                let mut info = SHELLEXECUTEINFOW {
+                    cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_INVOKEIDLIST,
+                    hwnd: HWND::default(),
+                    lpVerb: PCWSTR(verb.as_ptr()),
+                    lpFile: PCWSTR(target.as_ptr()),
+                    lpParameters: PCWSTR::null(),
+                    lpDirectory: PCWSTR::null(),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                ShellExecuteExW(&mut info)
+                    .map_err(|e| format!("Properties failed: {}", e.message()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
     tokio::task::spawn_blocking(move || {
-        run_sta(move || unsafe {
-            let verb = to_wide("properties");
-            let target = to_wide(&path);
-            let mut info = SHELLEXECUTEINFOW {
-                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-                fMask: SEE_MASK_INVOKEIDLIST,
-                hwnd: HWND::default(),
-                lpVerb: PCWSTR(verb.as_ptr()),
-                lpFile: PCWSTR(target.as_ptr()),
-                lpParameters: PCWSTR::null(),
-                lpDirectory: PCWSTR::null(),
-                nShow: SW_SHOWNORMAL.0,
-                ..Default::default()
-            };
-            ShellExecuteExW(&mut info)
+        // Isolate multi-item property sheets and third-party shell extensions on a one-shot STA thread.
+        std::thread::spawn(move || unsafe {
+            let _ole = OleGuard::init();
+            let mut pidls = PidlListGuard(Vec::with_capacity(normalized.len()));
+            for p in &normalized {
+                let wide = to_wide(p);
+                let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                if SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None).is_ok()
+                    && !pidl.is_null()
+                {
+                    pidls.0.push(pidl);
+                }
+            }
+            if pidls.0.is_empty() {
+                return Err("No valid items for properties".to_string());
+            }
+            let const_pidls: Vec<*const ITEMIDLIST> =
+                pidls.0.iter().map(|&p| p as *const ITEMIDLIST).collect();
+            let arr: IShellItemArray = SHCreateShellItemArrayFromIDLists(&const_pidls)
+                .map_err(|e| format!("ShellItemArray failed: {}", e.message()))?;
+            let data_obj: IDataObject = arr
+                .BindToHandler(None, &BHID_DataObject)
+                .map_err(|e| format!("Bind properties data object failed: {}", e.message()))?;
+            SHMultiFileProperties(&data_obj, 0)
                 .map_err(|e| format!("Properties failed: {}", e.message()))?;
             Ok(())
         })
+        .join()
+        .map_err(|_| "Properties thread panicked".to_string())?
     })
     .await
     .map_err(|e| e.to_string())?
@@ -577,8 +644,8 @@ pub async fn filter_directories(paths: Vec<String>) -> Vec<String> {
 mod tests {
     use super::{
         can_use_wt, has_control_chars, is_internal_wsl_distro, is_safe_cmd_inline_path,
-        is_valid_wsl_distro_arg, parse_wsl_unc_path, resolve_wsl_cd_target, validate_entry_name,
-        validate_external_url,
+        is_valid_wsl_distro_arg, normalize_property_paths, parse_wsl_unc_path,
+        resolve_wsl_cd_target, validate_entry_name, validate_external_url,
     };
 
     #[test]
@@ -702,5 +769,27 @@ mod tests {
         ] {
             assert!(validate_external_url(bad).is_err(), "expected err: {}", bad);
         }
+    }
+
+    #[test]
+    fn normalize_property_paths_cases() {
+        assert!(normalize_property_paths(&[]).is_empty());
+        assert!(normalize_property_paths(&["   ".to_string(), "".to_string()]).is_empty());
+        assert_eq!(
+            normalize_property_paths(&["  C:/Docs/report.txt  ".to_string()]),
+            vec![r"C:\Docs\report.txt".to_string()]
+        );
+        assert_eq!(
+            normalize_property_paths(&["c:".to_string(), r"D:\Work\Sub\".to_string()]),
+            vec![r"c:\".to_string(), r"D:\Work\Sub".to_string()]
+        );
+        assert_eq!(
+            normalize_property_paths(&[
+                " ".to_string(),
+                r"D:/Games/a.7z".to_string(),
+                r"D:\Games\b.7z".to_string(),
+            ]),
+            vec![r"D:\Games\a.7z".to_string(), r"D:\Games\b.7z".to_string()]
+        );
     }
 }
