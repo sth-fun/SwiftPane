@@ -9,7 +9,15 @@ import {
 } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
-import { VIRTUAL_HOME, type PaneId, type SortDirection } from "../../types";
+import {
+  VIRTUAL_HOME,
+  type ClosedTabRecord,
+  type PaneId,
+  type SortDirection,
+  type TabState,
+} from "../../types";
+
+const MAX_CLOSED_TABS = 20;
 import { emptyRuntime, makeTab } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
 
@@ -89,12 +97,30 @@ const initialRightTab = makeTab(VIRTUAL_HOME);
 const initialBottomLeftTab = makeTab(VIRTUAL_HOME);
 const initialBottomRightTab = makeTab(VIRTUAL_HOME);
 
+function buildClosedTabRecord(tab: TabState, insertIndex: number): ClosedTabRecord {
+  const normalizedHistory = tab.history.length > 0 ? [...tab.history] : [tab.path];
+  const historyIndex = Math.max(
+    0,
+    Math.min(normalizedHistory.length - 1, tab.historyIndex)
+  );
+  return {
+    path: tab.path,
+    history: normalizedHistory,
+    historyIndex,
+    sortField: tab.sortField,
+    sortDirection: tab.sortDirection,
+    viewMode: tab.viewMode,
+    insertIndex,
+  };
+}
+
 export type PaneSlice = Pick<
   AppState,
   | "activePane"
   | "tabs"
   | "activeTabId"
   | "paneRuntime"
+  | "closedTabs"
   | "setActivePane"
   | "getActiveTab"
   | "navigatePane"
@@ -103,6 +129,7 @@ export type PaneSlice = Pick<
   | "goForward"
   | "openNewTab"
   | "closeTab"
+  | "reopenClosedTab"
   | "switchTab"
   | "setTabFilter"
   | "setTabSort"
@@ -130,6 +157,12 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     right: emptyRuntime(),
     bottomLeft: emptyRuntime(),
     bottomRight: emptyRuntime(),
+  },
+  closedTabs: {
+    left: [],
+    right: [],
+    bottomLeft: [],
+    bottomRight: [],
   },
 
   setActivePane: (activePane) => set({ activePane }),
@@ -446,12 +479,26 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
   closeTab: (pane, tabId) => {
     const state = get();
     const list = state.tabs[pane];
+    const idx = list.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const closingTab = list[idx];
+    const nextClosed =
+      closingTab.path !== VIRTUAL_HOME
+        ? [...state.closedTabs[pane], buildClosedTabRecord(closingTab, idx)].slice(
+            -MAX_CLOSED_TABS
+          )
+        : state.closedTabs[pane];
+
     if (list.length <= 1) {
+      if (nextClosed !== state.closedTabs[pane]) {
+        set((s) => ({
+          closedTabs: { ...s.closedTabs, [pane]: nextClosed },
+        }));
+      }
       void state.navigatePane(pane, VIRTUAL_HOME, true);
       return;
     }
-    const idx = list.findIndex((t) => t.id === tabId);
-    if (idx < 0) return;
+
     const nextList = list.filter((t) => t.id !== tabId);
     const wasActive = state.activeTabId[pane] === tabId;
     let nextActiveId = state.activeTabId[pane];
@@ -462,6 +509,10 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     set((s) => ({
       tabs: { ...s.tabs, [pane]: nextList },
       activeTabId: { ...s.activeTabId, [pane]: nextActiveId },
+      closedTabs:
+        nextClosed !== state.closedTabs[pane]
+          ? { ...s.closedTabs, [pane]: nextClosed }
+          : s.closedTabs,
     }));
     if (wasActive) {
       const activeTab = nextList.find((t) => t.id === nextActiveId);
@@ -469,6 +520,59 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         void get().navigatePane(pane, activeTab.path, false);
       }
     }
+  },
+
+  reopenClosedTab: async (pane) => {
+    const state = get();
+    const stack = state.closedTabs[pane];
+    if (stack.length === 0) return false;
+
+    const record = stack[stack.length - 1];
+    const remaining = stack.slice(0, -1);
+    const isRealDir = !isVirtualPath(record.path);
+    const resolvedSort =
+      state.rememberFolderSort && isRealDir
+        ? resolveFolderSort(
+            record.path,
+            state.folderPrefs,
+            state.defaultSortField,
+            state.defaultSortDirection
+          )
+        : { sortField: record.sortField, sortDirection: record.sortDirection };
+    const resolvedView =
+      state.rememberFolderSort && isRealDir
+        ? resolveFolderViewMode(record.path, state.folderPrefs, state.defaultViewMode)
+        : { viewMode: record.viewMode };
+
+    const reopened = makeTab(
+      record.path,
+      resolvedSort.sortField,
+      resolvedSort.sortDirection,
+      resolvedView.viewMode
+    );
+    const normalizedHistory =
+      record.history.length > 0 ? [...record.history] : [record.path];
+    reopened.history = normalizedHistory;
+    reopened.historyIndex = Math.max(
+      0,
+      Math.min(normalizedHistory.length - 1, record.historyIndex)
+    );
+
+    set((s) => {
+      const list = s.tabs[pane];
+      const insertAt = Math.max(0, Math.min(record.insertIndex, list.length));
+      const nextList = [...list];
+      nextList.splice(insertAt, 0, reopened);
+      return {
+        activePane: pane,
+        tabs: { ...s.tabs, [pane]: nextList },
+        activeTabId: { ...s.activeTabId, [pane]: reopened.id },
+        closedTabs: { ...s.closedTabs, [pane]: remaining },
+      };
+    });
+
+    await get().navigatePane(pane, record.path, false);
+    return true;
   },
 
   switchTab: async (pane, tabId) => {

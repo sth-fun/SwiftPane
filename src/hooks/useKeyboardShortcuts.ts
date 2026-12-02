@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { getDictionary } from "../i18n";
 import {
+  copyPathsToClipboard,
   deleteSelectedPaths,
   performPaste,
+  refreshBothPanes,
   setClipboardFiles,
   sortAndFilterEntries,
   transferToOtherPane,
@@ -98,6 +100,12 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      if (e.ctrlKey && e.shiftKey && !e.altKey && keyLower === "t") {
+        e.preventDefault();
+        void store.reopenClosedTab(pane);
+        return;
+      }
+
       if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         const tabsList = store.tabs[pane];
@@ -147,6 +155,17 @@ export function useKeyboardShortcuts({
 
       if (isVirtual) return;
 
+      if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        const targets =
+          runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [tab.path];
+        void api
+          .showProperties(targets)
+          .then(refreshBothPanes)
+          .catch((err) => store.showToast(String(err), "error"));
+        return;
+      }
+
       if (e.ctrlKey && e.shiftKey && !e.altKey) {
         if (e.code === "Digit1") {
           e.preventDefault();
@@ -161,6 +180,13 @@ export function useKeyboardShortcuts({
         if (e.code === "Digit3") {
           e.preventDefault();
           store.setTabViewMode(pane, "grid-large");
+          return;
+        }
+        if (keyLower === "c") {
+          e.preventDefault();
+          const targets =
+            runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [tab.path];
+          void copyPathsToClipboard(targets);
           return;
         }
         if (keyLower === "n") {

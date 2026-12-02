@@ -463,4 +463,68 @@ describe("useAppStore", () => {
     expect(mergedCorrupt.defaultViewMode).toBe("grid-medium");
     expect(mergedCorrupt.tabs.left[0].viewMode).toBe("details");
   });
+
+  it("records closed tabs LIFO up to 20 items, skips Home, restores original index, and recovers from single-tab close", async () => {
+    await useAppStore.getState().openNewTab("left", "D:\\One", true);
+    await useAppStore.getState().openNewTab("left", "D:\\Two", true);
+    await useAppStore.getState().openNewTab("left", "D:\\Three", true);
+
+    const tabsBefore = useAppStore.getState().tabs.left;
+    expect(tabsBefore.map((t) => t.path)).toEqual([
+      VIRTUAL_HOME,
+      "D:\\One",
+      "D:\\Two",
+      "D:\\Three",
+    ]);
+
+    // Closing Home does not push onto closedTabs
+    useAppStore.getState().closeTab("left", tabsBefore[0].id);
+    expect(useAppStore.getState().closedTabs.left).toHaveLength(0);
+
+    // Close index 1 ("D:\\Two") then index 1 ("D:\\Three")
+    useAppStore.getState().closeTab("left", useAppStore.getState().tabs.left[1].id);
+    useAppStore.getState().closeTab("left", useAppStore.getState().tabs.left[1].id);
+    expect(useAppStore.getState().closedTabs.left.map((c) => c.path)).toEqual([
+      "D:\\Two",
+      "D:\\Three",
+    ]);
+
+    // Reopen restores LIFO at original index
+    expect(await useAppStore.getState().reopenClosedTab("left")).toBe(true);
+    expect(useAppStore.getState().getActiveTab("left").path).toBe("D:\\Three");
+    expect(await useAppStore.getState().reopenClosedTab("left")).toBe(true);
+    expect(useAppStore.getState().tabs.left.map((t) => t.path)).toEqual([
+      "D:\\One",
+      "D:\\Two",
+      "D:\\Three",
+    ]);
+    expect(await useAppStore.getState().reopenClosedTab("left")).toBe(false);
+
+    // Closing the sole remaining real folder tab falls back to Home AND saves it for Ctrl+Shift+T recovery
+    const soloTab = makeTab("D:\\Solo");
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, left: [soloTab] },
+      activeTabId: { ...s.activeTabId, left: soloTab.id },
+      closedTabs: { ...s.closedTabs, left: [] },
+    }));
+    useAppStore.getState().closeTab("left", soloTab.id);
+    expect(useAppStore.getState().getActiveTab("left").path).toBe(VIRTUAL_HOME);
+    expect(useAppStore.getState().closedTabs.left).toHaveLength(1);
+    expect(await useAppStore.getState().reopenClosedTab("left")).toBe(true);
+    expect(useAppStore.getState().getActiveTab("left").path).toBe("D:\\Solo");
+
+    // Closing >20 tabs caps stack at 20
+    const manyTabs = Array.from({ length: 25 }, (_, i) => makeTab(`D:\\Dir${i}`));
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, left: manyTabs },
+      activeTabId: { ...s.activeTabId, left: manyTabs[0].id },
+      closedTabs: { ...s.closedTabs, left: [] },
+    }));
+    for (let i = manyTabs.length - 1; i >= 1; i--) {
+      useAppStore.getState().closeTab("left", manyTabs[i].id);
+    }
+    expect(useAppStore.getState().closedTabs.left).toHaveLength(20);
+    expect(useAppStore.getState().closedTabs.left[0].path).toBe("D:\\Dir20");
+    expect(useAppStore.getState().closedTabs.left[19].path).toBe("D:\\Dir1");
+  });
 });

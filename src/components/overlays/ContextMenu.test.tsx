@@ -129,7 +129,7 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitem", { name: /^CopyCtrl\+C$/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Copy Path/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Delete/i })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Show more options/i })).toBeInTheDocument();
 
     for (const hiddenName of [
@@ -150,7 +150,7 @@ describe("ContextMenu", () => {
 
     assertCleanDividers();
 
-    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Properties/i }));
     expect(mockedApi.showProperties).toHaveBeenCalledWith([
       "D:\\Work\\a.7z",
       "D:\\Work\\b.7z",
@@ -167,7 +167,7 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitem", { name: /^Open With/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Quick Preview/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Rename/i })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties/i })).toBeInTheDocument();
 
     for (const hiddenName of [
       /^Paste/i,
@@ -183,7 +183,7 @@ describe("ContextMenu", () => {
 
     assertCleanDividers();
 
-    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Properties/i }));
     expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Work\\movie.7z"]);
   });
 
@@ -200,7 +200,7 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Pin to Sidebar/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Rename/i })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties/i })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Open With/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Quick Preview/i })).not.toBeInTheDocument();
 
@@ -222,7 +222,7 @@ describe("ContextMenu", () => {
     );
 
     openMenu([dir], false);
-    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Properties/i }));
     expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Work\\SubFolder"]);
   });
 
@@ -236,7 +236,7 @@ describe("ContextMenu", () => {
     expect(screen.getByRole("menuitem", { name: /^Open in Windows PowerShell$/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^New Folder/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^New Text File/i })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /^Properties$/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Properties/i })).toBeInTheDocument();
 
     for (const hiddenName of [
       /^OpenEnter$/i,
@@ -267,7 +267,7 @@ describe("ContextMenu", () => {
     );
 
     openMenu([], true, "D:\\Workspace");
-    await user.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Properties/i }));
     expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Workspace"]);
   });
 });

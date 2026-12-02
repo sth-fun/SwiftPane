@@ -84,10 +84,10 @@ export const ALL_TOOLBAR_ACTIONS: ToolbarActionMeta[] = [
     shortcut: "Space",
     requiresSingleFile: true,
   },
-  { id: "copy-path", labelKey: "copyPath" },
+  { id: "copy-path", labelKey: "copyPath", shortcut: "Ctrl+Shift+C" },
   { id: "open-terminal", labelKey: "openTerminal" },
   { id: "toggle-hidden", labelKey: "toggleHidden" },
-  { id: "properties", labelKey: "properties" },
+  { id: "properties", labelKey: "properties", shortcut: "Alt+Enter" },
 ];
 
 export const TOOLBAR_ACTION_MAP: Record<ToolbarActionId, ToolbarActionMeta> =

@@ -172,6 +172,16 @@ export interface TabState {
   viewMode: ViewMode;
 }
 
+export interface ClosedTabRecord {
+  path: string;
+  history: string[];
+  historyIndex: number;
+  sortField: SortField;
+  sortDirection: SortDirection;
+  viewMode: ViewMode;
+  insertIndex: number;
+}
+
 export interface PaneRuntime {
   entries: FileEntry[];
   loading: boolean;

@@ -222,6 +222,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       <PopupMenuItem
         icon={<ClipboardCopy className="w-3.5 h-3.5" />}
         label={t.contextMenu.copyPath}
+        shortcut="Ctrl+Shift+C"
         onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
       />
 
@@ -308,6 +309,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       <PopupMenuItem
         icon={<Info className="w-3.5 h-3.5" />}
         label={t.contextMenu.properties}
+        shortcut="Alt+Enter"
         onClick={() =>
           closeAndRun(() =>
             api

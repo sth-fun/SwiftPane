@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import type {
+  ClosedTabRecord,
   ColumnKey,
   ContextMenuTarget,
   DateFormatMode,
@@ -88,6 +89,7 @@ export interface AppState {
   networkEntries: NetworkEntry[];
   availableTerminals: TerminalProfile[];
   paneRuntime: Record<PaneId, PaneRuntime>;
+  closedTabs: Record<PaneId, ClosedTabRecord[]>;
   previewTarget: { paneId: PaneId; entry: FileEntry } | null;
   contextMenu: ContextMenuTarget | null;
   renamingPath: { paneId: PaneId; path: string } | null;
@@ -153,6 +155,7 @@ export interface AppState {
   goForward: (pane: PaneId) => Promise<void>;
   openNewTab: (pane: PaneId, path?: string, activate?: boolean) => Promise<void>;
   closeTab: (pane: PaneId, tabId: string) => void;
+  reopenClosedTab: (pane: PaneId) => Promise<boolean>;
   switchTab: (pane: PaneId, tabId: string) => Promise<void>;
   setTabFilter: (pane: PaneId, filter: string) => void;
   setTabSort: (pane: PaneId, field: SortField) => void;
