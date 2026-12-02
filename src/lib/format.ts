@@ -208,6 +208,10 @@ export function iconUrl(path: string, size = 24, isDir?: boolean): string {
   return `http://swifticon.localhost/icon?path=${encodeURIComponent(path)}&size=${size}`;
 }
 
-export function thumbUrl(path: string, size = 128): string {
-  return `http://swiftthumb.localhost/thumb?path=${encodeURIComponent(path)}&size=${size}`;
+export function thumbUrl(path: string, size = 128, modifiedMs?: number): string {
+  const versionParam =
+    typeof modifiedMs === "number" && Number.isFinite(modifiedMs) && modifiedMs > 0
+      ? `&v=${Math.trunc(modifiedMs)}`
+      : "";
+  return `http://swiftthumb.localhost/thumb?path=${encodeURIComponent(path)}&size=${size}${versionParam}`;
 }

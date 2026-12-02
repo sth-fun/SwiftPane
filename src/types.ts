@@ -12,6 +12,7 @@ export type PaneLayout =
   | "grid";
 export type ThemeMode = "system" | "light" | "dark";
 export type DensityMode = "comfortable" | "compact";
+export type ViewMode = "details" | "grid-medium" | "grid-large";
 export type LocaleCode = "en" | "zh-CN" | "zh-TW" | "ja";
 export type ColumnKey =
   | "name"
@@ -168,6 +169,7 @@ export interface TabState {
   filter: string;
   sortField: SortField;
   sortDirection: SortDirection;
+  viewMode: ViewMode;
 }
 
 export interface PaneRuntime {
@@ -191,6 +193,7 @@ export interface ContextMenuTarget {
 export interface FolderViewPrefs {
   sortField?: SortField;
   sortDirection?: SortDirection;
+  viewMode?: ViewMode;
   updatedAt: number;
 }
 

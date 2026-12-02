@@ -6,11 +6,15 @@ import {
   mergeColumnWidths,
   sanitizeVisibleColumns,
 } from "../../lib/columns";
-import { clearFolderSortEntry, normalizeFolderKey } from "../../lib/folderPrefs";
+import {
+  clearFolderSortEntry,
+  clearFolderViewModeEntry,
+  normalizeFolderKey,
+} from "../../lib/folderPrefs";
 import { getVisiblePanes, isMultiPaneLayout } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import { DEFAULT_TOOLBAR_ITEMS } from "../../lib/toolbarActions";
-import type { FolderViewPrefs, PaneId, PaneLayout } from "../../types";
+import type { PaneId, PaneLayout } from "../../types";
 import { FALLBACK_TERMINALS, syncAllPaneTabsSort } from "../storeHelpers";
 import type { AppSlice, AppState } from "../types";
 
@@ -41,6 +45,7 @@ export type SettingsSlice = Pick<
   | "rememberFolderSort"
   | "defaultSortField"
   | "defaultSortDirection"
+  | "defaultViewMode"
   | "folderPrefs"
   | "toolbarEnabled"
   | "toolbarDisplayMode"
@@ -76,7 +81,9 @@ export type SettingsSlice = Pick<
   | "setSizeFormat"
   | "setRememberFolderSort"
   | "setDefaultSort"
+  | "setDefaultViewMode"
   | "resetFolderSort"
+  | "resetFolderViewMode"
   | "clearFolderPrefs"
 >;
 
@@ -104,6 +111,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   rememberFolderSort: true,
   defaultSortField: "name",
   defaultSortDirection: "asc",
+  defaultViewMode: "details",
   folderPrefs: {},
   toolbarEnabled: true,
   toolbarDisplayMode: "icons",
@@ -252,25 +260,55 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
             true,
             s.folderPrefs,
             s.defaultSortField,
-            s.defaultSortDirection
+            s.defaultSortDirection,
+            s.defaultViewMode
           )
         : s.tabs,
     })),
   setDefaultSort: (field, direction) =>
     set((s) => {
-      const nextPrefs: Record<string, FolderViewPrefs> = {};
+      let nextPrefs = { ...s.folderPrefs };
       for (const [key, pref] of Object.entries(s.folderPrefs)) {
         if (pref.sortField === field && pref.sortDirection === direction) {
-          continue;
+          nextPrefs = clearFolderSortEntry(nextPrefs, key);
         }
-        nextPrefs[key] = pref;
       }
       return {
         defaultSortField: field,
         defaultSortDirection: direction,
         folderPrefs: nextPrefs,
         tabs: s.rememberFolderSort
-          ? syncAllPaneTabsSort(s.tabs, true, nextPrefs, field, direction)
+          ? syncAllPaneTabsSort(
+              s.tabs,
+              true,
+              nextPrefs,
+              field,
+              direction,
+              s.defaultViewMode
+            )
+          : s.tabs,
+      };
+    }),
+  setDefaultViewMode: (defaultViewMode) =>
+    set((s) => {
+      let nextPrefs = { ...s.folderPrefs };
+      for (const [key, pref] of Object.entries(s.folderPrefs)) {
+        if (pref.viewMode === defaultViewMode) {
+          nextPrefs = clearFolderViewModeEntry(nextPrefs, key);
+        }
+      }
+      return {
+        defaultViewMode,
+        folderPrefs: nextPrefs,
+        tabs: s.rememberFolderSort
+          ? syncAllPaneTabsSort(
+              s.tabs,
+              true,
+              nextPrefs,
+              s.defaultSortField,
+              s.defaultSortDirection,
+              defaultViewMode
+            )
           : s.tabs,
       };
     }),
@@ -293,6 +331,21 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
       }
       return { folderPrefs: nextPrefs, tabs: nextTabs };
     }),
+  resetFolderViewMode: (path) =>
+    set((s) => {
+      const targetKey = normalizeFolderKey(path);
+      if (!targetKey) return {};
+      const nextPrefs = clearFolderViewModeEntry(s.folderPrefs, path);
+      const nextTabs = { ...s.tabs };
+      for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+        nextTabs[paneKey] = nextTabs[paneKey].map((tab) =>
+          normalizeFolderKey(tab.path) === targetKey
+            ? { ...tab, viewMode: s.defaultViewMode }
+            : tab
+        );
+      }
+      return { folderPrefs: nextPrefs, tabs: nextTabs };
+    }),
   clearFolderPrefs: () =>
     set((s) => ({
       folderPrefs: {},
@@ -302,7 +355,8 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
             true,
             {},
             s.defaultSortField,
-            s.defaultSortDirection
+            s.defaultSortDirection,
+            s.defaultViewMode
           )
         : s.tabs,
     })),

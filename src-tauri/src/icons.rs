@@ -72,7 +72,7 @@ impl IconCache {
         CACHE.get_or_init(|| {
             Arc::new(IconCache {
                 icons: Mutex::new(LruCache::new(NonZeroUsize::new(800).unwrap())),
-                thumbs: Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap())),
+                thumbs: Mutex::new(LruCache::new(NonZeroUsize::new(512).unwrap())),
                 attr_lock: Mutex::new(()),
                 limiter: ShellLimiter::new(4),
             })
@@ -200,11 +200,42 @@ impl IconCache {
     pub fn get_thumb_png(&self, path: &str, size: i32) -> Option<Vec<u8>> {
         let clamped = size.clamp(32, 512);
         let norm = normalize_dir_path(path);
+        let ext = Path::new(&norm)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
         let meta = std::fs::metadata(&norm).ok();
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let mtime = meta.as_ref().map(|m| m.last_write_time()).unwrap_or(0);
         let is_placeholder = meta
             .as_ref()
             .is_some_and(|m| is_cloud_placeholder_attrs(m.file_attributes()));
+
+        if !can_have_unique_thumbnail(&norm, &ext, is_dir) && !is_dir {
+            let key = format!("__ext_thumb__:{}|{}", ext, clamped);
+            if let Ok(mut guard) = self.thumbs.lock() {
+                if let Some(cached) = guard.get(&key) {
+                    return Some(cached.clone());
+                }
+            }
+            let _permit = self.limiter.acquire();
+            if let Ok(mut guard) = self.thumbs.lock() {
+                if let Some(cached) = guard.get(&key) {
+                    return Some(cached.clone());
+                }
+            }
+            let norm_clone = norm.clone();
+            let png_bytes =
+                run_sta(move || Ok(render_shell_image_sync(&norm_clone, clamped, false, false)))
+                    .ok()
+                    .flatten()?;
+            if let Ok(mut guard) = self.thumbs.lock() {
+                guard.put(key, png_bytes.clone());
+            }
+            return Some(png_bytes);
+        }
+
         let key = format!("{}|{}|{}", norm.to_lowercase(), clamped, mtime);
 
         if let Ok(mut guard) = self.thumbs.lock() {
@@ -235,6 +266,95 @@ impl IconCache {
         }
         Some(png_bytes)
     }
+}
+
+fn can_have_unique_thumbnail(norm_path: &str, ext: &str, is_dir: bool) -> bool {
+    if is_dir {
+        return !norm_path.starts_with("\\\\");
+    }
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "jpe"
+            | "jfif"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "avif"
+            | "heic"
+            | "heif"
+            | "tif"
+            | "tiff"
+            | "svg"
+            | "ico"
+            | "cur"
+            | "ani"
+            | "jxl"
+            | "raw"
+            | "cr2"
+            | "nef"
+            | "arw"
+            | "dng"
+            | "orf"
+            | "rw2"
+            | "psd"
+            | "tga"
+            | "dds"
+            | "exr"
+            | "hdr"
+            | "mp4"
+            | "m4v"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "wmv"
+            | "flv"
+            | "ts"
+            | "m2ts"
+            | "mts"
+            | "mpg"
+            | "mpeg"
+            | "3gp"
+            | "3g2"
+            | "ogv"
+            | "vob"
+            | "rmvb"
+            | "pdf"
+            | "exe"
+            | "lnk"
+            | "url"
+            | "scr"
+            | "msi"
+            | "appx"
+            | "mp3"
+            | "flac"
+            | "m4a"
+            | "ogg"
+            | "opus"
+            | "wma"
+            | "wav"
+            | "docx"
+            | "doc"
+            | "pptx"
+            | "ppt"
+            | "xlsx"
+            | "xls"
+            | "epub"
+            | "ai"
+            | "eps"
+            | "xps"
+            | "cbz"
+            | "cbr"
+            | "stl"
+            | "obj"
+            | "glb"
+            | "gltf"
+            | "3mf"
+            | "blend"
+    )
 }
 
 fn encode_rgba_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -528,8 +648,8 @@ fn render_shell_image_sync(
 #[cfg(test)]
 mod tests {
     use super::{
-        bgra_to_rgba, checked_rgba_len, encode_rgba_png, fix_opaque_bgra_alpha,
-        render_attr_icon_sync, MAX_BITMAP_DIM,
+        bgra_to_rgba, can_have_unique_thumbnail, checked_rgba_len, encode_rgba_png,
+        fix_opaque_bgra_alpha, render_attr_icon_sync, MAX_BITMAP_DIM,
     };
 
     #[test]
@@ -570,5 +690,33 @@ mod tests {
         assert_eq!(with_alpha, [3, 2, 1, 128, 6, 5, 4, 0]);
         let png = encode_rgba_png(2, 1, &with_alpha).expect("valid 2x1 png");
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn can_have_unique_thumbnail_cases() {
+        assert!(can_have_unique_thumbnail(r"D:\Photos", "", true));
+        assert!(!can_have_unique_thumbnail(
+            r"\\server\share\Photos",
+            "",
+            true
+        ));
+
+        for ext in [
+            "png", "JPG", "mp4", "ts", "pdf", "exe", "docx", "glb", "mp3",
+        ] {
+            assert!(
+                can_have_unique_thumbnail(r"D:\Work\item", ext, false),
+                "expected true for {}",
+                ext
+            );
+        }
+
+        for ext in ["7z", "zip", "txt", "tsx", "rs", "json", ""] {
+            assert!(
+                !can_have_unique_thumbnail(r"D:\Work\item", ext, false),
+                "expected false for {}",
+                ext
+            );
+        }
     }
 }

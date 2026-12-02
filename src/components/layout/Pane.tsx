@@ -1,17 +1,29 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
+  Check,
   ChevronRight,
   FolderPlus,
+  Grid3x3,
+  LayoutGrid,
+  List,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react";
 import { formatMessage, getDictionary, getLocalizedTabTitle } from "../../i18n";
-import { findKnownFolderByPath, isVirtualPath } from "../../lib/folderPrefs";
+import { ALL_COLUMNS } from "../../lib/columns";
+import {
+  findKnownFolderByPath,
+  hasCustomFolderSort,
+  isVirtualPath,
+} from "../../lib/folderPrefs";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
 import { useAppStore } from "../../stores/useAppStore";
@@ -21,7 +33,9 @@ import {
   type FileEntry,
   type PaneId,
   type PaneLayout,
+  type ViewMode,
 } from "../../types";
+import { PopupMenuContainer, PopupMenuDivider, PopupMenuItem } from "../common/PopupMenu";
 import { FileList } from "../views/FileList";
 import {
   FolderFluentIcon,
@@ -107,6 +121,8 @@ export const Pane: React.FC<PaneProps> = ({
   const foldersFirst = useAppStore((s) => s.foldersFirst);
   const toolbarEnabled = useAppStore((s) => s.toolbarEnabled);
   const knownFolders = useAppStore((s) => s.knownFolders);
+  const rememberFolderSort = useAppStore((s) => s.rememberFolderSort);
+  const folderPrefs = useAppStore((s) => s.folderPrefs);
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
@@ -128,16 +144,22 @@ export const Pane: React.FC<PaneProps> = ({
   const closeTab = useAppStore((s) => s.closeTab);
   const switchTab = useAppStore((s) => s.switchTab);
   const setTabFilter = useAppStore((s) => s.setTabFilter);
+  const setTabSort = useAppStore((s) => s.setTabSort);
+  const setTabViewMode = useAppStore((s) => s.setTabViewMode);
+  const resetFolderSort = useAppStore((s) => s.resetFolderSort);
+  const showToast = useAppStore((s) => s.showToast);
 
   const currentTab = tabs.find((tb) => tb.id === activeTabId) ?? tabs[0];
   const isFocused = activePane === paneId;
   const isVirtual = isVirtualPath(currentTab.path);
+  const currentViewMode = currentTab.viewMode ?? "details";
 
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(currentTab.path);
   const [refreshPulse, setRefreshPulse] = useState(false);
   const [refreshSpinKey, setRefreshSpinKey] = useState(0);
   const [paneRefreshSeq, setPaneRefreshSeq] = useState(0);
+  const [sortMenuPos, setSortMenuPos] = useState<{ x: number; y: number } | null>(null);
   const refreshPulseTimerRef = useRef<number | null>(null);
   const lastRefreshSignalRef = useRef(refreshSignal);
   const lastFocusAddressSignalRef = useRef(focusAddressSignal);
@@ -186,7 +208,24 @@ export const Pane: React.FC<PaneProps> = ({
   useEffect(() => {
     setPathDraft(currentTab.path);
     setEditingPath(false);
+    setSortMenuPos(null);
   }, [currentTab.path]);
+
+  useEffect(() => {
+    if (!sortMenuPos) return;
+    const close = () => setSortMenuPos(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+    };
+  }, [sortMenuPos]);
 
   useEffect(() => {
     if (!editingPath) return;
@@ -554,10 +593,116 @@ export const Pane: React.FC<PaneProps> = ({
             </>
           )}
         </div>
-        <span className="text-[11px] text-[var(--text-muted)] uppercase">
-          {getPaneStatusLabel(paneLayout, paneId, t.status)}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!isVirtual && currentViewMode !== "details" && (
+            <button
+              type="button"
+              aria-label={t.status.sortByLabel}
+              title={t.status.sortByLabel}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                if (sortMenuPos) {
+                  setSortMenuPos(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                setSortMenuPos({
+                  x: Math.max(8, rect.right - 208),
+                  y: Math.max(8, rect.top - 320),
+                });
+              }}
+              className="h-[19px] px-1.5 rounded flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <ArrowUpDown className="w-3 h-3" />
+              <span>{t.columns[currentTab.sortField]}</span>
+              {currentTab.sortDirection === "asc" ? (
+                <ArrowUp className="w-2.5 h-2.5" />
+              ) : (
+                <ArrowDown className="w-2.5 h-2.5" />
+              )}
+            </button>
+          )}
+
+          {!isVirtual && (
+            <div
+              role="group"
+              aria-label={t.status.viewModeLabel}
+              className="flex items-center gap-0.5 p-0.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+            >
+              {(
+                [
+                  ["details", List, t.status.viewDetails],
+                  ["grid-medium", Grid3x3, t.status.viewGridMedium],
+                  ["grid-large", LayoutGrid, t.status.viewGridLarge],
+                ] as ReadonlyArray<readonly [ViewMode, typeof List, string]>
+              ).map(([mode, Icon, label]) => {
+                const active = currentViewMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={label}
+                    onClick={() => setTabViewMode(paneId, mode)}
+                    className={`w-5 h-[17px] rounded-[3px] flex items-center justify-center transition-colors ${
+                      active
+                        ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <span className="text-[11px] text-[var(--text-muted)] uppercase">
+            {getPaneStatusLabel(paneLayout, paneId, t.status)}
+          </span>
+        </div>
       </footer>
+
+      {sortMenuPos && (
+        <PopupMenuContainer x={sortMenuPos.x} y={sortMenuPos.y} widthClass="w-52">
+          {ALL_COLUMNS.map((col) => {
+            const active = currentTab.sortField === col.id;
+            return (
+              <PopupMenuItem
+                key={col.id}
+                icon={
+                  active ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  ) : (
+                    <span className="w-3.5 h-3.5" />
+                  )
+                }
+                label={t.columns[col.id]}
+                shortcut={active ? (currentTab.sortDirection === "asc" ? "↑" : "↓") : undefined}
+                onClick={() => {
+                  setTabSort(paneId, col.id);
+                  setSortMenuPos(null);
+                }}
+              />
+            );
+          })}
+          {rememberFolderSort && hasCustomFolderSort(currentTab.path, folderPrefs) && (
+            <>
+              <PopupMenuDivider />
+              <PopupMenuItem
+                icon={<RotateCcw className="w-3.5 h-3.5" />}
+                label={t.columns.resetSort}
+                onClick={() => {
+                  resetFolderSort(currentTab.path);
+                  showToast(t.columns.sortResetToast);
+                  setSortMenuPos(null);
+                }}
+              />
+            </>
+          )}
+        </PopupMenuContainer>
+      )}
     </section>
   );
 };

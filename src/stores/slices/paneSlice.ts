@@ -2,8 +2,10 @@ import {
   isVirtualPath,
   normalizeFolderKey,
   resolveFolderSort,
+  resolveFolderViewMode,
   touchFolderPref,
   upsertFolderSort,
+  upsertFolderViewMode,
 } from "../../lib/folderPrefs";
 import { getTabTitle } from "../../lib/format";
 import { api } from "../../lib/tauri";
@@ -104,6 +106,7 @@ export type PaneSlice = Pick<
   | "switchTab"
   | "setTabFilter"
   | "setTabSort"
+  | "setTabViewMode"
   | "setSelection"
   | "shouldHandleFsEvent"
 >;
@@ -175,7 +178,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), targetPath].slice(-40);
           nextIndex = nextHistory.length - 1;
         }
-        const resolved =
+        const resolvedSort =
           s.rememberFolderSort && isRealDir
             ? resolveFolderSort(
                 targetPath,
@@ -184,6 +187,10 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
                 s.defaultSortDirection
               )
             : { sortField: tab.sortField, sortDirection: tab.sortDirection };
+        const resolvedView =
+          s.rememberFolderSort && isRealDir
+            ? resolveFolderViewMode(targetPath, s.folderPrefs, s.defaultViewMode)
+            : { viewMode: tab.viewMode };
         return {
           ...tab,
           path: targetPath,
@@ -191,8 +198,9 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           history: nextHistory,
           historyIndex: nextIndex,
           filter: "",
-          sortField: resolved.sortField,
-          sortDirection: resolved.sortDirection,
+          sortField: resolvedSort.sortField,
+          sortDirection: resolvedSort.sortDirection,
+          viewMode: resolvedView.viewMode,
         };
       });
 
@@ -402,7 +410,7 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     const state = get();
     const current = state.getActiveTab(pane);
     const targetPath = path ?? current?.path ?? VIRTUAL_HOME;
-    const resolved =
+    const resolvedSort =
       state.rememberFolderSort && !isVirtualPath(targetPath)
         ? resolveFolderSort(
             targetPath,
@@ -414,7 +422,16 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
             sortField: state.defaultSortField,
             sortDirection: state.defaultSortDirection,
           };
-    const newTab = makeTab(targetPath, resolved.sortField, resolved.sortDirection);
+    const resolvedView =
+      state.rememberFolderSort && !isVirtualPath(targetPath)
+        ? resolveFolderViewMode(targetPath, state.folderPrefs, state.defaultViewMode)
+        : { viewMode: state.defaultViewMode };
+    const newTab = makeTab(
+      targetPath,
+      resolvedSort.sortField,
+      resolvedSort.sortDirection,
+      resolvedView.viewMode
+    );
     set((s) => ({
       tabs: { ...s.tabs, [pane]: [...s.tabs[pane], newTab] },
       activeTabId: activate
@@ -575,6 +592,41 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
           normalizeFolderKey(t.path) === targetKey
             ? { ...t, sortField: field, sortDirection: direction }
             : t
+        );
+      }
+      return { folderPrefs: nextPrefs, tabs: nextTabs };
+    });
+  },
+
+  setTabViewMode: (pane, viewMode) => {
+    set((s) => {
+      const activeId = s.activeTabId[pane];
+      const activeTab =
+        s.tabs[pane].find((t) => t.id === activeId) ?? s.tabs[pane][0];
+      if (!activeTab) return {};
+
+      if (!s.rememberFolderSort || isVirtualPath(activeTab.path)) {
+        return {
+          tabs: {
+            ...s.tabs,
+            [pane]: s.tabs[pane].map((t) =>
+              t.id === activeTab.id ? { ...t, viewMode } : t
+            ),
+          },
+        };
+      }
+
+      const targetKey = normalizeFolderKey(activeTab.path);
+      const nextPrefs = upsertFolderViewMode(
+        s.folderPrefs,
+        activeTab.path,
+        viewMode,
+        s.defaultViewMode
+      );
+      const nextTabs = { ...s.tabs };
+      for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
+        nextTabs[paneKey] = nextTabs[paneKey].map((t) =>
+          normalizeFolderKey(t.path) === targetKey ? { ...t, viewMode } : t
         );
       }
       return { folderPrefs: nextPrefs, tabs: nextTabs };

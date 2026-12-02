@@ -7,16 +7,20 @@ import {
 } from "../types";
 import {
   clearFolderSortEntry,
+  clearFolderViewModeEntry,
   findKnownFolderByPath,
   hasCustomFolderSort,
+  hasCustomFolderViewMode,
   isPathPinned,
   isVirtualPath,
   MAX_FOLDER_PREFS,
   normalizeFolderKey,
   pruneFolderPrefs,
   resolveFolderSort,
+  resolveFolderViewMode,
   sanitizeFolderPrefs,
   upsertFolderSort,
+  upsertFolderViewMode,
 } from "./folderPrefs";
 
 describe("folderPrefs", () => {
@@ -94,5 +98,53 @@ describe("folderPrefs", () => {
     expect(
       isPathPinned("D:\\Projects", known, [], [{ id: "1", name: "Projects", path: "d:/projects/" }])
     ).toBe(true);
+  });
+
+  it("resolves, upserts, preserves sort/view independence, and sanitizes viewMode prefs", () => {
+    const base = {};
+    expect(resolveFolderViewMode("D:\\Photos", base, "details")).toEqual({
+      viewMode: "details",
+      isCustom: false,
+    });
+    expect(hasCustomFolderViewMode("D:\\Photos", base)).toBe(false);
+
+    const withView = upsertFolderViewMode(base, "d:/photos/", "grid-large", "details");
+    expect(resolveFolderViewMode("D:\\PHOTOS", withView, "details")).toEqual({
+      viewMode: "grid-large",
+      isCustom: true,
+    });
+    expect(hasCustomFolderViewMode("D:\\Photos", withView)).toBe(true);
+
+    const withBoth = upsertFolderSort(withView, "D:\\Photos", "modified", "desc", "name", "asc");
+    const onlySortLeft = clearFolderViewModeEntry(withBoth, "D:\\Photos");
+    expect(resolveFolderViewMode("D:\\Photos", onlySortLeft, "details").isCustom).toBe(false);
+    expect(resolveFolderSort("D:\\Photos", onlySortLeft, "name", "asc")).toEqual({
+      sortField: "modified",
+      sortDirection: "desc",
+      isCustom: true,
+    });
+
+    const onlyViewLeft = clearFolderSortEntry(withBoth, "D:\\Photos");
+    expect(hasCustomFolderSort("D:\\Photos", onlyViewLeft)).toBe(false);
+    expect(resolveFolderViewMode("D:\\Photos", onlyViewLeft, "details")).toEqual({
+      viewMode: "grid-large",
+      isCustom: true,
+    });
+
+    vi.spyOn(Date, "now").mockReturnValue(777);
+    const sanitized = sanitizeFolderPrefs({
+      "D:/Photos": { viewMode: "grid-medium" },
+      "D:/Mixed": { sortField: "size", sortDirection: "desc", viewMode: "grid-large" },
+      "D:/BadView": { viewMode: "coverflow" },
+    });
+    expect(sanitized).toEqual({
+      "d:\\photos": { viewMode: "grid-medium", updatedAt: 777 },
+      "d:\\mixed": {
+        sortField: "size",
+        sortDirection: "desc",
+        viewMode: "grid-large",
+        updatedAt: 777,
+      },
+    });
   });
 });

@@ -12,6 +12,11 @@ import { getParentPath } from "../lib/format";
 import { getNextPane, isMultiPaneLayout } from "../lib/paneLayout";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
+import {
+  getPaneGridColumns,
+  stepGridIndex,
+  type GridNavKey,
+} from "../components/views/fileList/gridMetrics";
 import type { FileEntry } from "../types";
 
 interface UseKeyboardShortcutsOptions {
@@ -142,10 +147,27 @@ export function useKeyboardShortcuts({
 
       if (isVirtual) return;
 
-      if (e.ctrlKey && e.shiftKey && !e.altKey && keyLower === "n") {
-        e.preventDefault();
-        onOpenNewFolder();
-        return;
+      if (e.ctrlKey && e.shiftKey && !e.altKey) {
+        if (e.code === "Digit1") {
+          e.preventDefault();
+          store.setTabViewMode(pane, "details");
+          return;
+        }
+        if (e.code === "Digit2") {
+          e.preventDefault();
+          store.setTabViewMode(pane, "grid-medium");
+          return;
+        }
+        if (e.code === "Digit3") {
+          e.preventDefault();
+          store.setTabViewMode(pane, "grid-large");
+          return;
+        }
+        if (keyLower === "n") {
+          e.preventDefault();
+          onOpenNewFolder();
+          return;
+        }
       }
 
       let cachedSorted: FileEntry[] | null = null;
@@ -273,27 +295,28 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (
-        (e.key === "ArrowDown" ||
-          e.key === "ArrowUp" ||
-          e.key === "Home" ||
-          e.key === "End") &&
-        !e.ctrlKey &&
-        !e.altKey
-      ) {
+      const isGridMode = tab.viewMode !== "details";
+      const isNavKey =
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "Home" ||
+        e.key === "End" ||
+        (isGridMode && (e.key === "ArrowLeft" || e.key === "ArrowRight"));
+
+      if (isNavKey && !e.ctrlKey && !e.altKey) {
         if (interactiveTarget) return;
         const sorted = getSorted();
         if (sorted.length === 0) return;
         e.preventDefault();
         const curIdx = sorted.findIndex((x) => x.path === runtime.focusedPath);
-        let nextIdx = 0;
-        if (e.key === "ArrowDown") {
-          nextIdx = curIdx < 0 ? 0 : Math.min(sorted.length - 1, curIdx + 1);
-        } else if (e.key === "ArrowUp") {
-          nextIdx = curIdx < 0 ? 0 : Math.max(0, curIdx - 1);
-        } else if (e.key === "End") {
-          nextIdx = sorted.length - 1;
-        }
+        const cols = isGridMode ? getPaneGridColumns(pane) : 1;
+        const nextIdx = stepGridIndex(
+          curIdx,
+          e.key as GridNavKey,
+          sorted.length,
+          cols
+        );
+        if (nextIdx < 0) return;
         const nextEntry = sorted[nextIdx];
         if (e.shiftKey && runtime.anchorPath) {
           const aIdx = sorted.findIndex((x) => x.path === runtime.anchorPath);

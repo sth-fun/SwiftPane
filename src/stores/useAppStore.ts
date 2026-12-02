@@ -5,7 +5,7 @@ import {
   mergeColumnWidths,
   sanitizeVisibleColumns,
 } from "../lib/columns";
-import { sanitizeFolderPrefs } from "../lib/folderPrefs";
+import { VIEW_MODES, isViewMode, sanitizeFolderPrefs } from "../lib/folderPrefs";
 import { getTabTitle } from "../lib/format";
 import {
   PANE_LAYOUTS,
@@ -61,6 +61,7 @@ export function sanitizePaneTabs(
     const sortField =
       raw.sortField && raw.sortField in COLUMN_MAP ? raw.sortField : "name";
     const sortDirection = raw.sortDirection === "desc" ? "desc" : "asc";
+    const viewMode = isViewMode(raw.viewMode) ? raw.viewMode : "details";
     cleaned.push({
       id: raw.id,
       path: raw.path,
@@ -70,6 +71,7 @@ export function sanitizePaneTabs(
       filter: typeof raw.filter === "string" ? raw.filter : "",
       sortField,
       sortDirection,
+      viewMode,
     });
   }
   return cleaned.length > 0 ? cleaned : [makeTab(VIRTUAL_HOME)];
@@ -254,6 +256,11 @@ export function mergePersistedState(
     ),
     defaultSortField,
     defaultSortDirection,
+    defaultViewMode: pickEnum(
+      persisted.defaultViewMode,
+      VIEW_MODES,
+      currentState.defaultViewMode
+    ),
     folderPrefs: sanitizeFolderPrefs(persisted.folderPrefs),
     customPinned: sanitizeCustomPinned(persisted.customPinned),
     hiddenKnownIds,
@@ -306,6 +313,7 @@ export const useAppStore = create<AppState>()(
         rememberFolderSort: state.rememberFolderSort,
         defaultSortField: state.defaultSortField,
         defaultSortDirection: state.defaultSortDirection,
+        defaultViewMode: state.defaultViewMode,
         folderPrefs: state.folderPrefs,
         customPinned: state.customPinned,
         hiddenKnownIds: state.hiddenKnownIds,

@@ -25,6 +25,7 @@ import type {
   UpdateCheckResult,
   UpdateProgress,
   UpdateStatus,
+  ViewMode,
   WslDistro,
 } from "../types";
 
@@ -66,6 +67,7 @@ export interface AppState {
   rememberFolderSort: boolean;
   defaultSortField: SortField;
   defaultSortDirection: SortDirection;
+  defaultViewMode: ViewMode;
   folderPrefs: Record<string, FolderViewPrefs>;
   customPinned: PinnedCustomItem[];
   hiddenKnownIds: string[];
@@ -131,7 +133,9 @@ export interface AppState {
   setSizeFormat: (mode: SizeFormatMode) => void;
   setRememberFolderSort: (enabled: boolean) => void;
   setDefaultSort: (field: SortField, direction: SortDirection) => void;
+  setDefaultViewMode: (mode: ViewMode) => void;
   resetFolderSort: (path: string) => void;
+  resetFolderViewMode: (path: string) => void;
   clearFolderPrefs: () => void;
   setActivePane: (pane: PaneId) => void;
 
@@ -152,6 +156,7 @@ export interface AppState {
   switchTab: (pane: PaneId, tabId: string) => Promise<void>;
   setTabFilter: (pane: PaneId, filter: string) => void;
   setTabSort: (pane: PaneId, field: SortField) => void;
+  setTabViewMode: (pane: PaneId, viewMode: ViewMode) => void;
 
   setSelection: (
     pane: PaneId,

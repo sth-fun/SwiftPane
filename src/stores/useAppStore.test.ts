@@ -390,4 +390,77 @@ describe("useAppStore", () => {
     const invalidMerged = mergePersistedState({ locale: "xx" }, base);
     expect(invalidMerged.locale).toBe(base.locale);
   });
+
+  it("remembers per-folder view modes across panes, respects defaultViewMode, and preserves view prefs on default sort change", async () => {
+    const photosA = makeTab("D:\\Photos");
+    const photosB = makeTab("d:/photos/");
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, left: [photosA], right: [photosB] },
+      activeTabId: { ...s.activeTabId, left: photosA.id, right: photosB.id },
+    }));
+
+    useAppStore.getState().setTabViewMode("left", "grid-large");
+    expect(useAppStore.getState().getActiveTab("left").viewMode).toBe("grid-large");
+    expect(useAppStore.getState().getActiveTab("right").viewMode).toBe("grid-large");
+    expect(useAppStore.getState().folderPrefs["d:\\photos"]?.viewMode).toBe("grid-large");
+
+    await useAppStore.getState().navigatePane("left", "D:\\Docs", true);
+    expect(useAppStore.getState().getActiveTab("left").viewMode).toBe("details");
+
+    await useAppStore.getState().navigatePane("left", "D:\\Photos", true);
+    expect(useAppStore.getState().getActiveTab("left").viewMode).toBe("grid-large");
+
+    useAppStore.getState().setTabSort("left", "size");
+    useAppStore.getState().setDefaultSort("size", "desc");
+    expect(useAppStore.getState().folderPrefs["d:\\photos"]?.viewMode).toBe("grid-large");
+    expect(useAppStore.getState().folderPrefs["d:\\photos"]?.sortField).toBeUndefined();
+
+    useAppStore.getState().setDefaultViewMode("grid-medium");
+    expect(useAppStore.getState().defaultViewMode).toBe("grid-medium");
+    expect(useAppStore.getState().getActiveTab("left").viewMode).toBe("grid-large");
+    await useAppStore.getState().openNewTab("left", "D:\\NewDir", true);
+    expect(useAppStore.getState().getActiveTab("left").viewMode).toBe("grid-medium");
+
+    const mergedValid = mergePersistedState(
+      {
+        defaultViewMode: "grid-large",
+        tabs: {
+          left: [
+            {
+              id: "v1",
+              path: "D:\\Gallery",
+              history: ["D:\\Gallery"],
+              historyIndex: 0,
+              viewMode: "grid-medium",
+            },
+          ],
+        },
+        activeTabId: { left: "v1" },
+      },
+      useAppStore.getState()
+    );
+    expect(mergedValid.defaultViewMode).toBe("grid-large");
+    expect(mergedValid.tabs.left[0].viewMode).toBe("grid-medium");
+
+    const mergedCorrupt = mergePersistedState(
+      {
+        defaultViewMode: "tiles",
+        tabs: {
+          left: [
+            {
+              id: "v2",
+              path: "D:\\Gallery",
+              history: ["D:\\Gallery"],
+              historyIndex: 0,
+              viewMode: "tiles",
+            },
+          ],
+        },
+        activeTabId: { left: "v2" },
+      },
+      useAppStore.getState()
+    );
+    expect(mergedCorrupt.defaultViewMode).toBe("grid-medium");
+    expect(mergedCorrupt.tabs.left[0].viewMode).toBe("details");
+  });
 });

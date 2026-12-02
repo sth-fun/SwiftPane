@@ -1,4 +1,8 @@
-import { normalizeFolderKey, resolveFolderSort } from "../lib/folderPrefs";
+import {
+  normalizeFolderKey,
+  resolveFolderSort,
+  resolveFolderViewMode,
+} from "../lib/folderPrefs";
 import { getTabTitle } from "../lib/format";
 import type {
   FolderViewPrefs,
@@ -9,6 +13,7 @@ import type {
   SortField,
   TabState,
   TerminalProfile,
+  ViewMode,
 } from "../types";
 
 export const FALLBACK_TERMINALS: TerminalProfile[] = [
@@ -19,7 +24,8 @@ export const FALLBACK_TERMINALS: TerminalProfile[] = [
 export function makeTab(
   path: string,
   sortField: SortField = "name",
-  sortDirection: SortDirection = "asc"
+  sortDirection: SortDirection = "asc",
+  viewMode: ViewMode = "details"
 ): TabState {
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
@@ -30,6 +36,7 @@ export function makeTab(
     filter: "",
     sortField,
     sortDirection,
+    viewMode,
   };
 }
 
@@ -130,24 +137,30 @@ export function syncAllPaneTabsSort(
   rememberFolderSort: boolean,
   folderPrefs: Record<string, FolderViewPrefs>,
   defaultField: SortField,
-  defaultDirection: SortDirection
+  defaultDirection: SortDirection,
+  defaultViewMode: ViewMode = "details"
 ): Record<PaneId, TabState[]> {
   const nextTabs = { ...tabs };
   for (const paneKey of Object.keys(nextTabs) as PaneId[]) {
     nextTabs[paneKey] = nextTabs[paneKey].map((tab) => {
-      const resolved = rememberFolderSort
+      const resolvedSort = rememberFolderSort
         ? resolveFolderSort(tab.path, folderPrefs, defaultField, defaultDirection)
         : { sortField: defaultField, sortDirection: defaultDirection };
+      const resolvedView = rememberFolderSort
+        ? resolveFolderViewMode(tab.path, folderPrefs, defaultViewMode)
+        : { viewMode: defaultViewMode };
       if (
-        tab.sortField === resolved.sortField &&
-        tab.sortDirection === resolved.sortDirection
+        tab.sortField === resolvedSort.sortField &&
+        tab.sortDirection === resolvedSort.sortDirection &&
+        tab.viewMode === resolvedView.viewMode
       ) {
         return tab;
       }
       return {
         ...tab,
-        sortField: resolved.sortField,
-        sortDirection: resolved.sortDirection,
+        sortField: resolvedSort.sortField,
+        sortDirection: resolvedSort.sortDirection,
+        viewMode: resolvedView.viewMode,
       };
     });
   }

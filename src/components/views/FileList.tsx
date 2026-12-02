@@ -10,6 +10,12 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId } from "../../types";
 import { FileListColumnMenu, FileListHeader } from "./fileList/FileListHeader";
 import { FileListRow } from "./fileList/FileListRow";
+import { FileListTile } from "./fileList/FileListTile";
+import {
+  computeGridLayout,
+  setPaneGridColumns,
+  stepViewMode,
+} from "./fileList/gridMetrics";
 import { useFileListColumns } from "./fileList/useFileListColumns";
 import { useFileListMarquee } from "./fileList/useFileListMarquee";
 
@@ -90,23 +96,83 @@ export const FileList: React.FC<FileListProps> = ({
   const setSelection = useAppStore((s) => s.setSelection);
   const setContextMenu = useAppStore((s) => s.setContextMenu);
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
+  const setTabViewMode = useAppStore((s) => s.setTabViewMode);
   const refreshPane = useAppStore((s) => s.refreshPane);
   const showToast = useAppStore((s) => s.showToast);
+
+  const viewMode = currentTab.viewMode ?? "details";
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const lastWheelStepAtRef = useRef(0);
 
   const rowHeight = density === "compact" ? 26 : 32;
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const headerRowRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  useEffect(() => {
+    const el = scrollParentRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      setContainerWidth(el.clientWidth);
+    };
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", syncWidth);
+      return () => window.removeEventListener("resize", syncWidth);
+    }
+    const ro = new ResizeObserver(syncWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [error]);
+
+  const gridLayout = useMemo(
+    () => (viewMode === "details" ? null : computeGridLayout(containerWidth, viewMode)),
+    [containerWidth, viewMode]
+  );
+  const gridColumns = gridLayout?.columns ?? 1;
+  const gridColumnsRef = useRef(gridColumns);
+  gridColumnsRef.current = gridColumns;
+
+  useEffect(() => {
+    setPaneGridColumns(paneId, gridColumns);
+  }, [paneId, gridColumns]);
+
+  const virtualRowCount = gridLayout
+    ? Math.ceil(sortedEntries.length / gridLayout.columns)
+    : sortedEntries.length;
 
   const virtualizer = useVirtualizer({
-    count: sortedEntries.length,
+    count: virtualRowCount,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: () => (gridLayout ? gridLayout.rowStride : rowHeight),
+    paddingStart: gridLayout ? gridLayout.paddingY : 0,
+    paddingEnd: gridLayout ? Math.max(0, gridLayout.paddingY - gridLayout.gapY) : 0,
     overscan: 12,
   });
 
   useEffect(() => {
     virtualizer.measure();
-  }, [rowHeight, virtualizer]);
+  }, [rowHeight, viewMode, gridColumns, virtualizer]);
+
+  useEffect(() => {
+    const el = scrollParentRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey || e.altKey || e.metaKey || e.deltaY === 0) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelStepAtRef.current < 180) return;
+      lastWheelStepAtRef.current = now;
+      const delta: -1 | 1 = e.deltaY < 0 ? 1 : -1;
+      const next = stepViewMode(viewModeRef.current, delta);
+      if (next !== viewModeRef.current) {
+        setTabViewMode(paneId, next);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [paneId, setTabViewMode, error]);
 
   // Reset scroll to top when entering a different folder or switching tabs
   useEffect(() => {
@@ -127,7 +193,9 @@ export const FileList: React.FC<FileListProps> = ({
       (e) => e.path === runtime.focusedPath
     );
     if (idx >= 0) {
-      virtualizer.scrollToIndex(idx, { align: "auto" });
+      const targetRow =
+        gridColumnsRef.current > 1 ? Math.floor(idx / gridColumnsRef.current) : idx;
+      virtualizer.scrollToIndex(targetRow, { align: "auto" });
     }
   }, [runtime.focusedPath, virtualizer]);
 
@@ -210,7 +278,9 @@ export const FileList: React.FC<FileListProps> = ({
       setRenamingPath(null);
       return;
     }
-    virtualizer.scrollToIndex(idx, { align: "auto" });
+    const targetRow =
+      gridColumnsRef.current > 1 ? Math.floor(idx / gridColumnsRef.current) : idx;
+    virtualizer.scrollToIndex(targetRow, { align: "auto" });
     setRenameDraft(target.name);
     const timer = window.setTimeout(() => {
       const input = renameInputRef.current;
@@ -273,6 +343,8 @@ export const FileList: React.FC<FileListProps> = ({
     headerRowRef,
     sortedEntries,
     rowHeight,
+    viewMode,
+    gridLayout,
     isRenamingThisPane,
     selectedPaths: runtime.selectedPaths,
     setActivePane,
@@ -496,26 +568,32 @@ export const FileList: React.FC<FileListProps> = ({
         className="flex-1 min-h-0 overflow-auto relative outline-none"
       >
         <div
-          style={{ minWidth: `${containerMinWidth}px`, width: "100%" }}
+          style={
+            gridLayout
+              ? { width: "100%" }
+              : { minWidth: `${containerMinWidth}px`, width: "100%" }
+          }
           className={sortedEntries.length > 0 ? "relative min-h-full" : "relative"}
         >
-          <FileListHeader
-            headerRowRef={headerRowRef}
-            paneId={paneId}
-            visibleColumns={visibleColumns}
-            sortField={currentTab.sortField}
-            sortDirection={currentTab.sortDirection}
-            gridTemplate={gridTemplate}
-            activeResizeCol={activeResize?.col ?? null}
-            dragCol={dragCol}
-            suppressNextSortClickRef={suppressNextSortClickRef}
-            t={t}
-            onSort={setTabSort}
-            onAutoFitColumn={autoFitColumn}
-            onStartResize={startResize}
-            onStartColumnReorder={startColumnReorder}
-            onColumnContextMenu={handleColumnContextMenu}
-          />
+          {!gridLayout && (
+            <FileListHeader
+              headerRowRef={headerRowRef}
+              paneId={paneId}
+              visibleColumns={visibleColumns}
+              sortField={currentTab.sortField}
+              sortDirection={currentTab.sortDirection}
+              gridTemplate={gridTemplate}
+              activeResizeCol={activeResize?.col ?? null}
+              dragCol={dragCol}
+              suppressNextSortClickRef={suppressNextSortClickRef}
+              t={t}
+              onSort={setTabSort}
+              onAutoFitColumn={autoFitColumn}
+              onStartResize={startResize}
+              onStartColumnReorder={startColumnReorder}
+              onColumnContextMenu={handleColumnContextMenu}
+            />
+          )}
 
           {sortedEntries.length > 0 && (
             <div
@@ -525,49 +603,116 @@ export const FileList: React.FC<FileListProps> = ({
                 position: "relative",
               }}
             >
-              {virtualizer.getVirtualItems().map((vRow) => {
-                const entry = sortedEntries[vRow.index];
-                const isRenaming = renamingItemPath === entry.path;
-                const knownFolderId = entry.isDir
-                  ? knownFolderMap.get(normalizeFolderKey(entry.path))
-                  : undefined;
+              {gridLayout
+                ? virtualizer.getVirtualItems().map((vRow) => {
+                    const startIdx = vRow.index * gridLayout.columns;
+                    const rowItems = sortedEntries.slice(
+                      startIdx,
+                      startIdx + gridLayout.columns
+                    );
+                    return (
+                      <div
+                        key={vRow.index}
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          width: "100%",
+                          height: `${gridLayout.tileHeight}px`,
+                          transform: `translateY(${vRow.start}px)`,
+                          paddingLeft: `${gridLayout.paddingX}px`,
+                          paddingRight: `${gridLayout.paddingX}px`,
+                          display: "grid",
+                          gridTemplateColumns: `repeat(${gridLayout.columns}, minmax(0, 1fr))`,
+                          columnGap: `${gridLayout.gapX}px`,
+                        }}
+                      >
+                        {rowItems.map((entry) => {
+                          const isRenaming = renamingItemPath === entry.path;
+                          const knownFolderId = entry.isDir
+                            ? knownFolderMap.get(normalizeFolderKey(entry.path))
+                            : undefined;
 
-                return (
-                  <FileListRow
-                    key={entry.path}
-                    entry={entry}
-                    translateY={vRow.start}
-                    rowHeight={rowHeight}
-                    gridTemplate={gridTemplate}
-                    visibleColumns={visibleColumns}
-                    dateFormat={dateFormat}
-                    sizeFormat={sizeFormat}
-                    locale={locale}
-                    isSelected={selectedSet.has(entry.path)}
-                    isFocused={
-                      activePane === paneId && runtime.focusedPath === entry.path
-                    }
-                    isDropTarget={Boolean(
-                      dragHoverPath &&
-                        entry.isDir &&
-                        dragHoverPath.toLowerCase() === entry.path.toLowerCase()
-                    )}
-                    isRenaming={isRenaming}
-                    knownFolderId={knownFolderId}
-                    renameDraft={isRenaming ? renameDraft : ""}
-                    renameInputRef={renameInputRef}
-                    t={t}
-                    onRowClick={handleRowClick}
-                    onRowDoubleClick={handleRowDoubleClick}
-                    onMiddleOpenFolder={handleMiddleOpenFolder}
-                    onRowPointerDragStart={handleRowPointerDragStart}
-                    onRowContextMenu={handleRowContextMenu}
-                    onRenameDraftChange={setRenameDraft}
-                    onCommitRename={handleCommitRenameSync}
-                    onCancelRename={handleCancelRename}
-                  />
-                );
-              })}
+                          return (
+                            <FileListTile
+                              key={entry.path}
+                              entry={entry}
+                              viewMode={viewMode as Exclude<typeof viewMode, "details">}
+                              tileHeight={gridLayout.tileHeight}
+                              thumbBoxSize={gridLayout.thumbBoxSize}
+                              thumbRequestSize={gridLayout.thumbRequestSize}
+                              isSelected={selectedSet.has(entry.path)}
+                              isFocused={
+                                activePane === paneId && runtime.focusedPath === entry.path
+                              }
+                              isDropTarget={Boolean(
+                                dragHoverPath &&
+                                  entry.isDir &&
+                                  dragHoverPath.toLowerCase() === entry.path.toLowerCase()
+                              )}
+                              isRenaming={isRenaming}
+                              knownFolderId={knownFolderId}
+                              renameDraft={isRenaming ? renameDraft : ""}
+                              renameInputRef={renameInputRef}
+                              t={t}
+                              onRowClick={handleRowClick}
+                              onRowDoubleClick={handleRowDoubleClick}
+                              onMiddleOpenFolder={handleMiddleOpenFolder}
+                              onRowPointerDragStart={handleRowPointerDragStart}
+                              onRowContextMenu={handleRowContextMenu}
+                              onRenameDraftChange={setRenameDraft}
+                              onCommitRename={handleCommitRenameSync}
+                              onCancelRename={handleCancelRename}
+                            />
+                          );
+                        })}
+                      </div>
+                    );
+                  })
+                : virtualizer.getVirtualItems().map((vRow) => {
+                    const entry = sortedEntries[vRow.index];
+                    if (!entry) return null;
+                    const isRenaming = renamingItemPath === entry.path;
+                    const knownFolderId = entry.isDir
+                      ? knownFolderMap.get(normalizeFolderKey(entry.path))
+                      : undefined;
+
+                    return (
+                      <FileListRow
+                        key={entry.path}
+                        entry={entry}
+                        translateY={vRow.start}
+                        rowHeight={rowHeight}
+                        gridTemplate={gridTemplate}
+                        visibleColumns={visibleColumns}
+                        dateFormat={dateFormat}
+                        sizeFormat={sizeFormat}
+                        locale={locale}
+                        isSelected={selectedSet.has(entry.path)}
+                        isFocused={
+                          activePane === paneId && runtime.focusedPath === entry.path
+                        }
+                        isDropTarget={Boolean(
+                          dragHoverPath &&
+                            entry.isDir &&
+                            dragHoverPath.toLowerCase() === entry.path.toLowerCase()
+                        )}
+                        isRenaming={isRenaming}
+                        knownFolderId={knownFolderId}
+                        renameDraft={isRenaming ? renameDraft : ""}
+                        renameInputRef={renameInputRef}
+                        t={t}
+                        onRowClick={handleRowClick}
+                        onRowDoubleClick={handleRowDoubleClick}
+                        onMiddleOpenFolder={handleMiddleOpenFolder}
+                        onRowPointerDragStart={handleRowPointerDragStart}
+                        onRowContextMenu={handleRowContextMenu}
+                        onRenameDraftChange={setRenameDraft}
+                        onCommitRename={handleCommitRenameSync}
+                        onCancelRename={handleCancelRename}
+                      />
+                    );
+                  })}
             </div>
           )}
 
@@ -585,7 +730,11 @@ export const FileList: React.FC<FileListProps> = ({
 
         {/* Empty / Loading States */}
         {sortedEntries.length === 0 && (
-          <div className="sticky left-0 min-h-[calc(100%-30px)] flex flex-col items-center justify-center py-8 text-[var(--text-muted)] gap-2.5">
+          <div
+            className={`sticky left-0 ${
+              gridLayout ? "min-h-full" : "min-h-[calc(100%-30px)]"
+            } flex flex-col items-center justify-center py-8 text-[var(--text-muted)] gap-2.5`}
+          >
             {loading ? (
               renderConnectingFallback()
             ) : currentTab.filter ? (
@@ -613,7 +762,11 @@ export const FileList: React.FC<FileListProps> = ({
       </div>
 
       {showSlowRefreshOverlay && (
-        <div className="absolute inset-x-0 top-[30px] bottom-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-[var(--bg-surface)]/80 backdrop-blur-[1.5px]">
+        <div
+          className={`absolute inset-x-0 ${
+            gridLayout ? "top-0" : "top-[30px]"
+          } bottom-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-[var(--bg-surface)]/80 backdrop-blur-[1.5px]`}
+        >
           {renderConnectingFallback()}
         </div>
       )}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { FileEntry, PaneId } from "../../../types";
+import type { FileEntry, PaneId, ViewMode } from "../../../types";
+import { getMarqueeGridIndices, type GridLayoutMetrics } from "./gridMetrics";
 
 interface UseFileListMarqueeOptions {
   paneId: PaneId;
@@ -7,6 +8,8 @@ interface UseFileListMarqueeOptions {
   headerRowRef: React.RefObject<HTMLDivElement | null>;
   sortedEntries: FileEntry[];
   rowHeight: number;
+  viewMode: ViewMode;
+  gridLayout: GridLayoutMetrics | null;
   isRenamingThisPane: boolean;
   selectedPaths: string[];
   setActivePane: (pane: PaneId) => void;
@@ -24,6 +27,8 @@ export function useFileListMarquee({
   headerRowRef,
   sortedEntries,
   rowHeight,
+  viewMode,
+  gridLayout,
   isRenamingThisPane,
   selectedPaths,
   setActivePane,
@@ -66,7 +71,8 @@ export function useFileListMarquee({
 
     marqueeCleanupRef.current?.();
 
-    const HEADER_HEIGHT = 30;
+    const HEADER_HEIGHT = viewMode === "details" ? 30 : 0;
+    const activeGrid = gridLayout;
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const startContentX = e.clientX - rect.left + el.scrollLeft;
@@ -128,25 +134,38 @@ export function useFileListMarquee({
       }
 
       const entries = sortedEntriesRef.current;
-      const rowTop = top - HEADER_HEIGHT;
-      const rowBottom = bottom - HEADER_HEIGHT;
-      let firstIdx = -1;
-      let lastIdx = -2;
-      if (rowBottom > rowTop && rowBottom > 0) {
-        firstIdx = Math.max(0, Math.floor(rowTop / rowHeight));
-        lastIdx = Math.min(
-          entries.length - 1,
-          Math.floor((rowBottom - 0.5) / rowHeight)
+      let hitIndices: number[] = [];
+      let rangeKey = "empty";
+      if (activeGrid) {
+        hitIndices = getMarqueeGridIndices(
+          { left, top, right, bottom },
+          entries.length,
+          activeGrid
         );
+        rangeKey = hitIndices.length > 0 ? hitIndices.join(",") : "empty";
+      } else {
+        const rowTop = top - HEADER_HEIGHT;
+        const rowBottom = bottom - HEADER_HEIGHT;
+        let firstIdx = -1;
+        let lastIdx = -2;
+        if (rowBottom > rowTop && rowBottom > 0) {
+          firstIdx = Math.max(0, Math.floor(rowTop / rowHeight));
+          lastIdx = Math.min(
+            entries.length - 1,
+            Math.floor((rowBottom - 0.5) / rowHeight)
+          );
+        }
+        if (firstIdx <= lastIdx) {
+          rangeKey = `${firstIdx}:${lastIdx}`;
+          for (let idx = firstIdx; idx <= lastIdx; idx++) {
+            hitIndices.push(idx);
+          }
+        }
       }
 
-      const rangeKey = firstIdx <= lastIdx ? `${firstIdx}:${lastIdx}` : "empty";
       if (rangeKey !== lastRangeKey) {
         lastRangeKey = rangeKey;
-        const intersected =
-          firstIdx <= lastIdx
-            ? entries.slice(firstIdx, lastIdx + 1).map((x) => x.path)
-            : [];
+        const intersected = hitIndices.map((idx) => entries[idx].path);
 
         let nextPaths: string[];
         if (isCtrl) {

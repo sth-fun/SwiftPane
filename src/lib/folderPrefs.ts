@@ -7,9 +7,19 @@ import {
   type PinnedCustomItem,
   type SortDirection,
   type SortField,
+  type ViewMode,
 } from "../types";
 
 export const MAX_FOLDER_PREFS = 300;
+export const VIEW_MODES: readonly ViewMode[] = [
+  "details",
+  "grid-medium",
+  "grid-large",
+];
+
+export function isViewMode(value: unknown): value is ViewMode {
+  return typeof value === "string" && (VIEW_MODES as readonly string[]).includes(value);
+}
 
 export function isVirtualPath(path: string): boolean {
   const trimmed = path.trim();
@@ -42,7 +52,9 @@ export function normalizeFolderKey(rawPath: string): string {
 }
 
 function hasAnyOverride(pref: FolderViewPrefs): boolean {
-  return pref.sortField !== undefined || pref.sortDirection !== undefined;
+  return Boolean(
+    (pref.sortField && pref.sortDirection) || pref.viewMode !== undefined
+  );
 }
 
 export function resolveFolderSort(
@@ -140,6 +152,82 @@ export function clearFolderSortEntry(
   return next;
 }
 
+export function resolveFolderViewMode(
+  path: string,
+  folderPrefs: Record<string, FolderViewPrefs>,
+  defaultViewMode: ViewMode
+): { viewMode: ViewMode; isCustom: boolean } {
+  const key = normalizeFolderKey(path);
+  if (!key) {
+    return { viewMode: defaultViewMode, isCustom: false };
+  }
+  const pref = folderPrefs[key];
+  if (pref?.viewMode && isViewMode(pref.viewMode)) {
+    return {
+      viewMode: pref.viewMode,
+      isCustom: pref.viewMode !== defaultViewMode,
+    };
+  }
+  return { viewMode: defaultViewMode, isCustom: false };
+}
+
+export function hasCustomFolderViewMode(
+  path: string,
+  folderPrefs: Record<string, FolderViewPrefs>
+): boolean {
+  const key = normalizeFolderKey(path);
+  if (!key) return false;
+  const pref = folderPrefs[key];
+  return Boolean(pref?.viewMode && isViewMode(pref.viewMode));
+}
+
+export function upsertFolderViewMode(
+  map: Record<string, FolderViewPrefs>,
+  path: string,
+  viewMode: ViewMode,
+  defaultViewMode: ViewMode
+): Record<string, FolderViewPrefs> {
+  const key = normalizeFolderKey(path);
+  if (!key) return map;
+
+  if (viewMode === defaultViewMode) {
+    return clearFolderViewModeEntry(map, path);
+  }
+
+  const prev = map[key];
+  const next: Record<string, FolderViewPrefs> = {
+    ...map,
+    [key]: {
+      ...prev,
+      viewMode,
+      updatedAt: Date.now(),
+    },
+  };
+  return pruneFolderPrefs(next);
+}
+
+export function clearFolderViewModeEntry(
+  map: Record<string, FolderViewPrefs>,
+  path: string
+): Record<string, FolderViewPrefs> {
+  const key = normalizeFolderKey(path);
+  if (!key || !(key in map)) return map;
+  const next = { ...map };
+  const prev = next[key];
+  if (!prev) {
+    delete next[key];
+    return next;
+  }
+  const rest: FolderViewPrefs = { ...prev };
+  delete rest.viewMode;
+  if (hasAnyOverride(rest)) {
+    next[key] = rest;
+  } else {
+    delete next[key];
+  }
+  return next;
+}
+
 export function touchFolderPref(
   map: Record<string, FolderViewPrefs>,
   path: string
@@ -176,12 +264,21 @@ export function sanitizeFolderPrefs(
       item.sortDirection === "asc" || item.sortDirection === "desc"
         ? item.sortDirection
         : undefined;
+    const viewMode = isViewMode(item.viewMode) ? item.viewMode : undefined;
     const updatedAt =
       typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt)
         ? item.updatedAt
         : Date.now();
+    const cleaned: FolderViewPrefs = { updatedAt };
     if (sortField && sortDirection) {
-      out[key] = { sortField, sortDirection, updatedAt };
+      cleaned.sortField = sortField;
+      cleaned.sortDirection = sortDirection;
+    }
+    if (viewMode) {
+      cleaned.viewMode = viewMode;
+    }
+    if (hasAnyOverride(cleaned)) {
+      out[key] = cleaned;
     }
   }
   return pruneFolderPrefs(out);
