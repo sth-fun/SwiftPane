@@ -513,5 +513,6 @@ export const zhTW: Translations = {
     saveSettings: "儲存設定",
     resetDefaults: "重設為預設",
     settingsSaved: "已儲存外掛程式設定",
+    maintainerLabel: "維護者：{maintainer}",
   },
 };

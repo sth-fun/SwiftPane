@@ -512,6 +512,7 @@ export const en = {
     saveSettings: "Save Settings",
     resetDefaults: "Reset Defaults",
     settingsSaved: "Plugin settings saved",
+    maintainerLabel: "by {maintainer}",
   },
 } as const;
 

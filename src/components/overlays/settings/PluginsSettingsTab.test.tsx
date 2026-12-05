@@ -68,6 +68,7 @@ describe("PluginsSettingsTab", () => {
           name: "Echo Plugin",
           version: "1.2.0",
           description: "Runs a sample command",
+          maintainer: "Example Org",
           kind: "declarative",
           source: "user",
           status: "active",
@@ -95,6 +96,7 @@ describe("PluginsSettingsTab", () => {
     render(<PluginsSettingsTab />);
 
     expect(await screen.findByText("Echo Plugin")).toBeInTheDocument();
+    expect(screen.getByText("by Example Org")).toBeInTheDocument();
     expect(screen.getByText("process:exec")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Apply Nord" }));
@@ -122,6 +124,7 @@ describe("PluginsSettingsTab", () => {
           name: "Echo Plugin",
           version: "1.0.0",
           description: "",
+          maintainer: "",
           kind: "declarative",
           source: "user",
           status: "disabled",
@@ -149,6 +152,7 @@ describe("PluginsSettingsTab", () => {
           name: "Archive Tools",
           version: "1.0.0",
           description: "Archive helper",
+          maintainer: "Community",
           kind: "declarative",
           source: "user",
           status: "active",

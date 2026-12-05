@@ -76,6 +76,7 @@ export interface PluginRecord {
   name: string;
   version: string;
   description: string;
+  maintainer: string;
   kind: PluginKind;
   source: PluginSource;
   status: PluginRuntimeStatus;

@@ -206,6 +206,7 @@ impl PluginManager {
                         name: folder_name,
                         version: "-".to_string(),
                         description: String::new(),
+                        maintainer: String::new(),
                         kind: PluginKind::Declarative,
                         source: PluginSource::User,
                         status: PluginRuntimeStatus::Error,
@@ -227,6 +228,7 @@ impl PluginManager {
                         name: folder_name,
                         version: "-".to_string(),
                         description: String::new(),
+                        maintainer: String::new(),
                         kind: PluginKind::Declarative,
                         source: PluginSource::User,
                         status: PluginRuntimeStatus::Error,
@@ -241,12 +243,14 @@ impl PluginManager {
             };
 
             let id_key = manifest.id.trim().to_ascii_lowercase();
+            let maintainer = manifest.maintainer.trim().to_string();
             if let Err(err) = validate_manifest(&manifest) {
                 guard.records.push(PluginRecord {
                     id: manifest.id.clone(),
                     name: manifest.name.clone(),
                     version: manifest.version.clone(),
                     description: manifest.description.clone(),
+                    maintainer,
                     kind: manifest.kind,
                     source: PluginSource::User,
                     status: PluginRuntimeStatus::Error,
@@ -265,6 +269,7 @@ impl PluginManager {
                     name: manifest.name.clone(),
                     version: manifest.version.clone(),
                     description: manifest.description.clone(),
+                    maintainer,
                     kind: manifest.kind,
                     source: PluginSource::User,
                     status: PluginRuntimeStatus::Error,
@@ -296,6 +301,7 @@ impl PluginManager {
                 name: manifest.name.clone(),
                 version: manifest.version.clone(),
                 description: manifest.description.clone(),
+                maintainer,
                 kind: manifest.kind,
                 source: PluginSource::User,
                 status,

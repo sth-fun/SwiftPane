@@ -292,6 +292,7 @@ describe("ContextMenu", () => {
             name: "Archive Tools",
             version: "1.0.0",
             description: "",
+            maintainer: "",
             kind: "declarative",
             source: "user",
             status: "active",

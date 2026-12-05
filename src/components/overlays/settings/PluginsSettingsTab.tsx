@@ -280,8 +280,18 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         {statusLabel(plugin.status)}
                       </span>
                     </div>
-                    <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                      {plugin.id}
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <span className="font-mono truncate">{plugin.id}</span>
+                      {plugin.maintainer && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate">
+                            {formatMessage(t.plugins.maintainerLabel, {
+                              maintainer: plugin.maintainer,
+                            })}
+                          </span>
+                        </>
+                      )}
                     </div>
                     {plugin.description && (
                       <p className="text-[12px] text-[var(--text-secondary)]">

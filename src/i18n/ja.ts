@@ -513,5 +513,6 @@ export const ja: Translations = {
     saveSettings: "設定を保存",
     resetDefaults: "既定値に戻す",
     settingsSaved: "プラグイン設定を保存しました",
+    maintainerLabel: "メンテナー: {maintainer}",
   },
 };

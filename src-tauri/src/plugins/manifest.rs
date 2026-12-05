@@ -141,6 +141,8 @@ pub struct PluginManifest {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub maintainer: String,
+    #[serde(default)]
     pub main: Option<String>,
     #[serde(default)]
     pub executable: Option<String>,
@@ -159,6 +161,8 @@ pub struct PluginRecord {
     pub name: String,
     pub version: String,
     pub description: String,
+    #[serde(default)]
+    pub maintainer: String,
     pub kind: PluginKind,
     pub source: PluginSource,
     pub status: PluginRuntimeStatus,
@@ -265,6 +269,9 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
     }
     if manifest.version.trim().is_empty() {
         return Err("Plugin version cannot be empty".to_string());
+    }
+    if manifest.maintainer.trim().chars().count() > 120 {
+        return Err("Plugin maintainer cannot exceed 120 characters".to_string());
     }
     if let Some(main) = &manifest.main {
         validate_relative_plugin_path(main)?;
@@ -607,6 +614,7 @@ mod tests {
             api_version: PLUGIN_API_VERSION,
             kind: PluginKind::Declarative,
             description: "Sample L0 actions".to_string(),
+            maintainer: "SwiftPane Examples".to_string(),
             main: None,
             executable: None,
             permissions: vec!["process:exec".to_string(), "ui:action".to_string()],
@@ -655,6 +663,10 @@ mod tests {
         let mut bad_api = sample_manifest();
         bad_api.api_version = 99;
         assert!(validate_manifest(&bad_api).is_err());
+
+        let mut long_maintainer = sample_manifest();
+        long_maintainer.maintainer = "a".repeat(121);
+        assert!(validate_manifest(&long_maintainer).is_err());
     }
 
     #[test]
