@@ -17,11 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Cursor, Read};
 use std::os::windows::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use zip::ZipArchive;
 
 pub const SAFE_MODE_ARG: &str = "--safe-mode";
 const MAX_PLUGINS_SCANNED: usize = 128;
@@ -29,10 +30,39 @@ const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 const MAX_SCRIPT_BYTES: u64 = 512 * 1024;
+const MAX_PLUGIN_ZIP_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 256;
+const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
 const DEFAULT_PLUGIN_READ_BYTES: usize = 128 * 1024;
 const MAX_PLUGIN_READ_BYTES: usize = 512 * 1024;
 const EXEC_QUEUE_WAIT: Duration = Duration::from_secs(2);
 const IO_QUEUE_WAIT: Duration = Duration::from_secs(2);
+
+struct TempDirGuard {
+    path: PathBuf,
+    cleanup: bool,
+}
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            cleanup: true,
+        }
+    }
+
+    fn defuse(&mut self) {
+        self.cleanup = false;
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if self.cleanup {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
 
 pub fn has_safe_mode_arg<I, S>(args: I) -> bool
 where
@@ -64,6 +94,7 @@ struct ManagerState {
     disabled_ids: HashSet<String>,
     records: Vec<PluginRecord>,
     manifests: HashMap<String, LoadedPlugin>,
+    folder_roots: HashMap<String, PathBuf>,
     registered_vfs_ids: Vec<String>,
 }
 
@@ -154,6 +185,7 @@ impl PluginManager {
                 disabled_ids,
                 records: Vec::new(),
                 manifests: HashMap::new(),
+                folder_roots: HashMap::new(),
                 registered_vfs_ids: Vec::new(),
             }),
             bulkhead: PluginBulkhead::default(),
@@ -190,6 +222,7 @@ impl PluginManager {
     fn scan_locked(guard: &mut ManagerState) {
         guard.records.clear();
         guard.manifests.clear();
+        guard.folder_roots.clear();
 
         if !guard.plugins_dir.is_dir() {
             return;
@@ -203,7 +236,11 @@ impl PluginManager {
             .flatten()
             .filter_map(|entry| {
                 let path = entry.path();
-                path.is_dir().then_some(path)
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !path.is_dir() || name.starts_with('.') {
+                    return None;
+                }
+                Some(path)
             })
             .collect();
         dir_paths.sort();
@@ -224,6 +261,9 @@ impl PluginManager {
             let raw = match read_bounded_utf8(&manifest_path, MAX_MANIFEST_BYTES) {
                 Ok(text) => text,
                 Err(err) => {
+                    guard
+                        .folder_roots
+                        .insert(folder_name.to_ascii_lowercase(), dir);
                     guard.records.push(PluginRecord {
                         id: folder_name.clone(),
                         name: folder_name,
@@ -246,6 +286,9 @@ impl PluginManager {
             let manifest: PluginManifest = match serde_json::from_str(&raw) {
                 Ok(parsed) => parsed,
                 Err(err) => {
+                    guard
+                        .folder_roots
+                        .insert(folder_name.to_ascii_lowercase(), dir);
                     guard.records.push(PluginRecord {
                         id: folder_name.clone(),
                         name: folder_name,
@@ -268,6 +311,7 @@ impl PluginManager {
             let id_key = manifest.id.trim().to_ascii_lowercase();
             let maintainer = manifest.maintainer.trim().to_string();
             if let Err(err) = validate_manifest(&manifest) {
+                guard.folder_roots.insert(id_key.clone(), dir);
                 guard.records.push(PluginRecord {
                     id: manifest.id.clone(),
                     name: manifest.name.clone(),
@@ -334,6 +378,7 @@ impl PluginManager {
                 settings: effective_settings.clone(),
                 error: None,
             });
+            guard.folder_roots.insert(id_key.clone(), dir.clone());
             guard.manifests.insert(
                 id_key,
                 LoadedPlugin {
@@ -790,6 +835,265 @@ impl PluginManager {
             timeout_ms,
         )
     }
+
+    pub fn install_zip(&self, zip_bytes: &[u8]) -> Result<PluginsOverview, String> {
+        if zip_bytes.is_empty() {
+            return Err("ZIP archive is empty".to_string());
+        }
+        if zip_bytes.len() > MAX_PLUGIN_ZIP_BYTES {
+            return Err("ZIP archive exceeds 32 MB limit".to_string());
+        }
+
+        let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+            .map_err(|e| format!("Invalid ZIP archive: {}", e))?;
+        if archive.is_empty() {
+            return Err("ZIP archive contains no entries".to_string());
+        }
+        if archive.len() > MAX_ZIP_ENTRIES {
+            return Err(format!(
+                "ZIP archive contains too many entries (max {})",
+                MAX_ZIP_ENTRIES
+            ));
+        }
+
+        let mut has_root_manifest = false;
+        let mut root_candidates: HashSet<std::ffi::OsString> = HashSet::new();
+        let mut file_paths: Vec<PathBuf> = Vec::new();
+        let mut declared_total: u64 = 0;
+
+        for idx in 0..archive.len() {
+            let entry = archive
+                .by_index(idx)
+                .map_err(|e| format!("Cannot inspect ZIP entry: {}", e))?;
+            let raw_name = entry.name();
+            if raw_name.contains('\0') || raw_name.contains(':') {
+                return Err(format!("Unsafe path '{}' in ZIP archive", raw_name));
+            }
+            let Some(rel_path) = entry.enclosed_name() else {
+                return Err(format!(
+                    "Unsafe path traversal '{}' in ZIP archive",
+                    raw_name
+                ));
+            };
+            if rel_path.as_os_str().is_empty() {
+                continue;
+            }
+            if let Some(Component::Normal(first)) = rel_path.components().next() {
+                root_candidates.insert(first.to_os_string());
+            } else {
+                return Err(format!("Unsupported ZIP path '{}'", raw_name));
+            }
+
+            if !entry.is_dir() {
+                declared_total = declared_total
+                    .checked_add(entry.size())
+                    .ok_or_else(|| "ZIP uncompressed size overflow".to_string())?;
+                if declared_total > MAX_ZIP_UNCOMPRESSED_BYTES {
+                    return Err("ZIP extracted contents exceed 50 MB limit".to_string());
+                }
+                if rel_path == Path::new("manifest.json") {
+                    has_root_manifest = true;
+                }
+                file_paths.push(rel_path);
+            }
+        }
+
+        let strip_prefix: Option<PathBuf> = if has_root_manifest {
+            None
+        } else if root_candidates.len() == 1 {
+            let top = root_candidates.into_iter().next().unwrap();
+            let top_path = PathBuf::from(&top);
+            if file_paths
+                .iter()
+                .any(|p| p == &top_path.join("manifest.json"))
+            {
+                Some(top_path)
+            } else {
+                return Err(
+                    "ZIP archive must contain manifest.json at root or inside a single top-level folder"
+                        .to_string(),
+                );
+            }
+        } else {
+            return Err(
+                "ZIP archive must contain manifest.json at root or inside a single top-level folder"
+                    .to_string(),
+            );
+        };
+
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+        fs::create_dir_all(&guard.plugins_dir)
+            .map_err(|e| format!("Failed to create plugins folder: {}", e))?;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let staging_dir = guard.plugins_dir.join(format!(".staging-{}", nanos));
+        fs::create_dir_all(&staging_dir)
+            .map_err(|e| format!("Failed to prepare staging directory: {}", e))?;
+        let mut staging_guard = TempDirGuard::new(staging_dir.clone());
+
+        let mut extracted_total: u64 = 0;
+        for idx in 0..archive.len() {
+            let entry = archive
+                .by_index(idx)
+                .map_err(|e| format!("Cannot read ZIP entry: {}", e))?;
+            let Some(rel_path) = entry.enclosed_name() else {
+                continue;
+            };
+            let target_rel = if let Some(prefix) = &strip_prefix {
+                match rel_path.strip_prefix(prefix) {
+                    Ok(stripped) if !stripped.as_os_str().is_empty() => stripped.to_path_buf(),
+                    _ => continue,
+                }
+            } else {
+                rel_path
+            };
+            if target_rel.as_os_str().is_empty() {
+                continue;
+            }
+            let dest_path = staging_dir.join(&target_rel);
+            if entry.is_dir() {
+                fs::create_dir_all(&dest_path)
+                    .map_err(|e| format!("Failed to create directory: {}", e))?;
+                continue;
+            }
+            if let Some(parent) = dest_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create parent directory: {}", e))?;
+            }
+            let remaining = MAX_ZIP_UNCOMPRESSED_BYTES.saturating_sub(extracted_total);
+            let mut out_file = File::create(&dest_path)
+                .map_err(|e| format!("Failed to extract '{}': {}", target_rel.display(), e))?;
+            let mut limited = entry.take(remaining.saturating_add(1));
+            let written = io::copy(&mut limited, &mut out_file)
+                .map_err(|e| format!("Failed to extract '{}': {}", target_rel.display(), e))?;
+            if written > remaining {
+                return Err("ZIP extracted contents exceed 50 MB limit".to_string());
+            }
+            extracted_total += written;
+        }
+
+        let manifest_raw =
+            read_bounded_utf8(&staging_dir.join("manifest.json"), MAX_MANIFEST_BYTES)?;
+        let manifest: PluginManifest = serde_json::from_str(&manifest_raw)
+            .map_err(|e| format!("Invalid manifest.json in ZIP: {}", e))?;
+        validate_manifest(&manifest)?;
+
+        let id_key = manifest.id.trim().to_ascii_lowercase();
+        let target_dir = guard.plugins_dir.join(&id_key);
+        let old_root = guard.folder_roots.get(&id_key).cloned();
+
+        // Stop any live VFS subprocess before swapping files on disk (Windows locks open binaries)
+        let provider_id = format!("plugin.{}", manifest.id);
+        let registry = ProviderRegistry::global();
+        registry.unregister(&provider_id);
+        guard.registered_vfs_ids.retain(|id| id != &provider_id);
+
+        let backup_dir = guard.plugins_dir.join(format!(".backup-{}", nanos));
+        let mut has_backup = false;
+        if target_dir.exists() {
+            fs::rename(&target_dir, &backup_dir)
+                .map_err(|e| format!("Failed to replace existing plugin folder: {}", e))?;
+            has_backup = true;
+        }
+
+        if let Err(err) = fs::rename(&staging_dir, &target_dir) {
+            if has_backup {
+                let _ = fs::rename(&backup_dir, &target_dir);
+            }
+            Self::scan_locked(&mut guard);
+            return Err(format!("Failed to install plugin folder: {}", err));
+        }
+
+        staging_guard.defuse();
+        if has_backup {
+            let _ = fs::remove_dir_all(&backup_dir);
+        }
+        if let Some(prev_root) = old_root {
+            if prev_root != target_dir
+                && prev_root.parent() == Some(guard.plugins_dir.as_path())
+                && prev_root.exists()
+            {
+                let _ = fs::remove_dir_all(&prev_root);
+            }
+        }
+
+        Self::scan_locked(&mut guard);
+        Ok(Self::overview_from_locked(&guard))
+    }
+
+    pub fn uninstall(&self, plugin_id: &str, remove_data: bool) -> Result<PluginsOverview, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        if id_key.is_empty() {
+            return Err("Plugin id cannot be empty".to_string());
+        }
+
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+
+        if let Some(rec) = guard
+            .records
+            .iter()
+            .find(|r| r.id.trim().to_ascii_lowercase() == id_key)
+        {
+            if rec.source == PluginSource::Builtin {
+                return Err("Built-in plugins cannot be uninstalled".to_string());
+            }
+        }
+
+        let root = guard
+            .folder_roots
+            .get(&id_key)
+            .cloned()
+            .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+
+        if root.parent() != Some(guard.plugins_dir.as_path()) {
+            return Err("Refusing to remove directory outside plugins folder".to_string());
+        }
+
+        let vfs_id = format!("plugin.{}", id_key);
+        let registry = ProviderRegistry::global();
+        let vfs_ids: Vec<String> = guard
+            .registered_vfs_ids
+            .iter()
+            .filter(|id| id.to_ascii_lowercase() == vfs_id)
+            .cloned()
+            .collect();
+        for id in vfs_ids {
+            registry.unregister(&id);
+        }
+        guard
+            .registered_vfs_ids
+            .retain(|id| id.to_ascii_lowercase() != vfs_id);
+
+        if root.exists() {
+            fs::remove_dir_all(&root)
+                .map_err(|e| format!("Failed to delete plugin folder: {}", e))?;
+        }
+
+        if guard.disabled_ids.remove(&id_key) {
+            let _ = save_disabled_ids(&guard.state_file, &guard.disabled_ids);
+        }
+
+        if remove_data {
+            let plugin_data_dir = guard.data_dir.join(&id_key);
+            if plugin_data_dir.parent() == Some(guard.data_dir.as_path())
+                && plugin_data_dir.exists()
+            {
+                let _ = fs::remove_dir_all(&plugin_data_dir);
+            }
+        }
+
+        Self::scan_locked(&mut guard);
+        Ok(Self::overview_from_locked(&guard))
+    }
 }
 
 #[cfg(test)]
@@ -1067,6 +1371,107 @@ mod tests {
         assert!(!providers_after
             .iter()
             .any(|p| p.schemes.iter().any(|s| s == "archtest")));
+
+        drop(mgr);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn build_test_zip(entries: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, body) in entries {
+                writer.start_file(*name, options).unwrap();
+                writer.write_all(body.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn installs_upgrades_and_uninstalls_plugin_zips_safely() {
+        let root = make_temp_roots("zip_install");
+        let plugins_dir = root.join("plugins");
+        let state_file = root.join("plugin-state.json");
+
+        // Reject Zip-Slip path traversal
+        let malicious_zip = build_test_zip(&[("../evil.txt", "pwned")]);
+        let mgr = PluginManager::with_roots(plugins_dir.clone(), state_file.clone(), false);
+        assert!(mgr.install_zip(&malicious_zip).is_err());
+
+        // Nested folder zip install
+        let v1_zip = build_test_zip(&[
+            (
+                "my-theme/manifest.json",
+                r##"{
+                  "id": "com.example.zippack",
+                  "name": "Zip Pack",
+                  "version": "1.0.0",
+                  "apiVersion": 1,
+                  "kind": "declarative",
+                  "contributes": {
+                    "settings": [{ "key": "accent", "title": "Accent", "type": "string", "default": "#111" }],
+                    "themes": [{ "id": "t1", "label": "T1", "base": "dark", "cssFile": "theme.css" }]
+                  }
+                }"##,
+            ),
+            ("my-theme/theme.css", ":root { --accent: #111; }"),
+        ]);
+
+        let overview1 = mgr.install_zip(&v1_zip).unwrap();
+        assert_eq!(overview1.plugins.len(), 1);
+        assert_eq!(overview1.plugins[0].version, "1.0.0");
+
+        // Save user setting override and verify upgrade preserves plugin-data
+        let mut custom = std::collections::HashMap::new();
+        custom.insert("accent".to_string(), serde_json::json!("#22cc88"));
+        mgr.save_settings("com.example.zippack", custom).unwrap();
+
+        // Flat root zip upgrade to v1.1.0
+        let v2_zip = build_test_zip(&[(
+            "manifest.json",
+            r##"{
+              "id": "com.example.zippack",
+              "name": "Zip Pack",
+              "version": "1.1.0",
+              "apiVersion": 1,
+              "kind": "declarative",
+              "contributes": {
+                "settings": [{ "key": "accent", "title": "Accent", "type": "string", "default": "#111" }]
+              }
+            }"##,
+        )]);
+        let overview2 = mgr.install_zip(&v2_zip).unwrap();
+        assert_eq!(overview2.plugins[0].version, "1.1.0");
+        assert_eq!(
+            overview2.plugins[0].settings.get("accent"),
+            Some(&serde_json::json!("#22cc88"))
+        );
+
+        // Uninstall keeping data, then reinstall retains settings; uninstall removing data clears it
+        let after_uninstall_keep = mgr.uninstall("com.example.zippack", false).unwrap();
+        assert!(after_uninstall_keep.plugins.is_empty());
+        assert!(root
+            .join("plugin-data")
+            .join("com.example.zippack")
+            .join("settings.json")
+            .is_file());
+
+        let overview3 = mgr.install_zip(&v2_zip).unwrap();
+        assert_eq!(
+            overview3.plugins[0].settings.get("accent"),
+            Some(&serde_json::json!("#22cc88"))
+        );
+
+        let after_uninstall_purge = mgr.uninstall("com.example.zippack", true).unwrap();
+        assert!(after_uninstall_purge.plugins.is_empty());
+        assert!(!root
+            .join("plugin-data")
+            .join("com.example.zippack")
+            .exists());
 
         drop(mgr);
         let _ = fs::remove_dir_all(&root);

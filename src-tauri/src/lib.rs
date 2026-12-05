@@ -483,6 +483,8 @@ pub fn run() {
             plugins::plugin_fs_stat,
             plugins::plugin_fs_read_text,
             plugins::plugin_exec_command,
+            plugins::install_plugin_zip,
+            plugins::uninstall_plugin,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

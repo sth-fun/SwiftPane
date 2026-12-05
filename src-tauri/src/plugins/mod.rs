@@ -143,3 +143,26 @@ pub async fn plugin_exec_command(
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn install_plugin_zip(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    bytes: Vec<u8>,
+) -> Result<PluginsOverview, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.install_zip(&bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn uninstall_plugin(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    remove_data: bool,
+) -> Result<PluginsOverview, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.uninstall(&plugin_id, remove_data))
+        .await
+        .map_err(|e| e.to_string())?
+}
