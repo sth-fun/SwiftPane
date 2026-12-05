@@ -7,6 +7,7 @@ mod fs_scan;
 mod fs_watch;
 mod icons;
 mod models;
+mod plugins;
 mod preview;
 mod recycle_bin;
 mod updater;
@@ -243,10 +244,13 @@ pub fn run() {
     let runtime_state = AppRuntimeState::with_start_hidden(autostart::has_silent_startup_arg(
         std::env::args().skip(1),
     ));
+    let safe_mode = plugins::manager::has_safe_mode_arg(std::env::args().skip(1));
+    let plugin_manager = std::sync::Arc::new(plugins::manager::PluginManager::from_env(safe_mode));
 
     tauri::Builder::default()
         .manage(WatchManager::default())
         .manage(runtime_state)
+        .manage(plugin_manager)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
@@ -468,6 +472,12 @@ pub fn run() {
             fs_watch::watch_directory,
             icons::invalidate_dir_icons,
             vfs::registry::list_providers,
+            plugins::list_plugins,
+            plugins::reload_plugins,
+            plugins::set_plugin_enabled,
+            plugins::ensure_plugins_dir,
+            plugins::get_plugin_theme_css,
+            plugins::execute_plugin_action,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

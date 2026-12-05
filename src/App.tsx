@@ -117,6 +117,7 @@ export function App() {
   // Initial system sidebar load & sync backend settings
   useEffect(() => {
     void loadSystemSidebar();
+    void useAppStore.getState().loadPlugins();
     void api.setMinimizeToTray(minimizeToTray).catch(() => {});
     void api.setGlobalShortcut(globalShortcut).catch(() => {});
   }, []);

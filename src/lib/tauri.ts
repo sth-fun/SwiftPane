@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  PluginActionContext,
+  PluginExecResult,
+  PluginsOverview,
+} from "../plugins/types";
+import type {
   AppInfo,
   AutostartState,
   ClipboardState,
@@ -32,6 +37,18 @@ export const api = {
   listSubfolders: (path: string, showHidden: boolean) =>
     invoke<FileEntry[]>("list_subfolders", { path, showHidden }),
   listProviders: () => invoke<ProviderInfo[]>("list_providers"),
+  listPlugins: () => invoke<PluginsOverview>("list_plugins"),
+  reloadPlugins: () => invoke<PluginsOverview>("reload_plugins"),
+  setPluginEnabled: (pluginId: string, enabled: boolean) =>
+    invoke<PluginsOverview>("set_plugin_enabled", { pluginId, enabled }),
+  ensurePluginsDir: () => invoke<string>("ensure_plugins_dir"),
+  getPluginThemeCss: (pluginId: string, themeId: string) =>
+    invoke<string>("get_plugin_theme_css", { pluginId, themeId }),
+  executePluginAction: (
+    pluginId: string,
+    actionId: string,
+    context: PluginActionContext
+  ) => invoke<PluginExecResult>("execute_plugin_action", { pluginId, actionId, context }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

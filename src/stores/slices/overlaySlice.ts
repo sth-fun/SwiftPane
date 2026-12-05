@@ -1,4 +1,5 @@
 import { normalizeFolderKey } from "../../lib/folderPrefs";
+import { api } from "../../lib/tauri";
 import type { AppSlice, AppState } from "../types";
 
 let toastSeq = 0;
@@ -14,6 +15,7 @@ export type OverlaySlice = Pick<
   | "toastMessage"
   | "fsRevision"
   | "lastFsChangedPath"
+  | "pluginsOverview"
   | "setPreviewTarget"
   | "setContextMenu"
   | "setRenamingPath"
@@ -22,6 +24,9 @@ export type OverlaySlice = Pick<
   | "setOverlayModalOpen"
   | "showToast"
   | "notifyFsChanged"
+  | "loadPlugins"
+  | "reloadPlugins"
+  | "setPluginEnabled"
 >;
 
 export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
@@ -34,6 +39,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   toastMessage: null,
   fsRevision: 0,
   lastFsChangedPath: null,
+  pluginsOverview: null,
 
   setPreviewTarget: (previewTarget) => set({ previewTarget }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
@@ -57,4 +63,28 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
         ? normalizeFolderKey(changedPath) || null
         : null,
     })),
+  loadPlugins: async () => {
+    try {
+      const pluginsOverview = await api.listPlugins();
+      set({ pluginsOverview });
+    } catch {
+      // Non-fatal during startup or tests without plugin backend
+    }
+  },
+  reloadPlugins: async () => {
+    try {
+      const pluginsOverview = await api.reloadPlugins();
+      set({ pluginsOverview });
+    } catch (err) {
+      get().showToast(String(err), "error");
+    }
+  },
+  setPluginEnabled: async (pluginId, enabled) => {
+    try {
+      const pluginsOverview = await api.setPluginEnabled(pluginId, enabled);
+      set({ pluginsOverview });
+    } catch (err) {
+      get().showToast(String(err), "error");
+    }
+  },
 });

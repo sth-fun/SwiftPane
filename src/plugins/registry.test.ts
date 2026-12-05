@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import { collectMatchingContextActions, matchesPluginWhen } from "./registry";
+import type { PluginsOverview } from "./types";
+import type { FileEntry } from "../types";
+
+function makeEntry(name: string, isDir = false): FileEntry {
+  return {
+    name,
+    path: `D:\\Work\\${name}`,
+    isDir,
+    isHidden: false,
+    isSystem: false,
+    size: isDir ? 0 : 1024,
+    createdMs: 0,
+    modifiedMs: 0,
+    accessedMs: 0,
+    extension: isDir ? "" : name.split(".").pop() ?? "",
+    fileType: isDir ? "Folder" : "File",
+    attributes: 0,
+    syncStatus: "",
+  };
+}
+
+describe("plugin registry matching", () => {
+  it("evaluates selection, extension, and scheme clauses accurately", () => {
+    const fileEntry = makeEntry("archive.zip", false);
+    const dirEntry = makeEntry("src", true);
+
+    expect(
+      matchesPluginWhen(
+        { selection: "singleFile", extensions: [".zip", "7z"], schemes: ["file"] },
+        { isBlankArea: false, entries: [fileEntry], cwd: "D:\\Work" }
+      )
+    ).toBe(true);
+
+    expect(
+      matchesPluginWhen(
+        { selection: "singleFile", extensions: ["zip"] },
+        { isBlankArea: false, entries: [dirEntry], cwd: "D:\\Work" }
+      )
+    ).toBe(false);
+
+    expect(
+      matchesPluginWhen(
+        { selection: "none" },
+        { isBlankArea: true, entries: [], cwd: "D:\\Work" }
+      )
+    ).toBe(true);
+
+    expect(
+      matchesPluginWhen(
+        { selection: "singleFolder" },
+        { isBlankArea: false, entries: [dirEntry], cwd: "D:\\Work" }
+      )
+    ).toBe(true);
+
+    expect(
+      matchesPluginWhen(
+        { schemes: ["sftp"] },
+        { isBlankArea: false, entries: [fileEntry], cwd: "D:\\Work" }
+      )
+    ).toBe(false);
+  });
+
+  it("collects enabled contextMenu actions and skips disabled, errored, or safe-mode plugins", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
+      plugins: [
+        {
+          id: "com.example.tools",
+          name: "Dev Tools",
+          version: "1.0.0",
+          description: "",
+          kind: "declarative",
+          source: "user",
+          status: "active",
+          enabled: true,
+          permissions: ["ui:action", "process:exec"],
+          error: null,
+          contributes: {
+            themes: [],
+            actions: [
+              {
+                id: "extract",
+                title: "Extract Here",
+                locations: ["contextMenu"],
+                when: { selection: "singleFile", extensions: ["zip"] },
+                command: { program: "7z", args: ["x", "${path}"] },
+              },
+              {
+                id: "toolbar-only",
+                title: "Toolbar Only",
+                locations: ["toolbar"],
+                command: { program: "code", args: ["${path}"] },
+              },
+            ],
+          },
+        },
+        {
+          id: "com.example.disabled",
+          name: "Disabled Plugin",
+          version: "1.0.0",
+          description: "",
+          kind: "declarative",
+          source: "user",
+          status: "disabled",
+          enabled: false,
+          permissions: ["process:exec"],
+          error: null,
+          contributes: {
+            themes: [],
+            actions: [
+              {
+                id: "nope",
+                title: "Should Not Appear",
+                locations: ["contextMenu"],
+                command: { program: "cmd", args: [] },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const actions = collectMatchingContextActions(overview, {
+      isBlankArea: false,
+      entries: [makeEntry("demo.zip", false)],
+      cwd: "D:\\Work",
+    });
+    expect(actions).toHaveLength(1);
+    expect(actions[0].key).toBe("com.example.tools:extract");
+
+    expect(
+      collectMatchingContextActions(
+        { ...overview, safeMode: true },
+        { isBlankArea: false, entries: [makeEntry("demo.zip", false)], cwd: "D:\\Work" }
+      )
+    ).toEqual([]);
+  });
+});

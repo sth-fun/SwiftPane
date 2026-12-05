@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
   Pin,
   PinOff,
+  Puzzle,
   Scissors,
   SquareArrowOutUpRight,
   Terminal,
@@ -31,6 +32,7 @@ import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { getOpenInOtherTarget } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
+import { collectMatchingContextActions } from "../../plugins/registry";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   PopupMenuContainer,
@@ -66,6 +68,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
   const defaultTerminal = useAppStore((s) => s.defaultTerminal);
   const availableTerminals = useAppStore((s) => s.availableTerminals);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -303,6 +306,50 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           />
         </>
       )}
+
+      {(() => {
+        const pluginActions = collectMatchingContextActions(pluginsOverview, {
+          isBlankArea,
+          entries,
+          cwd,
+        });
+        if (pluginActions.length === 0) return null;
+        return (
+          <>
+            <PopupMenuDivider />
+            {pluginActions.map((item) => (
+              <PopupMenuItem
+                key={item.key}
+                icon={<Puzzle className="w-3.5 h-3.5" />}
+                label={item.action.title}
+                onClick={() =>
+                  closeAndRun(() =>
+                    api
+                      .executePluginAction(item.pluginId, item.action.id, {
+                        cwd,
+                        paths: targetPaths,
+                        isBlankArea,
+                      })
+                      .then((res) => {
+                        if (res.timedOut) {
+                          showToast(t.plugins.actionTimedOut, "error");
+                        } else if (res.exitCode !== null && res.exitCode !== 0) {
+                          const detail = res.stderr.trim() || String(res.exitCode);
+                          showToast(
+                            formatMessage(t.plugins.actionFailed, { error: detail }),
+                            "error"
+                          );
+                        }
+                        return refreshBothPanes();
+                      })
+                      .catch((err) => showToast(String(err), "error"))
+                  )
+                }
+              />
+            ))}
+          </>
+        );
+      })()}
 
       <PopupMenuDivider />
 

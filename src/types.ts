@@ -35,6 +35,7 @@ export type SettingsTab =
   | "toolbar"
   | "columns"
   | "shortcuts"
+  | "plugins"
   | "about";
 export type ToolbarDisplayMode = "icons" | "icons-labels";
 export type ToolbarActionId =

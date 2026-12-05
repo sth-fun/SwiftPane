@@ -1,3 +1,4 @@
+import type { PluginsOverview } from "../plugins/types";
 import type { StateCreator } from "zustand";
 import type {
   ClosedTabRecord,
@@ -109,6 +110,7 @@ export interface AppState {
   updateInfo: UpdateCheckResult | null;
   updateProgress: UpdateProgress | null;
   updateError: string | null;
+  pluginsOverview: PluginsOverview | null;
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
@@ -196,6 +198,9 @@ export interface AppState {
   setUpdateProgress: (progress: UpdateProgress) => void;
   installUpdate: () => Promise<void>;
   clearTransientUpdateFeedback: () => void;
+  loadPlugins: () => Promise<void>;
+  reloadPlugins: () => Promise<void>;
+  setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

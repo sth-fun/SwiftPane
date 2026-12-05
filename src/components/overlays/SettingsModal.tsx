@@ -6,6 +6,7 @@ import {
   Palette,
   PanelTop,
   Power,
+  Puzzle,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { AboutSettingsTab } from "./settings/AboutSettingsTab";
 import { AppearanceSettingsTab } from "./settings/AppearanceSettingsTab";
 import { ColumnsSettingsTab } from "./settings/ColumnsSettingsTab";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
+import { PluginsSettingsTab } from "./settings/PluginsSettingsTab";
 import { ShortcutsSettingsTab } from "./settings/ShortcutsSettingsTab";
 import { ToolbarSettingsTab } from "./settings/ToolbarSettingsTab";
 
@@ -97,6 +99,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       icon: <Keyboard className="w-4 h-4" />,
       title: t.settings.shortcutsTitle,
       desc: t.settings.shortcutsDesc,
+    },
+    {
+      id: "plugins",
+      label: t.settings.navPlugins,
+      icon: <Puzzle className="w-4 h-4" />,
+      title: t.settings.pluginsTitle,
+      desc: t.settings.pluginsDesc,
     },
     {
       id: "about",
@@ -200,6 +209,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === "toolbar" && <ToolbarSettingsTab />}
             {activeTab === "columns" && <ColumnsSettingsTab />}
             {activeTab === "shortcuts" && <ShortcutsSettingsTab />}
+            {activeTab === "plugins" && (
+              <PluginsSettingsTab onCloseSettings={onClose} />
+            )}
             {activeTab === "about" && <AboutSettingsTab />}
           </div>
         </div>
