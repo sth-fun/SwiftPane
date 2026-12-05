@@ -7,8 +7,8 @@ use crate::plugins::manifest::{
     resolve_effective_settings, sanitize_svg_to_data_url, validate_and_merge_settings,
     validate_manifest, validate_relative_plugin_path, IconPackMapFile, PluginActionContext,
     PluginCommandSpec, PluginContributes, PluginExecResult, PluginFileStat, PluginKind,
-    PluginManifest, PluginReadTextResult, PluginRecord, PluginRuntimeStatus, PluginSource,
-    PluginsOverview, ResolvedIconPackData,
+    PluginManifest, PluginReadBytesResult, PluginReadTextResult, PluginRecord, PluginRuntimeStatus,
+    PluginSource, PluginsOverview, ResolvedIconPackData,
 };
 use crate::plugins::vfs_rpc::JsonRpcVfsProvider;
 use crate::vfs::registry::ProviderRegistry;
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -39,6 +39,10 @@ const MAX_ZIP_ENTRIES: usize = 256;
 const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
 const DEFAULT_PLUGIN_READ_BYTES: usize = 128 * 1024;
 const MAX_PLUGIN_READ_BYTES: usize = 512 * 1024;
+const DEFAULT_PLUGIN_READ_BYTES_BIN: usize = 64 * 1024;
+const MAX_PLUGIN_READ_BYTES_BIN: usize = 1024 * 1024;
+const MAX_PLUGIN_STORAGE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_PLUGIN_STORAGE_KEYS: usize = 512;
 const EXEC_QUEUE_WAIT: Duration = Duration::from_secs(2);
 const IO_QUEUE_WAIT: Duration = Duration::from_secs(2);
 
@@ -1247,6 +1251,179 @@ impl PluginManager {
         }
         Ok(parsed)
     }
+
+    pub fn fs_read_bytes(
+        &self,
+        plugin_id: &str,
+        raw_path: &str,
+        offset: Option<u64>,
+        length: Option<usize>,
+    ) -> Result<PluginReadBytesResult, String> {
+        self.require_script_permission(plugin_id, "fs:read")?;
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err("Path cannot be empty".to_string());
+        }
+        let limit = length
+            .unwrap_or(DEFAULT_PLUGIN_READ_BYTES_BIN)
+            .clamp(1, MAX_PLUGIN_READ_BYTES_BIN);
+        let start_offset = offset.unwrap_or(0);
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+
+        let mut file = File::open(Path::new(trimmed))
+            .map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
+        if meta.is_dir() {
+            return Err("Cannot read bytes from a directory".to_string());
+        }
+        if is_cloud_placeholder_attrs(meta.file_attributes()) {
+            return Err("Cloud placeholder files are not hydrated for plugins".to_string());
+        }
+
+        let size = meta.len();
+        if start_offset >= size {
+            return Ok(PluginReadBytesResult {
+                bytes: Vec::new(),
+                size,
+                offset: start_offset,
+                eof: true,
+            });
+        }
+
+        file.seek(SeekFrom::Start(start_offset))
+            .map_err(|e| format!("Seek failed for '{}': {}", trimmed, e))?;
+        let mut buf = Vec::with_capacity(limit.min((size - start_offset) as usize));
+        file.take(limit as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Cannot read '{}': {}", trimmed, e))?;
+        let eof = start_offset.saturating_add(buf.len() as u64) >= size;
+
+        Ok(PluginReadBytesResult {
+            bytes: buf,
+            size,
+            offset: start_offset,
+            eof,
+        })
+    }
+
+    pub fn fs_copy(
+        &self,
+        plugin_id: &str,
+        sources: &[String],
+        dest_dir: &str,
+    ) -> Result<(), String> {
+        self.require_script_permission(plugin_id, "fs:write")?;
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+        ProviderRegistry::global().copy_items(sources, dest_dir)
+    }
+
+    pub fn fs_move(
+        &self,
+        plugin_id: &str,
+        sources: &[String],
+        dest_dir: &str,
+    ) -> Result<(), String> {
+        self.require_script_permission(plugin_id, "fs:write")?;
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+        ProviderRegistry::global().move_items(sources, dest_dir)
+    }
+
+    pub fn fs_trash(&self, plugin_id: &str, paths: &[String]) -> Result<(), String> {
+        self.require_script_permission(plugin_id, "fs:write")?;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+        ProviderRegistry::global().delete_items(paths, false)
+    }
+
+    fn require_active_script_storage_paths(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<(PathBuf, String), String> {
+        let trimmed_key = key.trim();
+        if trimmed_key.is_empty() || trimmed_key.len() > 128 {
+            return Err("Storage key must be between 1 and 128 characters".to_string());
+        }
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+        if guard.safe_mode {
+            return Err("Plugins are disabled in Safe Mode".to_string());
+        }
+        if guard.disabled_ids.contains(&id_key) {
+            return Err(format!("Plugin '{}' is disabled", plugin_id));
+        }
+        let loaded = guard
+            .manifests
+            .get(&id_key)
+            .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+        if loaded.manifest.kind != PluginKind::Script {
+            return Err(format!("Plugin '{}' is not a script plugin", plugin_id));
+        }
+        Ok((guard.data_dir.join(&id_key), trimmed_key.to_string()))
+    }
+
+    fn load_kv_storage(storage_file: &Path) -> HashMap<String, Value> {
+        let Ok(raw) = read_bounded_utf8(storage_file, MAX_PLUGIN_STORAGE_BYTES) else {
+            return HashMap::new();
+        };
+        serde_json::from_str::<HashMap<String, Value>>(&raw).unwrap_or_default()
+    }
+
+    pub fn storage_get(&self, plugin_id: &str, key: &str) -> Result<Option<Value>, String> {
+        let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let map = Self::load_kv_storage(&dir.join("storage.json"));
+        Ok(map.get(&clean_key).cloned())
+    }
+
+    pub fn storage_set(&self, plugin_id: &str, key: &str, value: Value) -> Result<(), String> {
+        let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let storage_file = dir.join("storage.json");
+        let mut map = Self::load_kv_storage(&storage_file);
+        if !map.contains_key(&clean_key) && map.len() >= MAX_PLUGIN_STORAGE_KEYS {
+            return Err(format!(
+                "Plugin storage exceeds max {} keys limit",
+                MAX_PLUGIN_STORAGE_KEYS
+            ));
+        }
+        map.insert(clean_key, value);
+        let json = serde_json::to_string(&map)
+            .map_err(|e| format!("Serialize plugin storage failed: {}", e))?;
+        if json.len() as u64 > MAX_PLUGIN_STORAGE_BYTES {
+            return Err("Plugin storage exceeds 2 MB quota".to_string());
+        }
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Failed to create plugin data folder: {}", e))?;
+        fs::write(&storage_file, json).map_err(|e| format!("Failed to save plugin storage: {}", e))
+    }
+
+    pub fn storage_delete(&self, plugin_id: &str, key: &str) -> Result<(), String> {
+        let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let storage_file = dir.join("storage.json");
+        if !storage_file.is_file() {
+            return Ok(());
+        }
+        let mut map = Self::load_kv_storage(&storage_file);
+        if map.remove(&clean_key).is_some() {
+            let json = serde_json::to_string(&map)
+                .map_err(|e| format!("Serialize plugin storage failed: {}", e))?;
+            fs::write(&storage_file, json)
+                .map_err(|e| format!("Failed to update plugin storage: {}", e))?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1693,6 +1870,88 @@ mod tests {
         )
         .unwrap();
         assert!(mgr.get_icon_pack("com.example.assets", "clean").is_err());
+
+        drop(mgr);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_bounded_bytes_enforces_fs_write_perm_and_persists_plugin_storage() {
+        let root = make_temp_roots("l1_storage");
+        let plugins_dir = root.join("plugins");
+        let state_file = root.join("plugin-state.json");
+        let pdir = plugins_dir.join("com.example.adv");
+        fs::create_dir_all(&pdir).unwrap();
+        fs::write(
+            pdir.join("manifest.json"),
+            r#"{
+              "id": "com.example.adv",
+              "name": "Advanced",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "script",
+              "main": "index.js",
+              "permissions": ["fs:read"]
+            }"#,
+        )
+        .unwrap();
+        fs::write(pdir.join("index.js"), "// ok").unwrap();
+
+        let bin_path = root.join("sample.bin");
+        fs::write(&bin_path, b"0123456789ABCDEF").unwrap();
+
+        let mgr = PluginManager::with_roots(plugins_dir, state_file, false);
+        let chunk = mgr
+            .fs_read_bytes(
+                "com.example.adv",
+                bin_path.to_str().unwrap(),
+                Some(4),
+                Some(6),
+            )
+            .unwrap();
+        assert_eq!(chunk.bytes, b"456789");
+        assert_eq!(chunk.size, 16);
+        assert_eq!(chunk.offset, 4);
+        assert!(!chunk.eof);
+
+        let tail = mgr
+            .fs_read_bytes(
+                "com.example.adv",
+                bin_path.to_str().unwrap(),
+                Some(12),
+                Some(10),
+            )
+            .unwrap();
+        assert_eq!(tail.bytes, b"CDEF");
+        assert!(tail.eof);
+
+        // fs_copy & fs_trash require fs:write permission
+        assert!(mgr
+            .fs_copy(
+                "com.example.adv",
+                &[bin_path.to_string_lossy().into_owned()],
+                root.to_str().unwrap()
+            )
+            .is_err());
+        assert!(mgr
+            .fs_trash(
+                "com.example.adv",
+                &[bin_path.to_string_lossy().into_owned()]
+            )
+            .is_err());
+
+        // Plugin KV storage CRUD + quota check
+        mgr.storage_set("com.example.adv", "count", serde_json::json!(42))
+            .unwrap();
+        assert_eq!(
+            mgr.storage_get("com.example.adv", "count").unwrap(),
+            Some(serde_json::json!(42))
+        );
+        mgr.storage_delete("com.example.adv", "count").unwrap();
+        assert_eq!(mgr.storage_get("com.example.adv", "count").unwrap(), None);
+
+        let huge = serde_json::Value::String("x".repeat(2_200_000));
+        assert!(mgr.storage_set("com.example.adv", "huge", huge).is_err());
 
         drop(mgr);
         let _ = fs::remove_dir_all(&root);

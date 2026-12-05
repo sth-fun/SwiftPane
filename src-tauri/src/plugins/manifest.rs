@@ -201,6 +201,15 @@ pub struct ResolvedIconPackData {
     pub default_folder: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSearchProviderContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContributes {
@@ -220,6 +229,8 @@ pub struct PluginContributes {
     pub icon_packs: Vec<PluginIconPackContribution>,
     #[serde(default)]
     pub locales: Vec<PluginLocaleContribution>,
+    #[serde(default)]
+    pub search_providers: Vec<PluginSearchProviderContribution>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -310,6 +321,15 @@ pub struct PluginReadTextResult {
     pub content: String,
     pub truncated: bool,
     pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginReadBytesResult {
+    pub bytes: Vec<u8>,
+    pub size: u64,
+    pub offset: u64,
+    pub eof: bool,
 }
 
 pub fn validate_plugin_id(id: &str) -> Result<(), String> {
@@ -533,6 +553,29 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
             return Err(format!(
                 "VFS provider '{}' requires 'vfs:provider' permission",
                 scheme
+            ));
+        }
+    }
+
+    let has_search_perm = manifest.permissions.iter().any(|p| p == "ui:search");
+    let mut search_ids = HashSet::new();
+    for sp in &manifest.contributes.search_providers {
+        if manifest.kind != PluginKind::Script {
+            return Err(format!(
+                "Search provider '{}' requires plugin kind 'script'",
+                sp.id
+            ));
+        }
+        if sp.id.trim().is_empty() || sp.label.trim().is_empty() {
+            return Err("Search provider id and label cannot be empty".to_string());
+        }
+        if !search_ids.insert(sp.id.trim()) {
+            return Err(format!("Duplicate search provider id '{}'", sp.id));
+        }
+        if !has_search_perm {
+            return Err(format!(
+                "Search provider '{}' requires 'ui:search' permission",
+                sp.id
             ));
         }
     }
@@ -940,8 +983,9 @@ mod tests {
         validate_locale_code, validate_manifest, validate_plugin_id, validate_relative_plugin_path,
         PluginActionContext, PluginActionContribution, PluginColumnContribution, PluginCommandSpec,
         PluginContributes, PluginIconPackContribution, PluginKind, PluginLocaleContribution,
-        PluginManifest, PluginPreviewerContribution, PluginSettingField, PluginSettingOption,
-        PluginSettingType, PluginVfsContribution, PLUGIN_API_VERSION,
+        PluginManifest, PluginPreviewerContribution, PluginSearchProviderContribution,
+        PluginSettingField, PluginSettingOption, PluginSettingType, PluginVfsContribution,
+        PLUGIN_API_VERSION,
     };
     use crate::models::ProviderCapabilities;
     use serde_json::{json, Value};
@@ -982,6 +1026,7 @@ mod tests {
                 vfs: Vec::new(),
                 icon_packs: Vec::new(),
                 locales: Vec::new(),
+                search_providers: Vec::new(),
             },
         }
     }
@@ -1242,5 +1287,21 @@ mod tests {
 
         l0_assets.contributes.locales[0].code = "invalid/code".to_string();
         assert!(validate_manifest(&l0_assets).is_err());
+
+        // Search provider validation requires script kind and ui:search
+        let mut search_manifest = sample_manifest();
+        search_manifest.kind = PluginKind::Script;
+        search_manifest.main = Some("index.js".to_string());
+        search_manifest.contributes.actions.clear();
+        search_manifest.permissions = vec![];
+        search_manifest.contributes.search_providers = vec![PluginSearchProviderContribution {
+            id: "ext-search".to_string(),
+            label: "Content Search".to_string(),
+            placeholder: Some("Search...".to_string()),
+        }];
+        assert!(validate_manifest(&search_manifest).is_err());
+
+        search_manifest.permissions = vec!["ui:search".to_string()];
+        assert!(validate_manifest(&search_manifest).is_ok());
     }
 }

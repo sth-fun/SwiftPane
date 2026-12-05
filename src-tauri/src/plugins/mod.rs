@@ -6,8 +6,8 @@ pub mod vfs_rpc;
 
 use crate::plugins::manager::PluginManager;
 use crate::plugins::manifest::{
-    PluginActionContext, PluginExecResult, PluginFileStat, PluginReadTextResult, PluginsOverview,
-    ResolvedIconPackData,
+    PluginActionContext, PluginExecResult, PluginFileStat, PluginReadBytesResult,
+    PluginReadTextResult, PluginsOverview, ResolvedIconPackData,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -188,6 +188,95 @@ pub async fn get_plugin_locale_json(
 ) -> Result<Value, String> {
     let mgr = Arc::clone(state.inner());
     tokio::task::spawn_blocking(move || mgr.get_locale_json(&plugin_id, &code))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_read_bytes(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    path: String,
+    offset: Option<u64>,
+    length: Option<usize>,
+) -> Result<PluginReadBytesResult, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_read_bytes(&plugin_id, &path, offset, length))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_copy(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    sources: Vec<String>,
+    dest_dir: String,
+) -> Result<(), String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_copy(&plugin_id, &sources, &dest_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_move(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    sources: Vec<String>,
+    dest_dir: String,
+) -> Result<(), String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_move(&plugin_id, &sources, &dest_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_trash(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_trash(&plugin_id, &paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_storage_get(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    key: String,
+) -> Result<Option<Value>, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.storage_get(&plugin_id, &key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_storage_set(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    key: String,
+    value: Value,
+) -> Result<(), String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.storage_set(&plugin_id, &key, value))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_storage_delete(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    key: String,
+) -> Result<(), String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.storage_delete(&plugin_id, &key))
         .await
         .map_err(|e| e.to_string())?
 }
