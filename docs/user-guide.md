@@ -8,10 +8,10 @@ This guide covers daily usage, workspace features, Windows integration, and keyb
 
 ## Workspace Navigation
 
-### Single & Dual-Pane Layouts
-- Toggle between **Single-Pane** and **Dual-Pane** modes at any time using `F3`, `Ctrl+\`, or the layout button in the title bar.
-- Drag the center split divider to resize left and right panes freely; tabs and active folder paths persist across sessions.
-- Click inside a pane or press `Tab` (in Dual-Pane mode) to switch the active focus target for keyboard commands and shortcuts.
+### Multi-Pane Layouts
+- Switch between **Single-Pane**, **Left/Right**, **Top/Bottom**, and **2×2 Grid** layouts from the title bar layout picker, **Settings → Appearance**, or `F3` / `Ctrl+\` (toggles Single / Dual-Pane).
+- Drag split dividers to resize panes freely; dividers magnetically snap to the 50% midpoint (hold `Alt` to bypass) and double-click to recenter. Tabs, active folder paths, and split ratios persist across sessions.
+- Click inside a pane or press `Tab` to cycle active focus across visible panes for keyboard commands and shortcuts.
 
 ### Multi-Tab Browsing
 - Open new tabs with `Ctrl+T` or the `+` button, close tabs with `Ctrl+W`, and cycle between tabs with `Ctrl+Tab` / `Ctrl+Shift+Tab`.
@@ -20,7 +20,7 @@ This guide covers daily usage, workspace features, Windows integration, and keyb
 
 ### Address Bar & Live Filter
 - Focus the editable address bar with `Ctrl+L` or `Alt+D`. Environment variables such as `%USERPROFILE%`, `%LOCALAPPDATA%`, or `%TEMP%` expand automatically on submit.
-- Press `Ctrl+F` to focus the per-tab filter box and narrow visible entries instantaneously in memory.
+- Press `Ctrl+F` to focus the per-tab filter box and narrow visible entries instantaneously in memory (including Chinese Pinyin matching), or switch to an enabled plugin search provider from the selector beside the filter box.
 
 ### Non-Blocking Sidebar
 - **Home**: Quick-access landing view with pinned folders and drives.
@@ -50,6 +50,9 @@ This guide covers daily usage, workspace features, Windows integration, and keyb
 - Open **Recycle Bin** from the sidebar to inspect deleted items (original location, deletion date, size parsed from `$Recycle.Bin` `$I*` metadata), restore selected entries, or empty the bin.
 - Open the active directory directly in your configured terminal (**PowerShell 7 `pwsh`**, **Windows PowerShell**, **CMD**, or **WSL**) from the toolbar or context menu.
 
+### Built-in Archive Browsing
+- Right-click any local `.zip` file and choose **Browse Archive** (or navigate directly to `archive://<local-path>`) to browse archive folders, open Quick Preview, and copy or drag extracted items out to local folders.
+
 ---
 
 ## Quick Preview
@@ -64,15 +67,26 @@ Press `Space` on any focused file to open the centered **Quick Preview** overlay
 
 ---
 
+## Plugins & Safe Mode
+
+Manage declarative packs, Web Worker script plugins, and virtual filesystem providers under **Settings → Plugins**:
+
+- **Install & Manage**: Click **Import .zip** to install or upgrade a plugin package while preserving user configuration, or open the plugins folder directly to install manually and click **Reload**.
+- **Customize & Diagnose**: Configure per-plugin parameters (**Configure**), apply plugin CSS **Themes** or **Icon Packs**, inspect script **Logs**, and restart tripped script plugins directly from their plugin cards.
+- **Safe Mode**: Launch `SwiftPane.exe --safe-mode` to temporarily disable all plugins if troubleshooting startup issues. See the [**Plugin Authoring Guide**](plugins.md) to build your own plugins.
+
+---
+
 ## Customization and System Tray
 
 Open **Settings** from the title bar gear icon to customize SwiftPane:
 
-- **General**: Startup behavior, close-to-tray behavior, preferred terminal shell, and customizable global hotkey (`Alt+E` by default to show/hide the window).
-- **Appearance**: Choose **Light**, **Dark**, or **Follow System** theme.
-- **Columns & Toolbar**: Configure visible file metadata columns (including `Date Created`, `Date Modified`, `Date Accessed`, `Extension`, `Type`, `Size`, `Attributes`, `Sync Status`) and toolbar actions.
+- **General**: **Language** selector (English, Simplified Chinese, Traditional Chinese, Japanese — auto-detected on first launch, plus community locale packs), startup behavior, close-to-tray behavior, preferred terminal shell, and customizable global hotkey (`Alt+E` by default to show/hide the window).
+- **Appearance**: Choose **Light**, **Dark**, or **Follow System** theme, as well as the workspace pane layout (**Single**, **Left/Right**, **Top/Bottom**, or **2×2 Grid**).
+- **Columns & Toolbar**: Configure visible file metadata columns (including `Date Created`, `Date Modified`, `Date Accessed`, `Extension`, `Type`, `Size`, `Attributes`, `Sync Status`, and plugin columns) and toolbar actions.
 - **Shortcuts**: View and customize keyboard bindings directly in-app under **Settings → Shortcuts**.
-- **About & Diagnostics**: Check app version/runtime details or click **Copy System Info** under **Settings → About** when filing bug reports.
+- **Plugins**: Import, enable/disable, configure, and troubleshoot installed plugins, themes, and icon packs.
+- **About & Updates**: Toggle automatic background update checks, install one-click SHA-256 verified in-place updates, inspect version/runtime details, or click **Copy System Info** when filing bug reports.
 
 ---
 
@@ -82,7 +96,7 @@ Default bindings registered in [`useKeyboardShortcuts.ts`](../src/hooks/useKeybo
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Tab` | Switch focus between Left and Right pane (Dual-Pane mode) |
+| `Tab` | Cycle focus across visible panes (Multi-Pane layouts) |
 | `F3` / `Ctrl+\` | Toggle Single / Dual-Pane layout |
 | `Ctrl+T` / `Ctrl+W` | Open new tab / Close active tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycle next / previous tab in active pane |

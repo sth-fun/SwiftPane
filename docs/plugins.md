@@ -2,10 +2,10 @@
 
 # Plugin Authoring Guide
 
-SwiftPane supports three isolated plugin tiers:
-- **L0 Declarative (`"declarative"`)**: Zero JS execution — `manifest.json` + optional sanitized CSS variable themes for context menu actions, submenus, configurable parameters, and themes.
-- **L1 Script (`"script"`)**: Sandboxed **Web Worker** execution (`manifest.json` + `main` JS module) for custom Quick Previewers, zero-I/O visible-row file list columns, and scripted context menu actions with `SwiftPaneAPI v1`, watchdog timeouts, and automatic circuit breaking.
-- **L2 Native VFS (`"native-vfs"`)**: Isolated **subprocess** (`manifest.json` + `executable`) speaking NDJSON JSON-RPC 2.0 over stdin/stdout inside a Windows Job Object to register custom URI schemes (e.g. archives, remote filesystems) into SwiftPane tabs and panes.
+SwiftPane supports three isolated plugin kinds:
+- **Declarative (`"declarative"`)**: Zero JS execution — `manifest.json` + optional CSS variable themes, SVG icon packs, community locale dictionaries, configurable settings, and external command actions.
+- **Script (`"script"`)**: Sandboxed **Web Worker** execution (`manifest.json` + `main` JS module) for custom Quick Previewers, zero-I/O visible-row file list columns, custom search providers, and scripted actions with `SwiftPaneAPI v1`, watchdog timeouts, and automatic circuit breaking.
+- **Native VFS (`"native-vfs"`)**: Isolated **subprocess** (`manifest.json` + `executable`) speaking NDJSON JSON-RPC 2.0 over stdin/stdout inside a Windows Job Object to register custom URI schemes (e.g. remote filesystems, custom archives) into SwiftPane tabs and panes.
 
 ---
 
@@ -20,8 +20,12 @@ Drop or extract a single folder per plugin into `%APPDATA%\SwiftPane\plugins\`:
 ```text
 %APPDATA%\SwiftPane\plugins\
 └── com.example.my-plugin\
-    ├── manifest.json          # Required (UTF-8, max 128 KB): metadata, actions, themes, & settings schema
-    └── theme.css              # Optional CSS variable theme (max 64 KB)
+    ├── manifest.json          # Required (UTF-8, max 128 KB): metadata, permissions, & contributions
+    ├── theme.css              # Optional CSS variable theme (max 64 KB)
+    ├── index.js               # Optional Web Worker entry script (`kind: "script"`, max 512 KB)
+    ├── icons\                 # Optional SVG icon pack assets & map JSON
+    ├── locales\               # Optional community UI translation JSON files
+    └── bin\                   # Optional native VFS executable (`kind: "native-vfs"`)
 ```
 
 > **Note for Authors**: You **never** author, bundle, or ship `plugin-data\...\settings.json` or `plugin-state.json`. Installing a plugin is just copying or extracting its single folder into `%APPDATA%\SwiftPane\plugins\`.
@@ -35,7 +39,7 @@ SwiftPane stores user-specific runtime files separately outside `plugins\`:
 ├── plugin-data\
 │   └── com.example.my-plugin\
 │       ├── settings.json      # Auto-created when the user clicks Save Settings in Configure (max 64 KB)
-│       └── storage.json       # Auto-managed L1 api.storage key/value data (max 2 MB / 512 keys)
+│       └── storage.json       # Auto-managed script `api.storage` key/value data (max 2 MB / 512 keys)
 └── plugin-state.json          # Auto-managed enable/disable state
 ```
 
@@ -66,9 +70,9 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 | `name` | `string` | Yes | Human-readable display name shown in **Settings → Plugins**. |
 | `version` | `string` | Yes | Semver string (e.g. `"1.0.0"`). |
 | `apiVersion` | `number` | Yes | Must be `1`. |
-| `kind` | `string` | Yes | `"declarative"` (L0), `"script"` (L1 Web Worker), or `"native-vfs"` (L2 subprocess VFS). |
-| `main` | `string` | When `kind: "script"` | Relative path to the L1 script entry file (UTF-8, max 512 KB). |
-| `executable` | `string` | When `kind: "native-vfs"` | Relative path to the L2 JSON-RPC executable inside the plugin folder. |
+| `kind` | `string` | Yes | `"declarative"`, `"script"` (Web Worker), or `"native-vfs"` (subprocess VFS). |
+| `main` | `string` | When `kind: "script"` | Relative path to the Web Worker script entry file (UTF-8, max 512 KB). |
+| `executable` | `string` | When `kind: "native-vfs"` | Relative path to the JSON-RPC VFS executable inside the plugin folder. |
 | `description` | `string` | No | Short summary displayed on the plugin card. |
 | `maintainer` | `string` | No | Maintainer name or handle shown next to the plugin ID in Settings (max 120 characters). |
 | `permissions` | `string[]` | No | Declared permissions required by the plugin's capabilities (see [Permissions Reference](#permissions-reference)). |
@@ -82,14 +86,14 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 
 | Permission | Required By | Enforced At | Purpose |
 | :--- | :--- | :--- | :--- |
-| `ui:action` | Context menu actions (`L0`/`L1`) | Displayed on plugin card | Declares context menu contributions shown in **Settings → Plugins**. |
-| `process:exec` | `command` actions (`L0`) or `api.process.exec` (`L1`) | Manifest load + every execution | Authorizes launching external executables via `PluginBulkhead` & Job Object. |
-| `ui:preview` | `contributes.previewers` (`L1`) | Manifest load | Authorizes custom **Quick Preview (`Space`)** handlers. |
-| `ui:column` | `contributes.columns` (`L1`) | Manifest load | Authorizes visible-row custom file list columns. |
-| `ui:search` | `contributes.searchProviders` (`L1`) | Manifest load | Authorizes custom search providers mounted in the pane filter bar (`kind: "script"`). |
-| `fs:read` | `api.fs.stat`, `readText`, & `readBytes` (`L1`) | Every Worker RPC call | Authorizes bounded read-only file inspection (skips offline cloud placeholders). |
-| `fs:write` | `api.fs.copy`, `move`, & `trash` (`L1`) | Every Worker RPC call | Authorizes copying, moving, or sending files to the Recycle Bin. |
-| `vfs:provider` | `contributes.vfs` (`L2`) | Manifest load + registry | Authorizes registering custom non-reserved URI schemes in `ProviderRegistry`. |
+| `ui:action` | Context menu & toolbar actions (`declarative` / `script`) | Displayed on plugin card | Declares context menu and toolbar action contributions shown in **Settings → Plugins**. |
+| `process:exec` | `command` actions (`declarative`) or `api.process.exec` (`script`) | Manifest load + every execution | Authorizes launching external executables via `PluginBulkhead` & Job Object. |
+| `ui:preview` | `contributes.previewers` (`script`) | Manifest load | Authorizes custom **Quick Preview (`Space`)** handlers. |
+| `ui:column` | `contributes.columns` (`script`) | Manifest load | Authorizes visible-row custom file list columns. |
+| `ui:search` | `contributes.searchProviders` (`script`) | Manifest load | Authorizes custom search providers mounted in the pane filter bar (`kind: "script"`). |
+| `fs:read` | `api.fs.stat`, `readText`, & `readBytes` (`script`) | Every Worker RPC call | Authorizes bounded read-only file inspection (skips offline cloud placeholders). |
+| `fs:write` | `api.fs.copy`, `move`, & `trash` (`script`) | Every Worker RPC call | Authorizes copying, moving, or sending files to the Recycle Bin. |
+| `vfs:provider` | `contributes.vfs` (`native-vfs`) | Manifest load + registry | Authorizes registering custom non-reserved URI schemes in `ProviderRegistry`. |
 
 ---
 
@@ -315,9 +319,9 @@ Missing keys, non-string overrides, or translations whose `{placeholder}` tokens
 
 ---
 
-## L1 Script Plugins (`kind: "script"`)
+## Script Plugins (`kind: "script"`)
 
-L1 script plugins execute lazily inside an isolated browser **Web Worker** — completely separated from the React DOM, `window`, and Tauri IPC.
+Script plugins execute lazily inside an isolated browser **Web Worker** — completely separated from the React DOM, `window`, and Tauri IPC.
 
 ### Contributions
 
@@ -394,9 +398,9 @@ Available namespaces on `swiftpane.api`:
 
 ---
 
-## L2 Native VFS Plugins (`kind: "native-vfs"`)
+## Native VFS Plugins (`kind: "native-vfs"`)
 
-L2 VFS plugins register custom URI schemes (such as `archive://`, `sftp://`, or `webdav://`) backed by a dedicated subprocess speaking **line-delimited JSON-RPC 2.0 (NDJSON)** over `stdin`/`stdout`.
+Native VFS plugins register custom URI schemes (such as `sftp://`, `webdav://`, or `s3://`) backed by a dedicated subprocess speaking **line-delimited JSON-RPC 2.0 (NDJSON)** over `stdin`/`stdout`.
 
 ### Manifest Declaration (`vfs`)
 
@@ -452,9 +456,9 @@ SwiftPane also registers a built-in read-only `archive://` provider (`builtin.ar
 
 ## Security & Isolation Guarantees
 
-- **Zero Startup Overhead**: Only `manifest.json` metadata is read on startup; L1 Workers and L2 VFS subprocesses launch lazily on first use.
+- **Zero Startup Overhead**: Only `manifest.json` metadata is read on startup; script Workers and VFS subprocesses launch lazily on first use.
 - **Three Physical Isolation Boundaries**:
-  - **L0 Commands**: Direct `Command::new(program).args(args)` (no shell interpolation), `PluginBulkhead` concurrency limits (`max_exec = 2`), `256 KB` stdout/stderr bounds, `1s–30s` timeout enforcement, and Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
-  - **L1 Workers**: Isolated Web Worker threads with `worker-src 'self' blob:`, independent `PluginBulkhead` I/O pool (`max_io = 4`), `512 KB` file read limits, offline cloud placeholder skip, DOMPurify HTML sanitization, sandboxed `<iframe sandbox="allow-scripts">`, and automatic circuit breaking.
-  - **L2 VFS Subprocesses**: Separate OS process per VFS provider assigned to a kill-on-close Windows Job Object with bounded NDJSON RPC framing.
-- **Safe Mode**: Launching with `--safe-mode` disables all L0, L1, and L2 plugins immediately.
+  - **Declarative Commands**: Direct `Command::new(program).args(args)` (no shell interpolation), `PluginBulkhead` concurrency limits (`max_exec = 2`), `256 KB` stdout/stderr bounds, `1s–30s` timeout enforcement, and Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+  - **Script Workers**: Isolated Web Worker threads with `worker-src 'self' blob:`, independent `PluginBulkhead` I/O pool (`max_io = 4`), `512 KB` file read limits, offline cloud placeholder skip, allowlist HTML sanitization (`sanitizeHtml`), sandboxed `<iframe sandbox="allow-scripts">`, and automatic circuit breaking.
+  - **Native VFS Subprocesses**: Separate OS process per VFS provider assigned to a kill-on-close Windows Job Object with bounded NDJSON RPC framing.
+- **Safe Mode**: Launching with `--safe-mode` disables all declarative, script, and native VFS plugins immediately.

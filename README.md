@@ -29,7 +29,7 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 **SwiftPane** is built to eliminate UI stutters, third-party shell extension crashes, and missing Win32 metadata (such as `Date Created`) while preserving deep Windows integration and full CJK/Chinese rendering.
 
 - **Native Win32 Performance**: Reads directory metadata, thumbnails, clipboard objects, and file operations directly through Windows APIs under a compact Tauri 2 shell.
-- **Modular Multi-Pane Workspace**: Fast single/dual-pane and multi-tab workflow today, designed around composable layout primitives built to support additional workspace layouts.
+- **Flexible Multi-Pane Workspace**: Single, Left/Right, Top/Bottom, and 2×2 Grid layouts with multi-tab browsing, magnetic split snapping, and persisted workspace state.
 - **Safe & Crash-Isolated**: Keeps third-party Shell `IContextMenu` handlers opt-in (`Shift + Right-click`), sanitizes Markdown previews, and enforces RAII ownership across Win32/COM handles.
 
 ---
@@ -41,6 +41,7 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 - **Non-Blocking Sidebar**: **Home**, **Pinned**, **Recycle Bin** (native `$Recycle.Bin` restore/empty), **Drives** (timeout-guarded for sleeping HDDs), **Network**, **WSL**, and **Recent**.
 - **Native Windows Interop**: `IFileOperation` transfers, `CF_HDROP` clipboard sync, OLE/internal drag-and-drop, terminal launcher (`pwsh` / PowerShell / CMD / WSL), tray mode, and global toggle hotkey.
 - **Quick Preview (`Space`)**: Instant centered preview for images, JSON, sanitized Markdown, code, and text (`UTF-8` / `UTF-16` / `GB18030`).
+- **Multi-Language & In-App Updates**: Built-in English, Simplified Chinese, Traditional Chinese, and Japanese UI (auto-detected on first launch), Chinese Pinyin live filtering, and one-click SHA-256 verified self-updates.
 - **Built-in Archive Browsing & Extensible Plugins**: Browse `.zip` archives directly as folders, and extend SwiftPane with **declarative packs** (custom menu & toolbar actions, themes, community language packs), **sandboxed Web Worker scripts** (custom Quick Previewers, file list columns, search providers), and **isolated subprocess VFS providers** for custom filesystems, all with `.zip` installation and `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
 
 ---
