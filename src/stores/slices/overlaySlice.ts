@@ -30,6 +30,7 @@ export type OverlaySlice = Pick<
   | "lastFsChangedPath"
   | "pluginsOverview"
   | "activeIconPack"
+  | "activePluginThemeKey"
   | "communityLocales"
   | "setPreviewTarget"
   | "setContextMenu"
