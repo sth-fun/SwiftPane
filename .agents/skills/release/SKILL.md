@@ -77,6 +77,8 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D w
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
+**Do not run local Release builds or replace local binaries during a release**: Release executables are built and published exclusively by GitHub Actions (`.github/workflows/release.yml`). Skip `npm run tauri build` and any local binary copy/replacement steps during `/release`.
+
 ### 5. Commit Prep Changes, Verify Version & Build Number, Tag, and Push
 Commit any version bump or `CHANGELOG.md` updates (if `git status --short` is non-empty):
 
