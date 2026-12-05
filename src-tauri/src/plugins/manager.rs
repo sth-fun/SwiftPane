@@ -122,6 +122,28 @@ impl Drop for PluginManager {
     }
 }
 
+fn resolve_confined_plugin_path(plugin_root: &Path, rel: &str) -> Result<PathBuf, String> {
+    validate_relative_plugin_path(rel)?;
+    let canon_root = plugin_root.canonicalize().map_err(|e| {
+        format!(
+            "Failed resolving plugin root '{}': {}",
+            plugin_root.display(),
+            e
+        )
+    })?;
+    let joined = plugin_root.join(rel);
+    let canon_target = joined
+        .canonicalize()
+        .map_err(|e| format!("Failed resolving plugin path '{}': {}", rel, e))?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err(format!(
+            "Plugin path '{}' escapes plugin root directory",
+            rel
+        ));
+    }
+    Ok(canon_target)
+}
+
 fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("Cannot open '{}': {}", path.display(), e))?;
     let mut buf = Vec::new();
@@ -423,16 +445,18 @@ impl PluginManager {
             let Some(rel_exe) = loaded.manifest.executable.as_deref() else {
                 continue;
             };
-            let exe_path = loaded.root.join(rel_exe);
-            if !exe_path.is_file() {
-                record.enabled = false;
-                record.status = PluginRuntimeStatus::Error;
-                record.error = Some(format!(
-                    "VFS executable '{}' not found in plugin folder",
-                    rel_exe
-                ));
-                continue;
-            }
+            let exe_path = match resolve_confined_plugin_path(&loaded.root, rel_exe) {
+                Ok(p) if p.is_file() => p,
+                _ => {
+                    record.enabled = false;
+                    record.status = PluginRuntimeStatus::Error;
+                    record.error = Some(format!(
+                        "VFS executable '{}' not found in plugin folder",
+                        rel_exe
+                    ));
+                    continue;
+                }
+            };
 
             let mut merged_caps = ProviderCapabilities::default();
             let mut schemes = Vec::with_capacity(loaded.manifest.contributes.vfs.len());
@@ -569,8 +593,7 @@ impl PluginManager {
                 .ok_or_else(|| {
                     format!("Theme '{}' not found in plugin '{}'", theme_id, plugin_id)
                 })?;
-            validate_relative_plugin_path(&theme.css_file)?;
-            loaded.root.join(&theme.css_file)
+            resolve_confined_plugin_path(&loaded.root, &theme.css_file)?
         };
 
         let raw_css = read_bounded_utf8(&css_path, MAX_THEME_CSS_BYTES)?;
@@ -710,8 +733,7 @@ impl PluginManager {
                 .main
                 .as_deref()
                 .ok_or_else(|| format!("Plugin '{}' has no 'main' script", plugin_id))?;
-            validate_relative_plugin_path(rel_main)?;
-            loaded.root.join(rel_main)
+            resolve_confined_plugin_path(&loaded.root, rel_main)?
         };
 
         read_bounded_utf8(&script_path, MAX_SCRIPT_BYTES)
@@ -1144,8 +1166,15 @@ impl PluginManager {
             )
         };
 
-        let map_path = plugin_root.join(&map_rel);
-        let map_dir = map_path.parent().unwrap_or(&plugin_root);
+        let map_path = resolve_confined_plugin_path(&plugin_root, &map_rel)?;
+        let canon_root = plugin_root.canonicalize().map_err(|e| {
+            format!(
+                "Failed resolving plugin root '{}': {}",
+                plugin_root.display(),
+                e
+            )
+        })?;
+        let map_dir = map_path.parent().unwrap_or(&canon_root);
         let raw_map = read_bounded_utf8(&map_path, MAX_MANIFEST_BYTES)?;
         let map: IconPackMapFile = serde_json::from_str(&raw_map)
             .map_err(|e| format!("Invalid icon pack map '{}': {}", map_rel, e))?;
@@ -1153,11 +1182,18 @@ impl PluginManager {
         let mut svg_cache: HashMap<PathBuf, String> = HashMap::new();
         let mut resolve_svg = |rel: &str| -> Result<String, String> {
             validate_relative_plugin_path(rel)?;
-            let candidate_from_root = plugin_root.join(rel);
-            let full_path = if candidate_from_root.is_file() {
-                candidate_from_root
-            } else {
-                map_dir.join(rel)
+            let full_path = match plugin_root.join(rel).canonicalize() {
+                Ok(p) if p.is_file() && p.starts_with(&canon_root) => p,
+                _ => {
+                    let from_map = map_dir
+                        .join(rel)
+                        .canonicalize()
+                        .map_err(|e| format!("Failed resolving icon path '{}': {}", rel, e))?;
+                    if !from_map.starts_with(&canon_root) {
+                        return Err(format!("Icon path '{}' escapes plugin root directory", rel));
+                    }
+                    from_map
+                }
             };
             if let Some(cached) = svg_cache.get(&full_path) {
                 return Ok(cached.clone());
@@ -1239,8 +1275,7 @@ impl PluginManager {
                 .iter()
                 .find(|l| l.code.eq_ignore_ascii_case(code.trim()))
                 .ok_or_else(|| format!("Locale '{}' not found in plugin '{}'", code, plugin_id))?;
-            validate_relative_plugin_path(&loc.file)?;
-            loaded.root.join(&loc.file)
+            resolve_confined_plugin_path(&loaded.root, &loc.file)?
         };
 
         let raw = read_bounded_utf8(&locale_path, MAX_LOCALE_BYTES)?;
@@ -1954,6 +1989,22 @@ mod tests {
         assert!(mgr.storage_set("com.example.adv", "huge", huge).is_err());
 
         drop(mgr);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_confined_plugin_path_accepts_inside_and_rejects_traversal() {
+        let root = make_temp_roots("confinement");
+        let sub = root.join("assets");
+        fs::create_dir_all(&sub).unwrap();
+        let ok_file = sub.join("theme.css");
+        fs::write(&ok_file, ":root {}").unwrap();
+
+        let resolved = super::resolve_confined_plugin_path(&root, "assets/theme.css").unwrap();
+        assert_eq!(resolved, ok_file.canonicalize().unwrap());
+        assert!(super::resolve_confined_plugin_path(&root, "../outside.css").is_err());
+        assert!(super::resolve_confined_plugin_path(&root, "assets/missing.css").is_err());
+
         let _ = fs::remove_dir_all(&root);
     }
 }
