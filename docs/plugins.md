@@ -402,19 +402,19 @@ L2 VFS plugins register custom URI schemes (such as `archive://`, `sftp://`, or 
 
 ```json
 {
-  "id": "com.example.archive-vfs",
-  "name": "Archive VFS",
+  "id": "com.example.sftp-vfs",
+  "name": "SFTP VFS",
   "version": "1.0.0",
   "apiVersion": 1,
   "kind": "native-vfs",
-  "executable": "bin/archive-vfs.exe",
+  "executable": "bin/sftp-vfs.exe",
   "maintainer": "Example Org",
   "permissions": ["vfs:provider"],
   "contributes": {
     "vfs": [
       {
-        "scheme": "archive",
-        "label": "Archive Explorer",
+        "scheme": "sftp",
+        "label": "SFTP Remote Explorer",
         "capabilities": {
           "list": true,
           "readFile": true,
@@ -431,7 +431,7 @@ L2 VFS plugins register custom URI schemes (such as `archive://`, `sftp://`, or 
 ### Subprocess & JSON-RPC 2.0 Contract
 
 - **Lazy Spawn & Environment**: Spawned with `CREATE_NO_WINDOW` inside a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object upon the first request; SwiftPane passes `SWIFTPANE_PLUGIN_ID` and `SWIFTPANE_PLUGIN_SETTINGS` (JSON string of effective settings).
-- **Reserved Schemes**: Schemes `swiftpane`, `file`, `swifticon`, `swiftthumb`, `swiftfile`, `http`, `https` are reserved and rejected.
+- **Reserved Schemes**: Schemes `swiftpane`, `file`, `archive`, `swifticon`, `swiftthumb`, `swiftfile`, `http`, `https` are reserved and rejected.
 - **Methods** *(each call has a 10 s response timeout; stdout lines capped at 4 MB)*:
   - `vfs/listDir` (`{ path, showHidden, dirsOnly }`) → `{ path, entries: FileEntry[], totalCount, totalSize }`
   - `vfs/readPreview` (`{ path }`) → `PreviewData` (`{ kind: "text" | "image" | "binary", ... }`)
