@@ -37,6 +37,7 @@ export const GeneralSettingsTab: React.FC = () => {
   const setMinimizeToTray = useAppStore((s) => s.setMinimizeToTray);
   const globalShortcut = useAppStore((s) => s.globalShortcut);
   const setGlobalShortcut = useAppStore((s) => s.setGlobalShortcut);
+  const communityLocales = useAppStore((s) => s.communityLocales);
   const showToast = useAppStore((s) => s.showToast);
 
   const [hotkeyDraft, setHotkeyDraft] = useState(globalShortcut);
@@ -145,6 +146,19 @@ export const GeneralSettingsTab: React.FC = () => {
             <option value="zh-CN">{t.settings.languageZhCn}</option>
             <option value="zh-TW">{t.settings.languageZhTw}</option>
             <option value="ja">{t.settings.languageJa}</option>
+            {communityLocales
+              .filter(
+                (loc) =>
+                  loc.code !== "en" &&
+                  loc.code !== "zh-CN" &&
+                  loc.code !== "zh-TW" &&
+                  loc.code !== "ja"
+              )
+              .map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.label} ({loc.code})
+                </option>
+              ))}
           </select>
         </div>
 

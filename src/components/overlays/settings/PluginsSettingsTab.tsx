@@ -7,6 +7,7 @@ import React, {
 import {
   AlertTriangle,
   FolderOpen,
+  Image as ImageIcon,
   Palette,
   Puzzle,
   RefreshCw,
@@ -66,6 +67,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const savePluginSettings = useAppStore((s) => s.savePluginSettings);
   const installPluginZip = useAppStore((s) => s.installPluginZip);
   const uninstallPlugin = useAppStore((s) => s.uninstallPlugin);
+  const activeIconPackKey = useAppStore((s) => s.activeIconPackKey);
+  const applyIconPack = useAppStore((s) => s.applyIconPack);
   const activePane = useAppStore((s) => s.activePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const showToast = useAppStore((s) => s.showToast);
@@ -344,6 +347,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
             const previewers = plugin.contributes.previewers ?? [];
             const columns = plugin.contributes.columns ?? [];
             const vfsEntries = plugin.contributes.vfs ?? [];
+            const iconPacks = plugin.contributes.iconPacks ?? [];
+            const locales = plugin.contributes.locales ?? [];
             const workerStats =
               plugin.kind === "script" ? workerStatsMap[plugin.id] : undefined;
             const effectiveStatus: PluginRuntimeStatus =
@@ -500,6 +505,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                 {(previewers.length > 0 ||
                   columns.length > 0 ||
                   vfsEntries.length > 0 ||
+                  locales.length > 0 ||
                   (workerStats &&
                     (workerStats.lastDurationMs !== null ||
                       workerStats.errorCount > 0))) && (
@@ -525,6 +531,13 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         })}
                       </span>
                     )}
+                    {locales.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono">
+                        {formatMessage(t.plugins.localesLabel, {
+                          locales: locales.map((l) => l.code).join(", "),
+                        })}
+                      </span>
+                    )}
                     {workerStats?.lastDurationMs !== null &&
                       workerStats?.lastDurationMs !== undefined && (
                         <span className="tabular-nums">
@@ -546,7 +559,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
 
                 {plugin.enabled &&
                   plugin.status !== "error" &&
-                  plugin.contributes.themes.length > 0 && (
+                  (plugin.contributes.themes.length > 0 || iconPacks.length > 0) && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {plugin.contributes.themes.map((theme) => {
                         const key = `${plugin.id}:${theme.id}`;
@@ -570,6 +583,33 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                                   })
                                 : formatMessage(t.plugins.applyTheme, {
                                     label: theme.label,
+                                  })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {iconPacks.map((pack) => {
+                        const key = `${plugin.id}:${pack.id}`;
+                        const active = activeIconPackKey === key;
+                        return (
+                          <button
+                            key={pack.id}
+                            type="button"
+                            onClick={() => void applyIconPack(active ? null : key)}
+                            className={`h-6 px-2 rounded text-[11px] border flex items-center gap-1 transition-colors ${
+                              active
+                                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <ImageIcon className="w-3 h-3" />
+                            <span>
+                              {active
+                                ? formatMessage(t.plugins.clearIconPack, {
+                                    label: pack.label,
+                                  })
+                                : formatMessage(t.plugins.applyIconPack, {
+                                    label: pack.label,
                                   })}
                             </span>
                           </button>

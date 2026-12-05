@@ -6,6 +6,7 @@ import {
   getMatchingPluginPreviewer,
   groupContextMenuActions,
   matchesPluginWhen,
+  resolvePluginIconUrl,
 } from "./registry";
 import type { PluginsOverview } from "./types";
 import type { FileEntry } from "../types";
@@ -312,5 +313,32 @@ describe("plugin registry matching", () => {
       cwd: "D:\\Work",
     });
     expect(tbActions.map((a) => a.action.id)).toEqual(["tb-action"]);
+  });
+
+  it("resolves plugin icon pack URLs by folder name, extension, and defaults", () => {
+    const pack = {
+      id: "vivid",
+      label: "Vivid",
+      extensions: { rs: "data:image/svg+xml;charset=utf-8,rust" },
+      folders: { src: "data:image/svg+xml;charset=utf-8,folder-src" },
+      defaultFile: "data:image/svg+xml;charset=utf-8,file",
+      defaultFolder: "data:image/svg+xml;charset=utf-8,folder",
+    };
+
+    expect(
+      resolvePluginIconUrl(pack, { name: "src", isDir: true, extension: "" })
+    ).toBe("data:image/svg+xml;charset=utf-8,folder-src");
+    expect(
+      resolvePluginIconUrl(pack, { name: "docs", isDir: true, extension: "" })
+    ).toBe("data:image/svg+xml;charset=utf-8,folder");
+    expect(
+      resolvePluginIconUrl(pack, { name: "main.rs", isDir: false, extension: "RS" })
+    ).toBe("data:image/svg+xml;charset=utf-8,rust");
+    expect(
+      resolvePluginIconUrl(pack, { name: "README.txt", isDir: false, extension: "txt" })
+    ).toBe("data:image/svg+xml;charset=utf-8,file");
+    expect(
+      resolvePluginIconUrl(null, { name: "main.rs", isDir: false, extension: "rs" })
+    ).toBeNull();
   });
 });

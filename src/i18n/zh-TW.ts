@@ -534,5 +534,8 @@ export const zhTW: Translations = {
     uninstallConfirm: "確定要解除安裝 {name} 嗎？",
     uninstallRemoveData: "同時刪除已儲存的外掛設定",
     uninstallSuccess: "已解除安裝外掛程式",
+    applyIconPack: "套用圖示：{label}",
+    clearIconPack: "取消圖示：{label}",
+    localesLabel: "語言：{locales}",
   },
 };

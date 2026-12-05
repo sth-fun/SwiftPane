@@ -534,5 +534,8 @@ export const zhCN: Translations = {
     uninstallConfirm: "确认卸载 {name}？",
     uninstallRemoveData: "同时删除已保存的插件配置",
     uninstallSuccess: "插件已卸载",
+    applyIconPack: "应用图标：{label}",
+    clearIconPack: "取消图标：{label}",
+    localesLabel: "语言：{locales}",
   },
 };

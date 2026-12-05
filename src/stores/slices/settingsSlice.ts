@@ -1,4 +1,4 @@
-import { detectSystemLocale } from "../../i18n";
+import { detectSystemLocale, hasCommunityLocale } from "../../i18n";
 import {
   COLUMN_MAP,
   DEFAULT_COLUMN_WIDTHS,
@@ -42,6 +42,8 @@ export type SettingsSlice = Pick<
   | "columnWidths"
   | "hiddenPluginColumns"
   | "pluginColumnWidths"
+  | "activeIconPackKey"
+  | "communityLocaleKey"
   | "dateFormat"
   | "sizeFormat"
   | "rememberFolderSort"
@@ -81,6 +83,7 @@ export type SettingsSlice = Pick<
   | "resetColumns"
   | "togglePluginColumn"
   | "setPluginColumnWidth"
+  | "setActiveIconPackKey"
   | "setDateFormat"
   | "setSizeFormat"
   | "setRememberFolderSort"
@@ -112,6 +115,8 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
   hiddenPluginColumns: [],
   pluginColumnWidths: {},
+  activeIconPackKey: null,
+  communityLocaleKey: null,
   dateFormat: "standard",
   sizeFormat: "auto",
   rememberFolderSort: true,
@@ -125,7 +130,11 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
-  setLocale: (locale) => set({ locale }),
+  setLocale: (locale) =>
+    set({
+      locale,
+      communityLocaleKey: hasCommunityLocale(locale) ? locale : null,
+    }),
   setPaneLayout: (paneLayout) => {
     const prevLayout = get().paneLayout;
     if (prevLayout === paneLayout) return;
@@ -276,6 +285,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
         },
       };
     }),
+  setActiveIconPackKey: (activeIconPackKey) => set({ activeIconPackKey }),
   setDateFormat: (dateFormat) => set({ dateFormat }),
   setSizeFormat: (sizeFormat) => set({ sizeFormat }),
   setRememberFolderSort: (enabled) =>

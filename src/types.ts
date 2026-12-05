@@ -13,7 +13,8 @@ export type PaneLayout =
 export type ThemeMode = "system" | "light" | "dark";
 export type DensityMode = "comfortable" | "compact";
 export type ViewMode = "details" | "grid-medium" | "grid-large";
-export type LocaleCode = "en" | "zh-CN" | "zh-TW" | "ja";
+export type BuiltinLocaleCode = "en" | "zh-CN" | "zh-TW" | "ja";
+export type LocaleCode = BuiltinLocaleCode | (string & {});
 export type ColumnKey =
   | "name"
   | "created"

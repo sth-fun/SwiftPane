@@ -533,6 +533,9 @@ export const en = {
     uninstallConfirm: "Uninstall {name}?",
     uninstallRemoveData: "Also delete saved settings",
     uninstallSuccess: "Plugin uninstalled",
+    applyIconPack: "Apply Icons: {label}",
+    clearIconPack: "Clear Icons: {label}",
+    localesLabel: "Locales: {locales}",
   },
 } as const;
 

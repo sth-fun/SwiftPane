@@ -1,4 +1,9 @@
-import type { PluginSettingValue, PluginsOverview } from "../plugins/types";
+import type {
+  CommunityLocaleInfo,
+  PluginSettingValue,
+  PluginsOverview,
+  ResolvedIconPackData,
+} from "../plugins/types";
 import type { StateCreator } from "zustand";
 import type {
   ClosedTabRecord,
@@ -72,6 +77,8 @@ export interface AppState {
   columnWidths: Record<ColumnKey, number>;
   hiddenPluginColumns: string[];
   pluginColumnWidths: Record<string, number>;
+  activeIconPackKey: string | null;
+  communityLocaleKey: string | null;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
   rememberFolderSort: boolean;
@@ -113,6 +120,8 @@ export interface AppState {
   updateProgress: UpdateProgress | null;
   updateError: string | null;
   pluginsOverview: PluginsOverview | null;
+  activeIconPack: ResolvedIconPackData | null;
+  communityLocales: CommunityLocaleInfo[];
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
@@ -144,6 +153,7 @@ export interface AppState {
   resetColumns: () => void;
   togglePluginColumn: (fullKey: string) => void;
   setPluginColumnWidth: (fullKey: string, width: number) => void;
+  setActiveIconPackKey: (key: string | null) => void;
   setDateFormat: (mode: DateFormatMode) => void;
   setSizeFormat: (mode: SizeFormatMode) => void;
   setRememberFolderSort: (enabled: boolean) => void;
@@ -211,6 +221,7 @@ export interface AppState {
   ) => Promise<boolean>;
   installPluginZip: (bytes: number[]) => Promise<boolean>;
   uninstallPlugin: (pluginId: string, removeData: boolean) => Promise<boolean>;
+  applyIconPack: (key: string | null) => Promise<void>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

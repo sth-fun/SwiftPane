@@ -16,6 +16,7 @@ interface FileListTileProps {
   isDropTarget: boolean;
   isRenaming: boolean;
   knownFolderId?: string;
+  customIconUrl?: string;
   refreshEpoch?: number;
   renameDraft: string;
   renameInputRef: React.RefObject<HTMLInputElement | null>;
@@ -64,6 +65,7 @@ export const FileListTile = React.memo<FileListTileProps>(
     isDropTarget,
     isRenaming,
     knownFolderId,
+    customIconUrl,
     refreshEpoch = 0,
     renameDraft,
     renameInputRef,
@@ -143,6 +145,17 @@ export const FileListTile = React.memo<FileListTileProps>(
         >
           {knownFolderId ? (
             <KnownFolderFluentIcon id={knownFolderId} className={folderIconClass} />
+          ) : customIconUrl && (entry.isDir || thumbFailed) ? (
+            <img
+              src={customIconUrl}
+              alt=""
+              draggable={false}
+              className={
+                viewMode === "grid-large"
+                  ? "w-16 h-16 object-contain pointer-events-none"
+                  : "w-11 h-11 object-contain pointer-events-none"
+              }
+            />
           ) : isUncFolder ? (
             <FolderFluentIcon className={folderIconClass} />
           ) : !thumbFailed ? (

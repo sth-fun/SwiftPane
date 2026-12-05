@@ -13,7 +13,11 @@ import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath } from "../../lib/format";
 import { openNativeMenuFromEvent } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
-import { getActivePluginColumns, makePluginColumnKey } from "../../plugins/registry";
+import {
+  getActivePluginColumns,
+  makePluginColumnKey,
+  resolvePluginIconUrl,
+} from "../../plugins/registry";
 import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId } from "../../types";
@@ -115,6 +119,7 @@ export const FileList: React.FC<FileListProps> = ({
   const refreshPane = useAppStore((s) => s.refreshPane);
   const showToast = useAppStore((s) => s.showToast);
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
+  const activeIconPack = useAppStore((s) => s.activeIconPack);
 
   const workerStats = useSyncExternalStore(
     (cb) => pluginWorkerHost.subscribe(cb),
@@ -812,6 +817,9 @@ export const FileList: React.FC<FileListProps> = ({
                               )}
                               isRenaming={isRenaming}
                               knownFolderId={knownFolderId}
+                              customIconUrl={
+                                resolvePluginIconUrl(activeIconPack, entry) ?? undefined
+                              }
                               refreshEpoch={refreshEpoch}
                               renameDraft={isRenaming ? renameDraft : ""}
                               renameInputRef={renameInputRef}
@@ -866,6 +874,9 @@ export const FileList: React.FC<FileListProps> = ({
                         )}
                         isRenaming={isRenaming}
                         knownFolderId={knownFolderId}
+                        customIconUrl={
+                          resolvePluginIconUrl(activeIconPack, entry) ?? undefined
+                        }
                         refreshEpoch={refreshEpoch}
                         renameDraft={isRenaming ? renameDraft : ""}
                         renameInputRef={renameInputRef}

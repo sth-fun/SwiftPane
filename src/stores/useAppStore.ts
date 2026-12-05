@@ -13,7 +13,7 @@ import {
   isMultiPaneLayout,
 } from "../lib/paneLayout";
 import { TOOLBAR_ACTION_MAP } from "../lib/toolbarActions";
-import { SUPPORTED_LOCALES } from "../i18n";
+import { hasCommunityLocale, isValidLocaleCode, SUPPORTED_LOCALES } from "../i18n";
 import { createOverlaySlice } from "./slices/overlaySlice";
 import { createPaneSlice } from "./slices/paneSlice";
 import { createSettingsSlice } from "./slices/settingsSlice";
@@ -219,7 +219,14 @@ export function mergePersistedState(
     ...currentState,
     theme: pickEnum(persisted.theme, THEME_MODES, currentState.theme),
     density: pickEnum(persisted.density, DENSITY_MODES, currentState.density),
-    locale: pickEnum(persisted.locale, SUPPORTED_LOCALES, currentState.locale),
+    locale:
+      typeof persisted.locale === "string" &&
+      (SUPPORTED_LOCALES.includes(
+        persisted.locale as (typeof SUPPORTED_LOCALES)[number]
+      ) ||
+        hasCommunityLocale(persisted.locale))
+        ? persisted.locale
+        : currentState.locale,
     paneLayout,
     isDualPane,
     activePane,
@@ -290,6 +297,16 @@ export function mergePersistedState(
               .map(([k, v]) => [k, Math.max(60, Math.min(600, Math.round(v as number)))])
           )
         : currentState.pluginColumnWidths,
+    activeIconPackKey:
+      typeof persisted.activeIconPackKey === "string" &&
+      persisted.activeIconPackKey.includes(":")
+        ? persisted.activeIconPackKey
+        : null,
+    communityLocaleKey:
+      typeof persisted.communityLocaleKey === "string" &&
+      isValidLocaleCode(persisted.communityLocaleKey)
+        ? persisted.communityLocaleKey
+        : null,
     tabs,
     activeTabId,
   };
@@ -326,6 +343,8 @@ export const useAppStore = create<AppState>()(
         columnWidths: state.columnWidths,
         hiddenPluginColumns: state.hiddenPluginColumns,
         pluginColumnWidths: state.pluginColumnWidths,
+        activeIconPackKey: state.activeIconPackKey,
+        communityLocaleKey: state.communityLocaleKey,
         dateFormat: state.dateFormat,
         sizeFormat: state.sizeFormat,
         rememberFolderSort: state.rememberFolderSort,

@@ -85,6 +85,34 @@ export interface PluginVfsContribution {
   capabilities: ProviderCapabilities;
 }
 
+export interface PluginIconPackContribution {
+  id: string;
+  label: string;
+  mapFile: string;
+}
+
+export interface PluginLocaleContribution {
+  code: string;
+  label: string;
+  file: string;
+}
+
+export interface ResolvedIconPackData {
+  id: string;
+  label: string;
+  extensions: Record<string, string>;
+  folders: Record<string, string>;
+  defaultFile?: string | null;
+  defaultFolder?: string | null;
+}
+
+export interface CommunityLocaleInfo {
+  code: string;
+  label: string;
+  pluginId: string;
+  pluginName: string;
+}
+
 export interface PluginContributes {
   actions: PluginActionContribution[];
   themes: PluginThemeContribution[];
@@ -92,6 +120,8 @@ export interface PluginContributes {
   previewers?: PluginPreviewerContribution[];
   columns?: PluginColumnContribution[];
   vfs?: PluginVfsContribution[];
+  iconPacks?: PluginIconPackContribution[];
+  locales?: PluginLocaleContribution[];
 }
 
 export interface PluginRecord {

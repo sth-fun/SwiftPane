@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   SUPPORTED_LOCALES,
+  clearCommunityLocales,
   detectSystemLocale,
+  getCommunityLocales,
   getDictionary,
   getDriveDisplayName,
   getFileTypeLabel,
@@ -9,6 +11,7 @@ import {
   getPreviewEncodingLabel,
   getPreviewFileTypeLabel,
   getTerminalLabel,
+  registerCommunityLocale,
 } from "./index";
 import type { DriveInfo } from "../types";
 
@@ -182,5 +185,45 @@ describe("i18n core & translations", () => {
     expect(
       getLocalizedTabTitle({ path: "D:\\Projects", title: "Projects" }, zhCN)
     ).toBe("Projects");
+  });
+
+  it("deep-merges community locale packs with English fallback and placeholder validation", () => {
+    clearCommunityLocales();
+    const res = registerCommunityLocale(
+      "ko",
+      "한국어",
+      {
+        toolbar: {
+          back: "뒤로",
+        },
+        plugins: {
+          // Placeholder mismatch ({wrong}) must fall back cleanly to English
+          uninstallConfirm: "삭제 {wrong}?",
+        },
+      },
+      { pluginId: "com.example.ko", pluginName: "Korean Pack" }
+    );
+
+    expect(res.loadedKeys).toBe(1);
+    expect(res.rejectedKeys).toBe(1);
+    expect(getCommunityLocales()).toEqual([
+      {
+        code: "ko",
+        label: "한국어",
+        pluginId: "com.example.ko",
+        pluginName: "Korean Pack",
+      },
+    ]);
+
+    const koDict = getDictionary("ko");
+    expect(koDict.toolbar.back).toBe("뒤로");
+    // Missing and invalid keys fall back to English cleanly
+    expect(koDict.toolbar.forward).toBe(getDictionary("en").toolbar.forward);
+    expect(koDict.plugins.uninstallConfirm).toBe(
+      getDictionary("en").plugins.uninstallConfirm
+    );
+
+    clearCommunityLocales();
+    expect(getCommunityLocales()).toEqual([]);
   });
 });

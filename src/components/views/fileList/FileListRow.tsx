@@ -34,6 +34,7 @@ interface FileListRowProps {
   isDropTarget: boolean;
   isRenaming: boolean;
   knownFolderId?: string;
+  customIconUrl?: string;
   refreshEpoch?: number;
   renameDraft: string;
   renameInputRef: React.RefObject<HTMLInputElement | null>;
@@ -86,6 +87,7 @@ export const FileListRow = React.memo<FileListRowProps>(({
   isDropTarget,
   isRenaming,
   knownFolderId,
+  customIconUrl,
   refreshEpoch = 0,
   renameDraft,
   renameInputRef,
@@ -156,6 +158,13 @@ export const FileListRow = React.memo<FileListRowProps>(({
               <KnownFolderFluentIcon
                 id={knownFolderId}
                 className="w-4 h-4 shrink-0 pointer-events-none"
+              />
+            ) : customIconUrl ? (
+              <img
+                src={customIconUrl}
+                alt=""
+                draggable={false}
+                className="w-4 h-4 shrink-0 object-contain pointer-events-none"
               />
             ) : (
               <img

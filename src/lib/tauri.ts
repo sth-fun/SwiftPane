@@ -6,6 +6,7 @@ import type {
   PluginReadTextResult,
   PluginSettingValue,
   PluginsOverview,
+  ResolvedIconPackData,
 } from "../plugins/types";
 import type {
   AppInfo,
@@ -84,6 +85,10 @@ export const api = {
     invoke<PluginsOverview>("install_plugin_zip", { bytes }),
   uninstallPlugin: (pluginId: string, removeData: boolean) =>
     invoke<PluginsOverview>("uninstall_plugin", { pluginId, removeData }),
+  getPluginIconPack: (pluginId: string, packId: string) =>
+    invoke<ResolvedIconPackData>("get_plugin_icon_pack", { pluginId, packId }),
+  getPluginLocaleJson: (pluginId: string, code: string) =>
+    invoke<Record<string, unknown>>("get_plugin_locale_json", { pluginId, code }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

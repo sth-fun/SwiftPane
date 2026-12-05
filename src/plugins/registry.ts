@@ -5,6 +5,7 @@ import type {
   PluginContextMenuEntry,
   PluginWhenClause,
   PluginsOverview,
+  ResolvedIconPackData,
   ResolvedPluginAction,
   ResolvedPluginColumn,
   ResolvedPluginPreviewer,
@@ -246,4 +247,20 @@ export function applyPluginThemeCss(css: string | null): void {
   style.id = PLUGIN_THEME_STYLE_ID;
   style.textContent = css;
   document.head.appendChild(style);
+}
+
+export function resolvePluginIconUrl(
+  pack: ResolvedIconPackData | null,
+  entry: Pick<FileEntry, "name" | "isDir" | "extension">
+): string | null {
+  if (!pack) return null;
+  if (entry.isDir) {
+    const folderKey = entry.name.trim().toLowerCase();
+    return pack.folders[folderKey] ?? pack.defaultFolder ?? null;
+  }
+  const extKey = normalizeExt(entry.extension);
+  if (extKey && pack.extensions[extKey]) {
+    return pack.extensions[extKey];
+  }
+  return pack.defaultFile ?? null;
 }

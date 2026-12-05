@@ -534,5 +534,8 @@ export const ja: Translations = {
     uninstallConfirm: "{name} をアンインストールしますか？",
     uninstallRemoveData: "保存済み設定も削除する",
     uninstallSuccess: "プラグインをアンインストールしました",
+    applyIconPack: "アイコン適用: {label}",
+    clearIconPack: "アイコン解除: {label}",
+    localesLabel: "言語: {locales}",
   },
 };

@@ -2,30 +2,139 @@ import { en, type Translations } from "./en";
 import { ja } from "./ja";
 import { zhCN } from "./zh-CN";
 import { zhTW } from "./zh-TW";
+import type { CommunityLocaleInfo } from "../plugins/types";
 import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
+  type BuiltinLocaleCode,
   type DriveInfo,
   type LocaleCode,
   type TerminalProfile,
 } from "../types";
 
-export const SUPPORTED_LOCALES: readonly LocaleCode[] = [
+export const SUPPORTED_LOCALES: readonly BuiltinLocaleCode[] = [
   "en",
   "zh-CN",
   "zh-TW",
   "ja",
 ];
 
-const dictionaries: Record<LocaleCode, Translations> = {
+const dictionaries: Record<BuiltinLocaleCode, Translations> = {
   en,
   "zh-CN": zhCN,
   "zh-TW": zhTW,
   ja,
 };
 
+const communityDictionaries = new Map<string, Translations>();
+let communityLocaleList: CommunityLocaleInfo[] = [];
+
+export function isValidLocaleCode(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 24) return false;
+  return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/.test(trimmed);
+}
+
+function extractPlaceholders(template: string): string[] {
+  return Array.from(template.matchAll(/\{(\w+)\}/g), (m) => m[1]).sort();
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, idx) => v === b[idx]);
+}
+
+function mergeLocaleNode(
+  base: unknown,
+  candidate: unknown,
+  stats: { loadedKeys: number; rejectedKeys: number }
+): unknown {
+  if (typeof base === "string") {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      const baseVars = extractPlaceholders(base);
+      const candVars = extractPlaceholders(candidate);
+      if (sameStringArray(baseVars, candVars)) {
+        stats.loadedKeys += 1;
+        return candidate;
+      }
+      stats.rejectedKeys += 1;
+    } else if (candidate !== undefined) {
+      stats.rejectedKeys += 1;
+    }
+    return base;
+  }
+
+  if (Array.isArray(base)) {
+    if (!Array.isArray(candidate) || candidate.length !== base.length) {
+      if (candidate !== undefined) stats.rejectedKeys += 1;
+      return base;
+    }
+    return base.map((item, idx) => mergeLocaleNode(item, candidate[idx], stats));
+  }
+
+  if (base && typeof base === "object") {
+    const baseObj = base as Record<string, unknown>;
+    const candObj =
+      candidate && typeof candidate === "object" && !Array.isArray(candidate)
+        ? (candidate as Record<string, unknown>)
+        : {};
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(baseObj)) {
+      out[key] = mergeLocaleNode(baseObj[key], candObj[key], stats);
+    }
+    return out;
+  }
+
+  return base;
+}
+
+export function clearCommunityLocales(): void {
+  communityDictionaries.clear();
+  communityLocaleList = [];
+}
+
+export function registerCommunityLocale(
+  code: string,
+  label: string,
+  rawJson: unknown,
+  pluginMeta: { pluginId: string; pluginName: string } = {
+    pluginId: "",
+    pluginName: "",
+  }
+): { loadedKeys: number; rejectedKeys: number } {
+  const trimmedCode = code.trim();
+  const stats = { loadedKeys: 0, rejectedKeys: 0 };
+  if (!isValidLocaleCode(trimmedCode) || !label.trim()) {
+    return stats;
+  }
+  const merged = mergeLocaleNode(en, rawJson, stats) as Translations;
+  communityDictionaries.set(trimmedCode, merged);
+  const info: CommunityLocaleInfo = {
+    code: trimmedCode,
+    label: label.trim(),
+    pluginId: pluginMeta.pluginId,
+    pluginName: pluginMeta.pluginName,
+  };
+  communityLocaleList = communityLocaleList
+    .filter((item) => item.code !== trimmedCode)
+    .concat(info);
+  return stats;
+}
+
+export function getCommunityLocales(): CommunityLocaleInfo[] {
+  return [...communityLocaleList];
+}
+
+export function hasCommunityLocale(code: string): boolean {
+  return communityDictionaries.has(code);
+}
+
 export function getDictionary(locale: LocaleCode = "en"): Translations {
-  return dictionaries[locale] ?? en;
+  const community = communityDictionaries.get(locale);
+  if (community) return community;
+  if (locale in dictionaries) {
+    return dictionaries[locale as BuiltinLocaleCode];
+  }
+  return en;
 }
 
 export function detectSystemLocale(candidates?: readonly string[]): LocaleCode {
