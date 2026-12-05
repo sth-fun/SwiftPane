@@ -164,10 +164,10 @@ pub fn run_command_in_job(
         .map_err(|e| format!("Failed to start '{}': {}", trimmed_program, e))?;
 
     let proc_handle = HANDLE(child.as_raw_handle());
-    if let Err(e) = unsafe { AssignProcessToJobObject(job.0, proc_handle) } {
+    if let Err(err) = job.assign_process(proc_handle) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(format!("AssignProcessToJobObject failed: {}", e.message()));
+        return Err(err);
     }
 
     let stdout_handle = spawn_bounded_reader(child.stdout.take(), MAX_PLUGIN_OUTPUT_BYTES);
@@ -186,9 +186,7 @@ pub fn run_command_in_job(
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    unsafe {
-                        let _ = TerminateJobObject(job.0, 1);
-                    }
+                    job.terminate();
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
@@ -196,12 +194,16 @@ pub fn run_command_in_job(
                 thread::sleep(Duration::from_millis(20));
             }
             Err(e) => {
+                job.terminate();
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("Failed while waiting for command: {}", e));
             }
         }
     }
+
+    job.terminate();
+    drop(job);
 
     let stdout_bytes = stdout_handle.join().unwrap_or_default();
     let stderr_bytes = stderr_handle.join().unwrap_or_default();
