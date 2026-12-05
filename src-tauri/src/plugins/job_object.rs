@@ -17,10 +17,28 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_PLUGIN_OUTPUT_BYTES: usize = 256 * 1024;
 
-struct JobObjectGuard(HANDLE);
+pub(crate) struct JobObjectGuard(HANDLE);
+
+unsafe impl Send for JobObjectGuard {}
+unsafe impl Sync for JobObjectGuard {}
+
+impl JobObjectGuard {
+    pub(crate) fn assign_process(&self, proc_handle: HANDLE) -> Result<(), String> {
+        unsafe {
+            AssignProcessToJobObject(self.0, proc_handle)
+                .map_err(|e| format!("AssignProcessToJobObject failed: {}", e.message()))
+        }
+    }
+
+    pub(crate) fn terminate(&self) {
+        unsafe {
+            let _ = TerminateJobObject(self.0, 1);
+        }
+    }
+}
 
 impl Drop for JobObjectGuard {
     fn drop(&mut self) {
@@ -32,7 +50,7 @@ impl Drop for JobObjectGuard {
     }
 }
 
-fn create_kill_on_close_job() -> Result<JobObjectGuard, String> {
+pub(crate) fn create_kill_on_close_job() -> Result<JobObjectGuard, String> {
     unsafe {
         let handle = CreateJobObjectW(None, PCWSTR::null())
             .map_err(|e| format!("CreateJobObjectW failed: {}", e.message()))?;

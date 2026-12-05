@@ -1,3 +1,5 @@
+use crate::models::ProviderCapabilities;
+use crate::vfs::{is_reserved_scheme, is_valid_scheme};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -119,6 +121,45 @@ pub struct PluginSettingField {
     pub options: Vec<PluginSettingOption>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPreviewerContribution {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub priority: i32,
+}
+
+fn default_column_width() -> u32 {
+    120
+}
+
+fn default_column_align() -> String {
+    "left".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginColumnContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_column_width")]
+    pub default_width: u32,
+    #[serde(default = "default_column_align")]
+    pub align: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginVfsContribution {
+    pub scheme: String,
+    pub label: String,
+    #[serde(default)]
+    pub capabilities: ProviderCapabilities,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContributes {
@@ -128,6 +169,12 @@ pub struct PluginContributes {
     pub themes: Vec<PluginThemeContribution>,
     #[serde(default)]
     pub settings: Vec<PluginSettingField>,
+    #[serde(default)]
+    pub previewers: Vec<PluginPreviewerContribution>,
+    #[serde(default)]
+    pub columns: Vec<PluginColumnContribution>,
+    #[serde(default)]
+    pub vfs: Vec<PluginVfsContribution>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -199,6 +246,25 @@ pub struct PluginExecResult {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginFileStat {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
+    pub modified_ms: i64,
+    pub created_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginReadTextResult {
+    pub content: String,
+    pub truncated: bool,
+    pub size: u64,
 }
 
 pub fn validate_plugin_id(id: &str) -> Result<(), String> {
@@ -279,6 +345,24 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
     if let Some(exe) = &manifest.executable {
         validate_relative_plugin_path(exe)?;
     }
+    if manifest.kind == PluginKind::Script
+        && manifest.main.as_deref().unwrap_or("").trim().is_empty()
+    {
+        return Err("Script plugin must declare a relative 'main' entry script path".to_string());
+    }
+    if manifest.kind == PluginKind::NativeVfs
+        && manifest
+            .executable
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+    {
+        return Err(
+            "Native VFS plugin must declare a relative 'executable' binary path".to_string(),
+        );
+    }
+
     for theme in &manifest.contributes.themes {
         if theme.id.trim().is_empty() || theme.label.trim().is_empty() {
             return Err("Theme contribution id and label cannot be empty".to_string());
@@ -309,6 +393,102 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
                     action.id
                 ));
             }
+        }
+    }
+
+    let has_preview_perm = manifest.permissions.iter().any(|p| p == "ui:preview");
+    let mut previewer_ids = HashSet::new();
+    for previewer in &manifest.contributes.previewers {
+        if manifest.kind != PluginKind::Script {
+            return Err(format!(
+                "Previewer '{}' requires plugin kind 'script'",
+                previewer.id
+            ));
+        }
+        if previewer.id.trim().is_empty() || previewer.title.trim().is_empty() {
+            return Err("Previewer contribution id and title cannot be empty".to_string());
+        }
+        if !previewer_ids.insert(previewer.id.trim()) {
+            return Err(format!("Duplicate previewer id '{}'", previewer.id));
+        }
+        if !has_preview_perm {
+            return Err(format!(
+                "Previewer '{}' requires 'ui:preview' permission",
+                previewer.id
+            ));
+        }
+        if previewer.extensions.is_empty()
+            || previewer.extensions.iter().any(|e| e.trim().is_empty())
+        {
+            return Err(format!(
+                "Previewer '{}' must specify at least one valid file extension",
+                previewer.id
+            ));
+        }
+    }
+
+    let has_column_perm = manifest.permissions.iter().any(|p| p == "ui:column");
+    let mut column_ids = HashSet::new();
+    for col in &manifest.contributes.columns {
+        if manifest.kind != PluginKind::Script {
+            return Err(format!("Column '{}' requires plugin kind 'script'", col.id));
+        }
+        if col.id.trim().is_empty() || col.label.trim().is_empty() {
+            return Err("Column contribution id and label cannot be empty".to_string());
+        }
+        if !column_ids.insert(col.id.trim()) {
+            return Err(format!("Duplicate column id '{}'", col.id));
+        }
+        if !has_column_perm {
+            return Err(format!(
+                "Column '{}' requires 'ui:column' permission",
+                col.id
+            ));
+        }
+        if !matches!(col.align.as_str(), "left" | "right") {
+            return Err(format!(
+                "Column '{}' align must be 'left' or 'right'",
+                col.id
+            ));
+        }
+        if !(60..=400).contains(&col.default_width) {
+            return Err(format!(
+                "Column '{}' defaultWidth must be between 60 and 400",
+                col.id
+            ));
+        }
+    }
+
+    let has_vfs_perm = manifest.permissions.iter().any(|p| p == "vfs:provider");
+    let mut vfs_schemes = HashSet::new();
+    for vfs in &manifest.contributes.vfs {
+        if manifest.kind != PluginKind::NativeVfs {
+            return Err(format!(
+                "VFS provider '{}' requires plugin kind 'native-vfs'",
+                vfs.scheme
+            ));
+        }
+        let scheme = vfs.scheme.trim().to_ascii_lowercase();
+        if !is_valid_scheme(&scheme) {
+            return Err(format!("Invalid VFS URI scheme '{}'", vfs.scheme));
+        }
+        if is_reserved_scheme(&scheme) {
+            return Err(format!(
+                "VFS URI scheme '{}' is reserved by SwiftPane",
+                scheme
+            ));
+        }
+        if vfs.label.trim().is_empty() {
+            return Err(format!("VFS provider '{}' label cannot be empty", scheme));
+        }
+        if !vfs_schemes.insert(scheme.clone()) {
+            return Err(format!("Duplicate VFS URI scheme '{}'", scheme));
+        }
+        if !has_vfs_perm {
+            return Err(format!(
+                "VFS provider '{}' requires 'vfs:provider' permission",
+                scheme
+            ));
         }
     }
     let mut setting_keys = HashSet::new();
@@ -600,9 +780,11 @@ mod tests {
         expand_command_args, expand_config_placeholders, extract_safe_theme_css,
         resolve_effective_settings, validate_and_merge_settings, validate_manifest,
         validate_plugin_id, validate_relative_plugin_path, PluginActionContext,
-        PluginActionContribution, PluginCommandSpec, PluginContributes, PluginKind, PluginManifest,
-        PluginSettingField, PluginSettingOption, PluginSettingType, PLUGIN_API_VERSION,
+        PluginActionContribution, PluginColumnContribution, PluginCommandSpec, PluginContributes,
+        PluginKind, PluginManifest, PluginPreviewerContribution, PluginSettingField,
+        PluginSettingOption, PluginSettingType, PluginVfsContribution, PLUGIN_API_VERSION,
     };
+    use crate::models::ProviderCapabilities;
     use serde_json::{json, Value};
     use std::collections::HashMap;
 
@@ -636,6 +818,9 @@ mod tests {
                 }],
                 themes: Vec::new(),
                 settings: Vec::new(),
+                previewers: Vec::new(),
+                columns: Vec::new(),
+                vfs: Vec::new(),
             },
         }
     }
@@ -808,5 +993,57 @@ mod tests {
             expand_config_placeholders("--fmt=${config.format}", &merged),
             "--fmt=7z"
         );
+    }
+
+    #[test]
+    fn validates_l1_script_and_l2_vfs_contributions_and_permissions() {
+        let mut script_manifest = sample_manifest();
+        script_manifest.kind = PluginKind::Script;
+        script_manifest.main = None;
+        script_manifest.contributes.actions.clear();
+        assert!(validate_manifest(&script_manifest).is_err());
+
+        script_manifest.main = Some("index.js".to_string());
+        script_manifest.permissions = vec!["ui:preview".to_string()];
+        script_manifest.contributes.previewers = vec![PluginPreviewerContribution {
+            id: "csv-table".to_string(),
+            title: "CSV Table".to_string(),
+            extensions: vec!["csv".to_string()],
+            priority: 10,
+        }];
+        assert!(validate_manifest(&script_manifest).is_ok());
+
+        // Column without ui:column permission is rejected
+        script_manifest.contributes.columns = vec![PluginColumnContribution {
+            id: "words".to_string(),
+            label: "Words".to_string(),
+            default_width: 100,
+            align: "right".to_string(),
+        }];
+        assert!(validate_manifest(&script_manifest).is_err());
+
+        script_manifest.permissions.push("ui:column".to_string());
+        assert!(validate_manifest(&script_manifest).is_ok());
+
+        // Native VFS validation
+        let mut vfs_manifest = sample_manifest();
+        vfs_manifest.kind = PluginKind::NativeVfs;
+        vfs_manifest.executable = Some("bin/vfs-bridge.exe".to_string());
+        vfs_manifest.contributes.actions.clear();
+        vfs_manifest.permissions = vec!["vfs:provider".to_string()];
+        vfs_manifest.contributes.vfs = vec![PluginVfsContribution {
+            scheme: "sftp".to_string(),
+            label: "SFTP".to_string(),
+            capabilities: ProviderCapabilities {
+                list: true,
+                read_file: true,
+                ..Default::default()
+            },
+        }];
+        assert!(validate_manifest(&vfs_manifest).is_ok());
+
+        // Reserved scheme must fail
+        vfs_manifest.contributes.vfs[0].scheme = "file".to_string();
+        assert!(validate_manifest(&vfs_manifest).is_err());
     }
 }

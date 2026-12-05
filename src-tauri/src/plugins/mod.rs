@@ -2,9 +2,12 @@ pub mod bulkhead;
 pub mod job_object;
 pub mod manager;
 pub mod manifest;
+pub mod vfs_rpc;
 
 use crate::plugins::manager::PluginManager;
-use crate::plugins::manifest::{PluginActionContext, PluginExecResult, PluginsOverview};
+use crate::plugins::manifest::{
+    PluginActionContext, PluginExecResult, PluginFileStat, PluginReadTextResult, PluginsOverview,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -86,4 +89,57 @@ pub async fn save_plugin_settings(
     tokio::task::spawn_blocking(move || mgr.save_settings(&plugin_id, settings))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_plugin_script(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+) -> Result<String, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.get_script_source(&plugin_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_stat(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    path: String,
+) -> Result<PluginFileStat, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_stat(&plugin_id, &path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_fs_read_text(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    path: String,
+    max_bytes: Option<usize>,
+) -> Result<PluginReadTextResult, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.fs_read_text(&plugin_id, &path, max_bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_exec_command(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    timeout_ms: Option<u64>,
+) -> Result<PluginExecResult, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || {
+        mgr.exec_script_command(&plugin_id, &program, &args, cwd.as_deref(), timeout_ms)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

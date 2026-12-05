@@ -25,8 +25,6 @@ impl ProviderRegistry {
         REGISTRY.get_or_init(ProviderRegistry::new)
     }
 
-    // Reserved extension point for built-in VFS modules and future plugins
-    #[allow(dead_code)]
     pub fn register(&self, provider: Arc<dyn DirectoryProvider>) -> Result<(), String> {
         let info = provider.info();
         let id = info.id.trim();
@@ -85,8 +83,6 @@ impl ProviderRegistry {
         Ok(())
     }
 
-    // Reserved extension point for unloading VFS plugins
-    #[allow(dead_code)]
     pub fn unregister(&self, provider_id: &str) -> bool {
         let trimmed = provider_id.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(LOCAL_PROVIDER_ID) {

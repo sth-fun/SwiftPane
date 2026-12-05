@@ -155,7 +155,7 @@ pub struct AutostartState {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct ProviderCapabilities {
     pub list: bool,
     pub watch: bool,

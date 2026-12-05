@@ -1,20 +1,26 @@
 use crate::fs_scan::normalize_dir_path;
+use crate::models::ProviderCapabilities;
 use crate::plugins::bulkhead::PluginBulkhead;
 use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
     expand_command_args, expand_config_placeholders, extract_safe_theme_css,
     resolve_effective_settings, validate_and_merge_settings, validate_manifest,
     validate_relative_plugin_path, PluginActionContext, PluginCommandSpec, PluginContributes,
-    PluginExecResult, PluginKind, PluginManifest, PluginRecord, PluginRuntimeStatus, PluginSource,
-    PluginsOverview,
+    PluginExecResult, PluginFileStat, PluginKind, PluginManifest, PluginReadTextResult,
+    PluginRecord, PluginRuntimeStatus, PluginSource, PluginsOverview,
 };
+use crate::plugins::vfs_rpc::JsonRpcVfsProvider;
+use crate::vfs::registry::ProviderRegistry;
+use crate::vfs::DirectoryProvider;
+use crate::win_util::{filetime_i64_to_unix_ms, is_cloud_placeholder_attrs};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 pub const SAFE_MODE_ARG: &str = "--safe-mode";
@@ -22,7 +28,11 @@ const MAX_PLUGINS_SCANNED: usize = 128;
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+const MAX_SCRIPT_BYTES: u64 = 512 * 1024;
+const DEFAULT_PLUGIN_READ_BYTES: usize = 128 * 1024;
+const MAX_PLUGIN_READ_BYTES: usize = 512 * 1024;
 const EXEC_QUEUE_WAIT: Duration = Duration::from_secs(2);
+const IO_QUEUE_WAIT: Duration = Duration::from_secs(2);
 
 pub fn has_safe_mode_arg<I, S>(args: I) -> bool
 where
@@ -54,11 +64,23 @@ struct ManagerState {
     disabled_ids: HashSet<String>,
     records: Vec<PluginRecord>,
     manifests: HashMap<String, LoadedPlugin>,
+    registered_vfs_ids: Vec<String>,
 }
 
 pub struct PluginManager {
     state: RwLock<ManagerState>,
     bulkhead: PluginBulkhead,
+}
+
+impl Drop for PluginManager {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.state.write() {
+            let registry = ProviderRegistry::global();
+            for id in guard.registered_vfs_ids.drain(..) {
+                registry.unregister(&id);
+            }
+        }
+    }
 }
 
 fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Result<String, String> {
@@ -132,6 +154,7 @@ impl PluginManager {
                 disabled_ids,
                 records: Vec::new(),
                 manifests: HashMap::new(),
+                registered_vfs_ids: Vec::new(),
             }),
             bulkhead: PluginBulkhead::default(),
         };
@@ -319,6 +342,90 @@ impl PluginManager {
                     settings: effective_settings,
                 },
             );
+        }
+
+        Self::sync_vfs_providers_locked(guard);
+    }
+
+    fn sync_vfs_providers_locked(guard: &mut ManagerState) {
+        let registry = ProviderRegistry::global();
+        for old_id in guard.registered_vfs_ids.drain(..) {
+            registry.unregister(&old_id);
+        }
+        if guard.safe_mode {
+            return;
+        }
+
+        for record in &mut guard.records {
+            if !record.enabled
+                || record.kind != PluginKind::NativeVfs
+                || record.contributes.vfs.is_empty()
+            {
+                continue;
+            }
+            let id_key = record.id.trim().to_ascii_lowercase();
+            let Some(loaded) = guard.manifests.get(&id_key) else {
+                continue;
+            };
+            let Some(rel_exe) = loaded.manifest.executable.as_deref() else {
+                continue;
+            };
+            let exe_path = loaded.root.join(rel_exe);
+            if !exe_path.is_file() {
+                record.enabled = false;
+                record.status = PluginRuntimeStatus::Error;
+                record.error = Some(format!(
+                    "VFS executable '{}' not found in plugin folder",
+                    rel_exe
+                ));
+                continue;
+            }
+
+            let mut merged_caps = ProviderCapabilities::default();
+            let mut schemes = Vec::with_capacity(loaded.manifest.contributes.vfs.len());
+            for contrib in &loaded.manifest.contributes.vfs {
+                schemes.push(contrib.scheme.trim().to_ascii_lowercase());
+                merged_caps.list |= contrib.capabilities.list;
+                merged_caps.watch |= contrib.capabilities.watch;
+                merged_caps.read_file |= contrib.capabilities.read_file;
+                merged_caps.write |= contrib.capabilities.write;
+                merged_caps.rename |= contrib.capabilities.rename;
+                merged_caps.delete |= contrib.capabilities.delete;
+                merged_caps.trash |= contrib.capabilities.trash;
+                merged_caps.properties |= contrib.capabilities.properties;
+                merged_caps.open_terminal |= contrib.capabilities.open_terminal;
+                merged_caps.native_context_menu |= contrib.capabilities.native_context_menu;
+                merged_caps.open_external |= contrib.capabilities.open_external;
+            }
+            let display_name = loaded
+                .manifest
+                .contributes
+                .vfs
+                .first()
+                .map(|v| v.label.clone())
+                .unwrap_or_else(|| loaded.manifest.name.clone());
+            let settings_json =
+                serde_json::to_string(&loaded.settings).unwrap_or_else(|_| "{}".to_string());
+
+            let provider = Arc::new(JsonRpcVfsProvider::new(
+                loaded.manifest.id.clone(),
+                schemes,
+                display_name,
+                merged_caps,
+                exe_path,
+                loaded.root.clone(),
+                settings_json,
+            ));
+            let provider_id = provider.info().id;
+
+            if let Err(err) = registry.register(provider) {
+                record.enabled = false;
+                record.status = PluginRuntimeStatus::Error;
+                record.error = Some(err);
+            } else {
+                record.status = PluginRuntimeStatus::Active;
+                guard.registered_vfs_ids.push(provider_id);
+            }
         }
     }
 
@@ -524,6 +631,165 @@ impl PluginManager {
             command_spec.timeout_ms,
         )
     }
+
+    pub fn get_script_source(&self, plugin_id: &str) -> Result<String, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        let script_path = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+            if guard.safe_mode {
+                return Err("Plugins are disabled in Safe Mode".to_string());
+            }
+            if guard.disabled_ids.contains(&id_key) {
+                return Err(format!("Plugin '{}' is disabled", plugin_id));
+            }
+            let loaded = guard
+                .manifests
+                .get(&id_key)
+                .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+            if loaded.manifest.kind != PluginKind::Script {
+                return Err(format!("Plugin '{}' is not a script plugin", plugin_id));
+            }
+            let rel_main = loaded
+                .manifest
+                .main
+                .as_deref()
+                .ok_or_else(|| format!("Plugin '{}' has no 'main' script", plugin_id))?;
+            validate_relative_plugin_path(rel_main)?;
+            loaded.root.join(rel_main)
+        };
+
+        read_bounded_utf8(&script_path, MAX_SCRIPT_BYTES)
+    }
+
+    fn require_script_permission(
+        &self,
+        plugin_id: &str,
+        permission: &str,
+    ) -> Result<HashMap<String, Value>, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+        if guard.safe_mode {
+            return Err("Plugins are disabled in Safe Mode".to_string());
+        }
+        if guard.disabled_ids.contains(&id_key) {
+            return Err(format!("Plugin '{}' is disabled", plugin_id));
+        }
+        let loaded = guard
+            .manifests
+            .get(&id_key)
+            .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+        if loaded.manifest.kind != PluginKind::Script {
+            return Err(format!("Plugin '{}' is not a script plugin", plugin_id));
+        }
+        if !loaded.manifest.permissions.iter().any(|p| p == permission) {
+            return Err(format!(
+                "Plugin '{}' lacks '{}' permission",
+                plugin_id, permission
+            ));
+        }
+        Ok(loaded.settings.clone())
+    }
+
+    pub fn fs_stat(&self, plugin_id: &str, raw_path: &str) -> Result<PluginFileStat, String> {
+        self.require_script_permission(plugin_id, "fs:read")?;
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err("Path cannot be empty".to_string());
+        }
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+        let path = Path::new(trimmed);
+        let meta = fs::metadata(path).map_err(|e| format!("Cannot stat '{}': {}", trimmed, e))?;
+        if is_cloud_placeholder_attrs(meta.file_attributes()) {
+            return Err("Cloud placeholder files are not hydrated for plugins".to_string());
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(trimmed)
+            .to_string();
+        Ok(PluginFileStat {
+            path: trimmed.to_string(),
+            name,
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            is_dir: meta.is_dir(),
+            modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
+            created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
+        })
+    }
+
+    pub fn fs_read_text(
+        &self,
+        plugin_id: &str,
+        raw_path: &str,
+        max_bytes: Option<usize>,
+    ) -> Result<PluginReadTextResult, String> {
+        self.require_script_permission(plugin_id, "fs:read")?;
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err("Path cannot be empty".to_string());
+        }
+        let limit = max_bytes
+            .unwrap_or(DEFAULT_PLUGIN_READ_BYTES)
+            .clamp(1, MAX_PLUGIN_READ_BYTES);
+        let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
+
+        let path = Path::new(trimmed);
+        let file = File::open(path).map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
+        if meta.is_dir() {
+            return Err("Cannot read a directory as text".to_string());
+        }
+        if is_cloud_placeholder_attrs(meta.file_attributes()) {
+            return Err("Cloud placeholder files are not hydrated for plugins".to_string());
+        }
+
+        let mut buf = Vec::new();
+        file.take((limit + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Cannot read '{}': {}", trimmed, e))?;
+        let truncated = buf.len() > limit;
+        if truncated {
+            buf.truncate(limit);
+        }
+
+        Ok(PluginReadTextResult {
+            content: String::from_utf8_lossy(&buf).into_owned(),
+            truncated,
+            size: meta.len(),
+        })
+    }
+
+    pub fn exec_script_command(
+        &self,
+        plugin_id: &str,
+        program: &str,
+        args: &[String],
+        cwd: Option<&str>,
+        timeout_ms: Option<u64>,
+    ) -> Result<PluginExecResult, String> {
+        let settings = self.require_script_permission(plugin_id, "process:exec")?;
+        let resolved_program = expand_config_placeholders(program, &settings);
+        let resolved_args: Vec<String> = args
+            .iter()
+            .map(|a| expand_config_placeholders(a, &settings))
+            .collect();
+        let resolved_cwd = cwd.map(|c| expand_config_placeholders(c, &settings));
+        let _permit = self.bulkhead.acquire_exec(EXEC_QUEUE_WAIT)?;
+        run_command_in_job(
+            &resolved_program,
+            &resolved_args,
+            resolved_cwd.as_deref(),
+            timeout_ms,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -710,6 +976,99 @@ mod tests {
             Some(&serde_json::json!(r"E:\Custom\App"))
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn loads_script_plugin_reads_bounded_text_and_registers_native_vfs() {
+        let root = make_temp_roots("l1_l2");
+        let plugins_dir = root.join("plugins");
+        let state_file = root.join("plugin-state.json");
+
+        let script_dir = plugins_dir.join("com.example.script");
+        fs::create_dir_all(&script_dir).unwrap();
+        fs::write(
+            script_dir.join("manifest.json"),
+            r#"{
+              "id": "com.example.script",
+              "name": "Script Preview",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "script",
+              "main": "index.js",
+              "permissions": ["fs:read", "ui:preview"],
+              "contributes": {
+                "previewers": [{
+                  "id": "csv",
+                  "title": "CSV",
+                  "extensions": ["csv"],
+                  "priority": 5
+                }]
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(script_dir.join("index.js"), "/* plugin */").unwrap();
+
+        let sample_file = root.join("sample.csv");
+        fs::write(&sample_file, "a,b,c\n1,2,3\n").unwrap();
+
+        let vfs_dir = plugins_dir.join("com.example.archvfs");
+        fs::create_dir_all(&vfs_dir).unwrap();
+        fs::write(
+            vfs_dir.join("manifest.json"),
+            r#"{
+              "id": "com.example.archvfs",
+              "name": "Archive VFS",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "native-vfs",
+              "executable": "bridge.cmd",
+              "permissions": ["vfs:provider"],
+              "contributes": {
+                "vfs": [{
+                  "scheme": "archtest",
+                  "label": "Archive Test",
+                  "capabilities": { "list": true }
+                }]
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(vfs_dir.join("bridge.cmd"), "@echo off\r\n").unwrap();
+
+        let mgr = PluginManager::with_roots(plugins_dir.clone(), state_file.clone(), false);
+        assert_eq!(
+            mgr.get_script_source("com.example.script").unwrap(),
+            "/* plugin */"
+        );
+
+        let stat = mgr
+            .fs_stat("com.example.script", sample_file.to_str().unwrap())
+            .unwrap();
+        assert_eq!(stat.name, "sample.csv");
+        assert!(!stat.is_dir);
+
+        let truncated = mgr
+            .fs_read_text("com.example.script", sample_file.to_str().unwrap(), Some(5))
+            .unwrap();
+        assert_eq!(truncated.content, "a,b,c");
+        assert!(truncated.truncated);
+
+        // VFS scheme should be registered in global ProviderRegistry
+        let providers = crate::vfs::registry::ProviderRegistry::global().list_providers();
+        assert!(providers
+            .iter()
+            .any(|p| p.schemes.iter().any(|s| s == "archtest")));
+
+        // Disabling unregisters the VFS provider
+        mgr.set_enabled("com.example.archvfs", false).unwrap();
+        let providers_after = crate::vfs::registry::ProviderRegistry::global().list_providers();
+        assert!(!providers_after
+            .iter()
+            .any(|p| p.schemes.iter().any(|s| s == "archtest")));
+
+        drop(mgr);
         let _ = fs::remove_dir_all(&root);
     }
 }

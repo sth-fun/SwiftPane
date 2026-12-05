@@ -3,7 +3,6 @@ pub mod registry;
 
 use crate::models::{DirectoryListing, PreviewData, ProviderInfo};
 
-#[allow(dead_code)]
 pub const RESERVED_SCHEMES: &[&str] = &[
     "swiftpane",
     "file",
@@ -46,7 +45,6 @@ pub fn is_valid_scheme(scheme: &str) -> bool {
     chars.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
 }
 
-#[allow(dead_code)]
 pub fn is_reserved_scheme(scheme: &str) -> bool {
     let lower = scheme.trim().to_ascii_lowercase();
     RESERVED_SCHEMES.contains(&lower.as_str())
