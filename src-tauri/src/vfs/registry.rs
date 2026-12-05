@@ -4,8 +4,8 @@ use crate::vfs::local::{LocalFsProvider, LOCAL_PROVIDER_ID};
 use crate::vfs::{is_reserved_scheme, is_valid_scheme, parse_uri_scheme, DirectoryProvider};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type ResolvedSourceList = Vec<(String, Arc<dyn DirectoryProvider>)>;
 
@@ -269,7 +269,8 @@ impl ProviderRegistry {
             }
         }
         for (_, (provider, paths)) in by_provider {
-            provider.delete_items(&paths, true)?;
+            let permanent = provider.info().capabilities.delete;
+            provider.delete_items(&paths, permanent)?;
         }
         Ok(())
     }
@@ -330,17 +331,15 @@ struct TempStagingDir {
 
 impl TempStagingDir {
     fn new(label: &str) -> Result<Self, String> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
+        static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "swiftpane-vfs-{}-{}-{}",
             label,
             std::process::id(),
-            nanos
+            seq
         ));
-        std::fs::create_dir_all(&path)
+        std::fs::create_dir(&path)
             .map_err(|e| format!("Failed creating staging directory: {}", e))?;
         Ok(Self { path })
     }
