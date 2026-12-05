@@ -178,6 +178,7 @@ export const en = {
   },
   contextMenu: {
     open: "Open",
+    browseArchive: "Browse Archive",
     openWith: "Open With...",
     openOtherPane: "Open in Other Pane",
     openNewTab: "Open in New Tab",

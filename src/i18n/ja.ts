@@ -180,6 +180,7 @@ export const ja: Translations = {
   },
   contextMenu: {
     open: "開く",
+    browseArchive: "アーカイブを閲覧",
     openWith: "プログラムから開く...",
     openOtherPane: "別のペインで開く",
     openNewTab: "新しいタブで開く",

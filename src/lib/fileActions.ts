@@ -150,7 +150,8 @@ export function filterValidTransferSources(
       const parentKey = normalizeFolderKey(getParentPath(src) ?? "");
       if (parentKey === destKey) return false;
     }
-    const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
+    const sep = srcKey.includes("://") ? "/" : "\\";
+    const srcPrefix = srcKey.endsWith(sep) ? srcKey : `${srcKey}${sep}`;
     return !destKey.startsWith(srcPrefix);
   });
 }

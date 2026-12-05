@@ -92,5 +92,16 @@ describe("fileActions pure helpers", () => {
       "D:\\Work\\sub",
       "D:\\Other\\file.txt",
     ]);
+
+    expect(
+      filterValidTransferSources(
+        ["archive://D:/Work/pack.zip!/docs", "archive://D:/Work/pack.zip!/README.md"],
+        "D:\\Extract",
+        false
+      )
+    ).toEqual([
+      "archive://D:/Work/pack.zip!/docs",
+      "archive://D:/Work/pack.zip!/README.md",
+    ]);
   });
 });

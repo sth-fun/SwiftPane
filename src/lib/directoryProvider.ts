@@ -284,10 +284,140 @@ export function createUriDirectoryProvider(info: ProviderInfo): FrontendDirector
   };
 }
 
+export function buildArchiveUri(localZipPath: string, innerPath = ""): string {
+  const localNorm = toLocalWindowsPath(localZipPath)
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  const archivePart = /^[A-Za-z]:$/.test(localNorm) ? `${localNorm}/` : localNorm;
+  const cleanInner = innerPath
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  return cleanInner
+    ? `archive://${archivePart}!/${cleanInner}`
+    : `archive://${archivePart}`;
+}
+
+export function parseArchiveUriParts(
+  rawPath: string
+): { archivePath: string; innerParts: string[] } | null {
+  if (extractUriScheme(rawPath) !== "archive") return null;
+  const trimmed = rawPath.trim();
+  const body = trimmed.slice(trimmed.indexOf("://") + 3);
+  const sepIdx = body.indexOf("!/");
+  const rawArchive = sepIdx >= 0 ? body.slice(0, sepIdx) : body;
+  const rawInner = sepIdx >= 0 ? body.slice(sepIdx + 2) : "";
+
+  let decodedArchive = rawArchive.trim();
+  let decodedInner = rawInner;
+  try {
+    decodedArchive = decodeURIComponent(decodedArchive);
+  } catch {
+    // Keep raw value on malformed URI encoding
+  }
+  try {
+    decodedInner = decodeURIComponent(decodedInner);
+  } catch {
+    // Keep raw value on malformed URI encoding
+  }
+
+  const strippedArchive = decodedArchive.startsWith("/")
+    ? decodedArchive.replace(/^\/+/, "")
+    : decodedArchive;
+  const archivePath = toLocalWindowsPath(strippedArchive);
+  if (!archivePath) return null;
+
+  const innerParts = decodedInner
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+  return { archivePath, innerParts };
+}
+
+const archiveDirectoryProvider: FrontendDirectoryProvider = {
+  id: "builtin.archive",
+  schemes: ["archive"],
+  capabilities: {
+    ...NO_CAPABILITIES,
+    list: true,
+    readFile: true,
+  },
+  isBuiltin: true,
+  handles: (path) => extractUriScheme(path) === "archive",
+  normalizeKey: (path) => {
+    const parsed = parseArchiveUriParts(path);
+    if (!parsed) return "";
+    return buildArchiveUri(parsed.archivePath, parsed.innerParts.join("/")).toLowerCase();
+  },
+  getTabTitle: (path) => {
+    const parsed = parseArchiveUriParts(path);
+    if (!parsed) return path;
+    if (parsed.innerParts.length > 0) {
+      return parsed.innerParts[parsed.innerParts.length - 1];
+    }
+    return localDirectoryProvider.getTabTitle(parsed.archivePath);
+  },
+  getParentPath: (path) => {
+    const parsed = parseArchiveUriParts(path);
+    if (!parsed) return null;
+    if (parsed.innerParts.length > 1) {
+      return buildArchiveUri(
+        parsed.archivePath,
+        parsed.innerParts.slice(0, -1).join("/")
+      );
+    }
+    if (parsed.innerParts.length === 1) {
+      return buildArchiveUri(parsed.archivePath);
+    }
+    return localDirectoryProvider.getParentPath(parsed.archivePath);
+  },
+  getBreadcrumbSegments: (path) => {
+    const parsed = parseArchiveUriParts(path);
+    if (!parsed) return [];
+    const localSegs = localDirectoryProvider.getBreadcrumbSegments(parsed.archivePath);
+    const segments: BreadcrumbSegment[] = localSegs.map((seg, idx) =>
+      idx === localSegs.length - 1
+        ? { label: seg.label, path: buildArchiveUri(parsed.archivePath) }
+        : seg
+    );
+    for (let i = 0; i < parsed.innerParts.length; i++) {
+      segments.push({
+        label: parsed.innerParts[i],
+        path: buildArchiveUri(
+          parsed.archivePath,
+          parsed.innerParts.slice(0, i + 1).join("/")
+        ),
+      });
+    }
+    return segments;
+  },
+};
+
 const providers: FrontendDirectoryProvider[] = [
   builtinVirtualProvider,
+  archiveDirectoryProvider,
   localDirectoryProvider,
 ];
+
+export function syncBackendDirectoryProviders(infos: ProviderInfo[]): void {
+  for (let i = providers.length - 1; i >= 0; i--) {
+    if (!providers[i].isBuiltin) {
+      providers.splice(i, 1);
+    }
+  }
+  const seenIds = new Set<string>();
+  for (const info of infos) {
+    if (info.isBuiltin) continue;
+    const idKey = info.id.trim().toLowerCase();
+    if (!idKey || seenIds.has(idKey)) continue;
+    seenIds.add(idKey);
+    try {
+      registerDirectoryProvider(createUriDirectoryProvider(info));
+    } catch {
+      // Ignore conflicting or invalid backend provider registrations
+    }
+  }
+}
 
 export function registerDirectoryProvider(provider: FrontendDirectoryProvider): () => void {
   const id = provider.id.trim();

@@ -180,6 +180,7 @@ export const zhCN: Translations = {
   },
   contextMenu: {
     open: "打开",
+    browseArchive: "浏览压缩包",
     openWith: "打开方式...",
     openOtherPane: "在另一窗格中打开",
     openNewTab: "在新标签页中打开",

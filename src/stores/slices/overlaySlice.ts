@@ -3,6 +3,7 @@ import {
   getCommunityLocales,
   registerCommunityLocale,
 } from "../../i18n";
+import { syncBackendDirectoryProviders } from "../../lib/directoryProvider";
 import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
 import type { PluginsOverview } from "../../plugins/types";
@@ -85,6 +86,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
+      void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
     } catch {
       // Non-fatal during startup or tests without plugin backend
     }
@@ -97,6 +99,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
+      void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
     } catch (err) {
       get().showToast(String(err), "error");
     }
@@ -107,6 +110,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
+      void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
     } catch (err) {
       get().showToast(String(err), "error");
     }
@@ -130,6 +134,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
+      void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
       return true;
     } catch (err) {
       get().showToast(String(err), "error");
@@ -146,6 +151,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       }
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
+      void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
       return true;
     } catch (err) {
       get().showToast(String(err), "error");

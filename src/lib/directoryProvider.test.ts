@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LOCAL_FS_CAPABILITIES,
   NO_CAPABILITIES,
+  buildArchiveUri,
   createUriDirectoryProvider,
   extractUriScheme,
   getPathCapabilities,
@@ -9,6 +10,7 @@ import {
   listDirectoryProviders,
   registerDirectoryProvider,
   resolveDirectoryProvider,
+  syncBackendDirectoryProviders,
   unregisterDirectoryProvider,
 } from "./directoryProvider";
 import { normalizeFolderKey } from "./folderPrefs";
@@ -96,5 +98,44 @@ describe("directoryProvider registry & routing", () => {
     }
 
     expect(resolveDirectoryProvider("sftp://prod/var/www")).toBeNull();
+  });
+
+  it("handles built-in archive:// navigation, breadcrumbs, and backend VFS sync", () => {
+    const uri = buildArchiveUri("D:\\Work\\bundle.zip", "src/sub");
+    expect(uri).toBe("archive://D:/Work/bundle.zip!/src/sub");
+    expect(resolveDirectoryProvider(uri)?.id).toBe("builtin.archive");
+    expect(getPathCapabilities(uri)).toEqual({
+      ...NO_CAPABILITIES,
+      list: true,
+      readFile: true,
+    });
+    expect(getTabTitle("archive://D:/Work/bundle.zip")).toBe("bundle.zip");
+    expect(getTabTitle(uri)).toBe("sub");
+    expect(getParentPath(uri)).toBe("archive://D:/Work/bundle.zip!/src");
+    expect(getParentPath("archive://D:/Work/bundle.zip!/src")).toBe(
+      "archive://D:/Work/bundle.zip"
+    );
+    expect(getParentPath("archive://D:/Work/bundle.zip")).toBe("D:\\Work");
+    expect(getBreadcrumbSegments(uri)).toEqual([
+      { label: "D:\\", path: "D:\\" },
+      { label: "Work", path: "D:\\Work" },
+      { label: "bundle.zip", path: "archive://D:/Work/bundle.zip" },
+      { label: "src", path: "archive://D:/Work/bundle.zip!/src" },
+      { label: "sub", path: "archive://D:/Work/bundle.zip!/src/sub" },
+    ]);
+
+    syncBackendDirectoryProviders([
+      {
+        id: "plugin.webdav",
+        schemes: ["webdav"],
+        displayName: "WebDAV",
+        isBuiltin: false,
+        capabilities: { ...NO_CAPABILITIES, list: true, readFile: true, write: true },
+      },
+    ]);
+    expect(resolveDirectoryProvider("webdav://cloud/docs")?.id).toBe("plugin.webdav");
+    syncBackendDirectoryProviders([]);
+    expect(resolveDirectoryProvider("webdav://cloud/docs")).toBeNull();
+    expect(resolveDirectoryProvider(uri)?.id).toBe("builtin.archive");
   });
 });

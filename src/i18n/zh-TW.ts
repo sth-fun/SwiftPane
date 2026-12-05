@@ -180,6 +180,7 @@ export const zhTW: Translations = {
   },
   contextMenu: {
     open: "開啟",
+    browseArchive: "瀏覽壓縮檔",
     openWith: "開啟檔案...",
     openOtherPane: "在另一窗格開啟",
     openNewTab: "在新分頁開啟",

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AppWindow,
+  Archive,
   ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
@@ -29,6 +30,11 @@ import {
   refreshBothPanes,
   setClipboardFiles,
 } from "../../lib/fileActions";
+import {
+  buildArchiveUri,
+  extractUriScheme,
+  getPathCapabilities,
+} from "../../lib/directoryProvider";
 import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { getOpenInOtherTarget } from "../../lib/paneLayout";
@@ -181,43 +187,69 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     <PopupMenuContainer x={contextMenu.x} y={contextMenu.y}>
       {!isBlankArea && single && (
         <>
-          <PopupMenuItem
-            icon={<FolderOpen className="w-3.5 h-3.5" />}
-            label={t.contextMenu.open}
-            shortcut="Enter"
-            onClick={() =>
-              closeAndRun(() => {
-                if (single.isDir) {
-                  void navigatePane(paneId, single.path, true);
-                } else {
-                  void api.openItem(single.path).catch((e) => showToast(String(e), "error"));
-                }
-              })
-            }
-          />
-          {!single.isDir && (
-            <>
-              <PopupMenuItem
-                icon={<AppWindow className="w-3.5 h-3.5" />}
-                label={t.contextMenu.openWith}
-                onClick={() =>
-                  closeAndRun(() => {
-                    void api
-                      .openWith(single.path)
-                      .catch((e) => showToast(String(e), "error"));
-                  })
-                }
-              />
-              <PopupMenuItem
-                icon={<Eye className="w-3.5 h-3.5" />}
-                label={t.contextMenu.quickPreview}
-                shortcut="Space"
-                onClick={() =>
-                  closeAndRun(() => setPreviewTarget({ paneId, entry: single }))
-                }
-              />
-            </>
-          )}
+          {(() => {
+            const singleCaps = getPathCapabilities(single.path);
+            const canBrowseZip =
+              !single.isDir &&
+              single.extension.toLowerCase() === "zip" &&
+              extractUriScheme(single.path) === null;
+            return (
+              <>
+                <PopupMenuItem
+                  icon={<FolderOpen className="w-3.5 h-3.5" />}
+                  label={t.contextMenu.open}
+                  shortcut="Enter"
+                  onClick={() =>
+                    closeAndRun(() => {
+                      if (single.isDir) {
+                        void navigatePane(paneId, single.path, true);
+                      } else if (!singleCaps.openExternal) {
+                        setPreviewTarget({ paneId, entry: single });
+                      } else {
+                        void api.openItem(single.path).catch((e) => showToast(String(e), "error"));
+                      }
+                    })
+                  }
+                />
+                {canBrowseZip && (
+                  <PopupMenuItem
+                    icon={<Archive className="w-3.5 h-3.5" />}
+                    label={t.contextMenu.browseArchive}
+                    onClick={() =>
+                      closeAndRun(() =>
+                        void navigatePane(paneId, buildArchiveUri(single.path), true)
+                      )
+                    }
+                  />
+                )}
+                {!single.isDir && (
+                  <>
+                    {singleCaps.openExternal && (
+                      <PopupMenuItem
+                        icon={<AppWindow className="w-3.5 h-3.5" />}
+                        label={t.contextMenu.openWith}
+                        onClick={() =>
+                          closeAndRun(() => {
+                            void api
+                              .openWith(single.path)
+                              .catch((e) => showToast(String(e), "error"));
+                          })
+                        }
+                      />
+                    )}
+                    <PopupMenuItem
+                      icon={<Eye className="w-3.5 h-3.5" />}
+                      label={t.contextMenu.quickPreview}
+                      shortcut="Space"
+                      onClick={() =>
+                        closeAndRun(() => setPreviewTarget({ paneId, entry: single }))
+                      }
+                    />
+                  </>
+                )}
+              </>
+            );
+          })()}
           {single.isDir && (
             <>
               <PopupMenuItem
