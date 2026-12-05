@@ -843,16 +843,17 @@ impl PluginManager {
         let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
 
         let path = Path::new(trimmed);
-        let file = File::open(path).map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
-        let meta = file
-            .metadata()
-            .map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
-        if meta.is_dir() {
+        let pre_meta =
+            fs::metadata(path).map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
+        if pre_meta.is_dir() {
             return Err("Cannot read a directory as text".to_string());
         }
-        if is_cloud_placeholder_attrs(meta.file_attributes()) {
+        if is_cloud_placeholder_attrs(pre_meta.file_attributes()) {
             return Err("Cloud placeholder files are not hydrated for plugins".to_string());
         }
+
+        let file = File::open(path).map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
+        let meta = file.metadata().unwrap_or(pre_meta);
 
         let mut buf = Vec::new();
         file.take((limit + 1) as u64)
@@ -979,18 +980,21 @@ impl PluginManager {
             );
         };
 
-        let mut guard = self
-            .state
-            .write()
-            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
-        fs::create_dir_all(&guard.plugins_dir)
+        let plugins_dir = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+            guard.plugins_dir.clone()
+        };
+        fs::create_dir_all(&plugins_dir)
             .map_err(|e| format!("Failed to create plugins folder: {}", e))?;
 
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let staging_dir = guard.plugins_dir.join(format!(".staging-{}", nanos));
+        let staging_dir = plugins_dir.join(format!(".staging-{}-{}", std::process::id(), nanos));
         fs::create_dir_all(&staging_dir)
             .map_err(|e| format!("Failed to prepare staging directory: {}", e))?;
         let mut staging_guard = TempDirGuard::new(staging_dir.clone());
@@ -1042,6 +1046,10 @@ impl PluginManager {
             .map_err(|e| format!("Invalid manifest.json in ZIP: {}", e))?;
         validate_manifest(&manifest)?;
 
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
         let id_key = manifest.id.trim().to_ascii_lowercase();
         let target_dir = guard.plugins_dir.join(&id_key);
         let old_root = guard.folder_roots.get(&id_key).cloned();
@@ -1052,11 +1060,16 @@ impl PluginManager {
         registry.unregister(&provider_id);
         guard.registered_vfs_ids.retain(|id| id != &provider_id);
 
-        let backup_dir = guard.plugins_dir.join(format!(".backup-{}", nanos));
+        let backup_dir =
+            guard
+                .plugins_dir
+                .join(format!(".backup-{}-{}", std::process::id(), nanos));
         let mut has_backup = false;
         if target_dir.exists() {
-            fs::rename(&target_dir, &backup_dir)
-                .map_err(|e| format!("Failed to replace existing plugin folder: {}", e))?;
+            if let Err(err) = fs::rename(&target_dir, &backup_dir) {
+                Self::scan_locked(&mut guard);
+                return Err(format!("Failed to replace existing plugin folder: {}", err));
+            }
             has_backup = true;
         }
 
@@ -1132,8 +1145,10 @@ impl PluginManager {
             .retain(|id| id.to_ascii_lowercase() != vfs_id);
 
         if root.exists() {
-            fs::remove_dir_all(&root)
-                .map_err(|e| format!("Failed to delete plugin folder: {}", e))?;
+            if let Err(err) = fs::remove_dir_all(&root) {
+                Self::scan_locked(&mut guard);
+                return Err(format!("Failed to delete plugin folder: {}", err));
+            }
         }
 
         if guard.disabled_ids.remove(&id_key) {
@@ -1333,17 +1348,18 @@ impl PluginManager {
         let start_offset = offset.unwrap_or(0);
         let _permit = self.bulkhead.acquire_io(IO_QUEUE_WAIT)?;
 
-        let mut file = File::open(Path::new(trimmed))
-            .map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
-        let meta = file
-            .metadata()
-            .map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
-        if meta.is_dir() {
+        let path = Path::new(trimmed);
+        let pre_meta =
+            fs::metadata(path).map_err(|e| format!("Cannot inspect '{}': {}", trimmed, e))?;
+        if pre_meta.is_dir() {
             return Err("Cannot read bytes from a directory".to_string());
         }
-        if is_cloud_placeholder_attrs(meta.file_attributes()) {
+        if is_cloud_placeholder_attrs(pre_meta.file_attributes()) {
             return Err("Cloud placeholder files are not hydrated for plugins".to_string());
         }
+
+        let mut file = File::open(path).map_err(|e| format!("Cannot open '{}': {}", trimmed, e))?;
+        let meta = file.metadata().unwrap_or(pre_meta);
 
         let size = meta.len();
         if start_offset >= size {
