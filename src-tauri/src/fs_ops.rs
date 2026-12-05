@@ -23,21 +23,76 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+fn transfer_items_sync(sources: &[String], dest_dir: &str, is_move: bool) -> Result<(), String> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let op_name = if is_move { "Move" } else { "Copy" };
+    let owned_sources = sources.to_vec();
+    let owned_dest = dest_dir.to_string();
+    run_file_operation(FOF_ALLOWUNDO, op_name, move |op| unsafe {
+        let dest_item = create_shell_item(&owned_dest)?;
+        for src in &owned_sources {
+            let src_item = create_shell_item(src)?;
+            if is_move {
+                op.MoveItem(&src_item, &dest_item, PCWSTR::null(), None)
+                    .map_err(|e| format!("Queue move '{}' failed: {}", src, e.message()))?;
+            } else {
+                op.CopyItem(&src_item, &dest_item, PCWSTR::null(), None)
+                    .map_err(|e| format!("Queue copy '{}' failed: {}", src, e.message()))?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn copy_items_sync(sources: &[String], dest_dir: &str) -> Result<(), String> {
+    transfer_items_sync(sources, dest_dir, false)
+}
+
+pub(crate) fn move_items_sync(sources: &[String], dest_dir: &str) -> Result<(), String> {
+    transfer_items_sync(sources, dest_dir, true)
+}
+
+pub(crate) fn delete_items_sync(paths: &[String], permanent: bool) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let owned_paths = paths.to_vec();
+    let flags = if permanent {
+        FOF_NOCONFIRMATION
+    } else {
+        FOF_ALLOWUNDO
+    };
+    run_file_operation(flags, "Delete", move |op| unsafe {
+        for p in &owned_paths {
+            let item = create_shell_item(p)?;
+            op.DeleteItem(&item, None)
+                .map_err(|e| format!("Queue delete '{}' failed: {}", p, e.message()))?;
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn rename_item_sync(path: &str, new_name: &str) -> Result<(), String> {
+    let trimmed = validate_entry_name(new_name, "File")?;
+    let owned_path = path.to_string();
+    run_file_operation(FOF_ALLOWUNDO, "Rename", move |op| unsafe {
+        let item = create_shell_item(&owned_path)?;
+        let wide_name = to_wide(&trimmed);
+        op.RenameItem(&item, PCWSTR(wide_name.as_ptr()), None)
+            .map_err(|e| format!("Queue rename failed: {}", e.message()))?;
+        Ok(())
+    })
+}
+
 #[tauri::command]
 pub async fn copy_items(sources: Vec<String>, dest_dir: String) -> Result<(), String> {
     if sources.is_empty() {
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_file_operation(FOF_ALLOWUNDO, "Copy", move |op| unsafe {
-            let dest_item = create_shell_item(&dest_dir)?;
-            for src in &sources {
-                let src_item = create_shell_item(src)?;
-                op.CopyItem(&src_item, &dest_item, PCWSTR::null(), None)
-                    .map_err(|e| format!("Queue copy '{}' failed: {}", src, e.message()))?;
-            }
-            Ok(())
-        })
+        crate::vfs::registry::ProviderRegistry::global().copy_items(&sources, &dest_dir)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -49,15 +104,7 @@ pub async fn move_items(sources: Vec<String>, dest_dir: String) -> Result<(), St
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        run_file_operation(FOF_ALLOWUNDO, "Move", move |op| unsafe {
-            let dest_item = create_shell_item(&dest_dir)?;
-            for src in &sources {
-                let src_item = create_shell_item(src)?;
-                op.MoveItem(&src_item, &dest_item, PCWSTR::null(), None)
-                    .map_err(|e| format!("Queue move '{}' failed: {}", src, e.message()))?;
-            }
-            Ok(())
-        })
+        crate::vfs::registry::ProviderRegistry::global().move_items(&sources, &dest_dir)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -69,19 +116,7 @@ pub async fn delete_items(paths: Vec<String>, permanent: bool) -> Result<(), Str
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        let flags = if permanent {
-            FOF_NOCONFIRMATION
-        } else {
-            FOF_ALLOWUNDO
-        };
-        run_file_operation(flags, "Delete", move |op| unsafe {
-            for p in &paths {
-                let item = create_shell_item(p)?;
-                op.DeleteItem(&item, None)
-                    .map_err(|e| format!("Queue delete '{}' failed: {}", p, e.message()))?;
-            }
-            Ok(())
-        })
+        crate::vfs::registry::ProviderRegistry::global().delete_items(&paths, permanent)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -89,15 +124,8 @@ pub async fn delete_items(paths: Vec<String>, permanent: bool) -> Result<(), Str
 
 #[tauri::command]
 pub async fn rename_item(path: String, new_name: String) -> Result<(), String> {
-    let trimmed = validate_entry_name(&new_name, "File")?;
     tokio::task::spawn_blocking(move || {
-        run_file_operation(FOF_ALLOWUNDO, "Rename", move |op| unsafe {
-            let item = create_shell_item(&path)?;
-            let wide_name = to_wide(&trimmed);
-            op.RenameItem(&item, PCWSTR(wide_name.as_ptr()), None)
-                .map_err(|e| format!("Queue rename failed: {}", e.message()))?;
-            Ok(())
-        })
+        crate::vfs::registry::ProviderRegistry::global().rename_item(&path, &new_name)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -126,14 +154,36 @@ fn validate_entry_name(name: &str, kind: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+pub(crate) fn create_folder_sync(parent: &str, name: &str) -> Result<String, String> {
+    let trimmed = validate_entry_name(name, "Folder")?;
+    let base = normalize_dir_path(parent);
+    let target = Path::new(&base).join(&trimmed);
+    std::fs::create_dir(&target).map_err(|e| format!("Create folder failed: {}", e))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+pub(crate) fn create_file_sync(parent: &str, name: &str) -> Result<String, String> {
+    let trimmed = validate_entry_name(name, "File")?;
+    let base = normalize_dir_path(parent);
+    let target = Path::new(&base).join(&trimmed);
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|e| {
+            if e.kind() == ErrorKind::AlreadyExists {
+                "A file with that name already exists".to_string()
+            } else {
+                format!("Create file failed: {}", e)
+            }
+        })?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 pub async fn create_folder(parent: String, name: String) -> Result<String, String> {
-    let trimmed = validate_entry_name(&name, "Folder")?;
     tokio::task::spawn_blocking(move || {
-        let base = normalize_dir_path(&parent);
-        let target = Path::new(&base).join(&trimmed);
-        std::fs::create_dir(&target).map_err(|e| format!("Create folder failed: {}", e))?;
-        Ok(target.to_string_lossy().into_owned())
+        crate::vfs::registry::ProviderRegistry::global().create_folder(&parent, &name)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -141,22 +191,8 @@ pub async fn create_folder(parent: String, name: String) -> Result<String, Strin
 
 #[tauri::command]
 pub async fn create_file(parent: String, name: String) -> Result<String, String> {
-    let trimmed = validate_entry_name(&name, "File")?;
     tokio::task::spawn_blocking(move || {
-        let base = normalize_dir_path(&parent);
-        let target = Path::new(&base).join(&trimmed);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(|e| {
-                if e.kind() == ErrorKind::AlreadyExists {
-                    "A file with that name already exists".to_string()
-                } else {
-                    format!("Create file failed: {}", e)
-                }
-            })?;
-        Ok(target.to_string_lossy().into_owned())
+        crate::vfs::registry::ProviderRegistry::global().create_file(&parent, &name)
     })
     .await
     .map_err(|e| e.to_string())?

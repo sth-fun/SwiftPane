@@ -1,4 +1,5 @@
 import { COLUMN_MAP } from "./columns";
+import { resolveDirectoryProvider } from "./directoryProvider";
 import {
   VIRTUAL_HOME,
   VIRTUAL_RECYCLE_BIN,
@@ -33,22 +34,7 @@ export function isVirtualPath(path: string): boolean {
 
 export function normalizeFolderKey(rawPath: string): string {
   if (isVirtualPath(rawPath)) return "";
-  let s = rawPath.trim().replace(/\//g, "\\");
-  if (s.startsWith("\\\\")) {
-    s = `\\\\${s.slice(2).replace(/\\+/g, "\\")}`;
-    while (s.endsWith("\\") && s.length > 2) {
-      s = s.slice(0, -1);
-    }
-  } else {
-    s = s.replace(/\\+/g, "\\");
-    if (/^[A-Za-z]:$/.test(s)) {
-      s = `${s}\\`;
-    }
-    while (s.endsWith("\\") && s.length > 3) {
-      s = s.slice(0, -1);
-    }
-  }
-  return s.toLowerCase();
+  return resolveDirectoryProvider(rawPath)?.normalizeKey(rawPath) ?? "";
 }
 
 function hasAnyOverride(pref: FolderViewPrefs): boolean {

@@ -10,6 +10,7 @@ mod models;
 mod preview;
 mod recycle_bin;
 mod updater;
+mod vfs;
 mod win_util;
 
 use fs_watch::WatchManager;
@@ -466,6 +467,7 @@ pub fn run() {
             preview::get_file_preview,
             fs_watch::watch_directory,
             icons::invalidate_dir_icons,
+            vfs::registry::list_providers,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

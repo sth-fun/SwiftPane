@@ -1,5 +1,6 @@
 import { formatMessage } from "../i18n";
 import { en, type Translations } from "../i18n/en";
+import { resolveDirectoryProvider, type BreadcrumbSegment } from "./directoryProvider";
 import { isVirtualPath } from "./folderPrefs";
 import {
   VIRTUAL_HOME,
@@ -107,9 +108,13 @@ export function formatAttributes(
   };
 }
 
+export type { BreadcrumbSegment } from "./directoryProvider";
+
 export function getTabTitle(path: string, t?: Translations): string {
   if (path === VIRTUAL_HOME) return t?.sidebar.home ?? "Home";
   if (path === VIRTUAL_RECYCLE_BIN) return t?.sidebar.recycleBin ?? "Recycle Bin";
+  const provider = resolveDirectoryProvider(path);
+  if (provider) return provider.getTabTitle(path, t);
   const trimmed = path.replace(/[\\/]+$/, "");
   if (!trimmed) return path;
   if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
@@ -119,75 +124,14 @@ export function getTabTitle(path: string, t?: Translations): string {
 
 export function getParentPath(path: string): string | null {
   if (isVirtualPath(path)) return null;
-  const normalized = path.trim().replace(/\//g, "\\");
-  if (normalized.startsWith("\\\\")) {
-    const trimmed = normalized.replace(/\\+$/, "");
-    const parts = trimmed.slice(2).split("\\").filter(Boolean);
-    if (parts.length <= 2) return null; // \\host\share root
-    return "\\\\" + parts.slice(0, -1).join("\\");
-  }
-  if (/^[A-Za-z]:\\?$/.test(normalized)) {
-    return null;
-  }
-  const trimmed = normalized.replace(/\\+$/, "");
-  const idx = trimmed.lastIndexOf("\\");
-  if (idx <= 2 && trimmed[1] === ":") {
-    return trimmed.slice(0, 3);
-  }
-  if (idx > 0) {
-    return trimmed.slice(0, idx);
-  }
-  return null;
-}
-
-export interface BreadcrumbSegment {
-  label: string;
-  path: string;
+  return resolveDirectoryProvider(path)?.getParentPath(path) ?? null;
 }
 
 export function getBreadcrumbSegments(
   path: string,
   t?: Translations
 ): BreadcrumbSegment[] {
-  if (path === VIRTUAL_HOME) {
-    return [{ label: t?.sidebar.home ?? "Home", path: VIRTUAL_HOME }];
-  }
-  if (path === VIRTUAL_RECYCLE_BIN) {
-    return [
-      { label: t?.sidebar.recycleBin ?? "Recycle Bin", path: VIRTUAL_RECYCLE_BIN },
-    ];
-  }
-
-  const normalized = path.trim().replace(/\//g, "\\").replace(/\\+$/, "");
-  if (normalized.startsWith("\\\\")) {
-    const parts = normalized.slice(2).split("\\").filter(Boolean);
-    if (parts.length === 0) return [];
-    const segments: BreadcrumbSegment[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      if (i === 0 && parts.length >= 2) {
-        continue;
-      }
-      const label = i === 1 ? `\\\\${parts[0]}\\${parts[1]}` : parts[i];
-      segments.push({
-        label,
-        path: "\\\\" + parts.slice(0, i + 1).join("\\"),
-      });
-    }
-    return segments;
-  }
-
-  const parts = normalized.split("\\").filter(Boolean);
-  if (parts.length === 0) return [];
-  const segments: BreadcrumbSegment[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    if (i === 0 && /^[A-Za-z]:$/.test(parts[0])) {
-      segments.push({ label: `${parts[0]}\\`, path: `${parts[0]}\\` });
-    } else {
-      const joined = parts.slice(0, i + 1).join("\\");
-      segments.push({ label: parts[i], path: joined });
-    }
-  }
-  return segments;
+  return resolveDirectoryProvider(path)?.getBreadcrumbSegments(path, t) ?? [];
 }
 
 const UNIQUE_ICON_EXTS = new Set(["exe", "ico", "lnk", "cur", "ani", "url", "scr"]);

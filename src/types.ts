@@ -256,3 +256,25 @@ export type UpdateStatus =
   | "up-to-date"
   | UpdateStage
   | "error";
+
+export interface ProviderCapabilities {
+  list: boolean;
+  watch: boolean;
+  readFile: boolean;
+  write: boolean;
+  rename: boolean;
+  delete: boolean;
+  trash: boolean;
+  properties: boolean;
+  openTerminal: boolean;
+  nativeContextMenu: boolean;
+  openExternal: boolean;
+}
+
+export interface ProviderInfo {
+  id: string;
+  schemes: string[];
+  displayName: string;
+  isBuiltin: boolean;
+  capabilities: ProviderCapabilities;
+}

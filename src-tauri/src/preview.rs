@@ -176,106 +176,110 @@ fn decode_text_bytes(bytes: &[u8], truncated: bool) -> (String, String) {
     (lossy.into_owned(), "UTF-8 (lossy)".to_string())
 }
 
-#[tauri::command]
-pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
-    tokio::task::spawn_blocking(move || {
-        let p = Path::new(&path);
-        let meta = std::fs::metadata(p).map_err(|e| format!("Cannot read file: {}", e))?;
-        if meta.is_dir() {
-            return Err("Cannot preview a directory".to_string());
+pub(crate) fn get_file_preview_sync(path: &str) -> Result<PreviewData, String> {
+    let p = Path::new(path);
+    let meta = std::fs::metadata(p).map_err(|e| format!("Cannot read file: {}", e))?;
+    if meta.is_dir() {
+        return Err("Cannot preview a directory".to_string());
+    }
+
+    let ext = effective_ext(p);
+
+    let size = meta.len();
+    let file_type = describe_file_type(&ext, false);
+
+    if is_cloud_placeholder_attrs(meta.file_attributes()) {
+        return Ok(PreviewData::Binary {
+            size,
+            created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
+            modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
+            file_type,
+            is_cloud_placeholder: true,
+        });
+    }
+
+    if is_image_ext(&ext) {
+        let encoded = utf8_percent_encode(path, NON_ALPHANUMERIC).to_string();
+        return Ok(PreviewData::Image {
+            url: format!("http://swiftfile.localhost/file?path={}", encoded),
+            size,
+            file_type,
+        });
+    }
+
+    let is_known_text = is_known_text_ext(&ext);
+    if !is_known_text && size > 4 * 1024 * 1024 {
+        return Ok(PreviewData::Binary {
+            size,
+            created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
+            modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
+            file_type,
+            is_cloud_placeholder: false,
+        });
+    }
+
+    let mut file = File::open(p).map_err(|e| format!("Cannot open file: {}", e))?;
+    let target_len = MAX_TEXT_PREVIEW_BYTES.min(size as usize + 1);
+    let mut buf = vec![0u8; target_len];
+    let initial_cap = if is_known_text {
+        target_len
+    } else {
+        target_len.min(4096)
+    };
+    let mut read_total = 0usize;
+    while read_total < initial_cap {
+        let n = file
+            .read(&mut buf[read_total..initial_cap])
+            .map_err(|e| format!("Read error: {}", e))?;
+        if n == 0 {
+            break;
         }
+        read_total += n;
+    }
 
-        let ext = effective_ext(p);
+    let check_len = read_total.min(4096);
+    let has_utf16_bom = buf[..read_total].starts_with(&[0xFF, 0xFE])
+        || buf[..read_total].starts_with(&[0xFE, 0xFF]);
+    let has_nul = !has_utf16_bom && buf[..check_len].contains(&0);
 
-        let size = meta.len();
-        let file_type = describe_file_type(&ext, false);
-
-        if is_cloud_placeholder_attrs(meta.file_attributes()) {
-            return Ok(PreviewData::Binary {
-                size,
-                created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
-                modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
-                file_type,
-                is_cloud_placeholder: true,
-            });
-        }
-
-        if is_image_ext(&ext) {
-            let encoded = utf8_percent_encode(&path, NON_ALPHANUMERIC).to_string();
-            return Ok(PreviewData::Image {
-                url: format!("http://swiftfile.localhost/file?path={}", encoded),
-                size,
-                file_type,
-            });
-        }
-
-        let is_known_text = is_known_text_ext(&ext);
-        if !is_known_text && size > 4 * 1024 * 1024 {
-            return Ok(PreviewData::Binary {
-                size,
-                created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
-                modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
-                file_type,
-                is_cloud_placeholder: false,
-            });
-        }
-
-        let mut file = File::open(p).map_err(|e| format!("Cannot open file: {}", e))?;
-        let target_len = MAX_TEXT_PREVIEW_BYTES.min(size as usize + 1);
-        let mut buf = vec![0u8; target_len];
-        let initial_cap = if is_known_text {
-            target_len
-        } else {
-            target_len.min(4096)
-        };
-        let mut read_total = 0usize;
-        while read_total < initial_cap {
+    if is_known_text || !has_nul {
+        while read_total < target_len {
             let n = file
-                .read(&mut buf[read_total..initial_cap])
+                .read(&mut buf[read_total..])
                 .map_err(|e| format!("Read error: {}", e))?;
             if n == 0 {
                 break;
             }
             read_total += n;
         }
+        buf.truncate(read_total);
 
-        let check_len = read_total.min(4096);
-        let has_utf16_bom = buf[..read_total].starts_with(&[0xFF, 0xFE])
-            || buf[..read_total].starts_with(&[0xFE, 0xFF]);
-        let has_nul = !has_utf16_bom && buf[..check_len].contains(&0);
+        let truncated = size > MAX_TEXT_PREVIEW_BYTES as u64;
+        let (content, encoding) = decode_text_bytes(&buf, truncated);
+        return Ok(PreviewData::Text {
+            content,
+            encoding,
+            language: language_for_ext(&ext).to_string(),
+            truncated,
+            total_bytes: size,
+            is_markdown: matches!(ext.as_str(), "md" | "markdown"),
+            is_json: ext == "json",
+        });
+    }
 
-        if is_known_text || !has_nul {
-            while read_total < target_len {
-                let n = file
-                    .read(&mut buf[read_total..])
-                    .map_err(|e| format!("Read error: {}", e))?;
-                if n == 0 {
-                    break;
-                }
-                read_total += n;
-            }
-            buf.truncate(read_total);
+    Ok(PreviewData::Binary {
+        size,
+        created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
+        modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
+        file_type,
+        is_cloud_placeholder: false,
+    })
+}
 
-            let truncated = size > MAX_TEXT_PREVIEW_BYTES as u64;
-            let (content, encoding) = decode_text_bytes(&buf, truncated);
-            return Ok(PreviewData::Text {
-                content,
-                encoding,
-                language: language_for_ext(&ext).to_string(),
-                truncated,
-                total_bytes: size,
-                is_markdown: matches!(ext.as_str(), "md" | "markdown"),
-                is_json: ext == "json",
-            });
-        }
-
-        Ok(PreviewData::Binary {
-            size,
-            created_ms: filetime_i64_to_unix_ms(meta.creation_time() as i64),
-            modified_ms: filetime_i64_to_unix_ms(meta.last_write_time() as i64),
-            file_type,
-            is_cloud_placeholder: false,
-        })
+#[tauri::command]
+pub async fn get_file_preview(path: String) -> Result<PreviewData, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::vfs::registry::ProviderRegistry::global().read_preview(&path)
     })
     .await
     .map_err(|e| format!("Preview task failed: {}", e))?

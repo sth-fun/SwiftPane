@@ -153,3 +153,47 @@ pub struct AutostartState {
     pub enabled: bool,
     pub start_minimized: bool,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCapabilities {
+    pub list: bool,
+    pub watch: bool,
+    pub read_file: bool,
+    pub write: bool,
+    pub rename: bool,
+    pub delete: bool,
+    pub trash: bool,
+    pub properties: bool,
+    pub open_terminal: bool,
+    pub native_context_menu: bool,
+    pub open_external: bool,
+}
+
+impl ProviderCapabilities {
+    pub const fn local_fs() -> Self {
+        Self {
+            list: true,
+            watch: true,
+            read_file: true,
+            write: true,
+            rename: true,
+            delete: true,
+            trash: true,
+            properties: true,
+            open_terminal: true,
+            native_context_menu: true,
+            open_external: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderInfo {
+    pub id: String,
+    pub schemes: Vec<String>,
+    pub display_name: String,
+    pub is_builtin: bool,
+    pub capabilities: ProviderCapabilities,
+}

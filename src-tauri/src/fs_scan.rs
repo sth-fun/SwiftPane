@@ -324,15 +324,18 @@ pub fn scan_dir_internal(
 
 #[tauri::command]
 pub async fn scan_directory(path: String, show_hidden: bool) -> Result<DirectoryListing, String> {
-    tokio::task::spawn_blocking(move || scan_dir_internal(&path, show_hidden, false))
-        .await
-        .map_err(|e| format!("Scan task panicked: {}", e))?
+    tokio::task::spawn_blocking(move || {
+        crate::vfs::registry::ProviderRegistry::global().list_dir(&path, show_hidden, false)
+    })
+    .await
+    .map_err(|e| format!("Scan task panicked: {}", e))?
 }
 
 #[tauri::command]
 pub async fn list_subfolders(path: String, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
     tokio::task::spawn_blocking(move || {
-        let mut listing = scan_dir_internal(&path, show_hidden, true)?;
+        let mut listing =
+            crate::vfs::registry::ProviderRegistry::global().list_dir(&path, show_hidden, true)?;
         listing
             .entries
             .sort_by_cached_key(|entry| entry.name.to_lowercase());

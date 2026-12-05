@@ -71,11 +71,19 @@ impl WatchManager {
     }
 
     pub fn watch(&self, app: AppHandle, pane_id: String, path: String) {
-        if path.is_empty() || path.starts_with("swiftpane://") {
+        if path.is_empty()
+            || path.starts_with("swiftpane://")
+            || !crate::vfs::registry::ProviderRegistry::global()
+                .capabilities_for(&path)
+                .watch
+        {
             self.unwatch(&pane_id);
             return;
         }
-        let clean_path = normalize_dir_path(&path);
+        let clean_path = crate::vfs::registry::ProviderRegistry::global()
+            .resolve(&path)
+            .map(|provider| provider.normalize_path(&path))
+            .unwrap_or_else(|_| normalize_dir_path(&path));
         let dir_key = normalize_watch_key(&clean_path);
         if clean_path.is_empty() || dir_key.is_empty() {
             self.unwatch(&pane_id);
@@ -303,7 +311,12 @@ pub async fn watch_directory(
     pane_id: String,
     path: String,
 ) -> Result<(), String> {
-    if path.starts_with("swiftpane://") || path.is_empty() {
+    if path.starts_with("swiftpane://")
+        || path.is_empty()
+        || !crate::vfs::registry::ProviderRegistry::global()
+            .capabilities_for(&path)
+            .watch
+    {
         state.unwatch(&pane_id);
     } else {
         state.watch(app, pane_id, path);

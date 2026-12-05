@@ -10,6 +10,7 @@ import type {
   NetworkEntry,
   PaneId,
   PreviewData,
+  ProviderInfo,
   RecycleBinEntry,
   TerminalProfile,
   UpdateCheckResult,
@@ -30,6 +31,7 @@ export const api = {
     invoke<DirectoryListing>("scan_directory", { path, showHidden }),
   listSubfolders: (path: string, showHidden: boolean) =>
     invoke<FileEntry[]>("list_subfolders", { path, showHidden }),
+  listProviders: () => invoke<ProviderInfo[]>("list_providers"),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),
