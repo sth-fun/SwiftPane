@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translations } from "../../../i18n/en";
 import { COLUMN_MAP } from "../../../lib/columns";
+import type { ResolvedPluginColumn } from "../../../plugins/types";
 import type {
   ColumnKey,
   DateFormatMode,
@@ -31,7 +32,8 @@ export interface FileListColumnLayout {
 export function computeFileListColumnLayout(
   visibleColumns: ColumnKey[],
   columnWidths: Record<ColumnKey, number>,
-  activeResize: ActiveResizeState | null
+  activeResize: ActiveResizeState | null,
+  pluginColumns: readonly ResolvedPluginColumn[] = []
 ): FileListColumnLayout {
   const widthFor = (col: ColumnKey): number =>
     columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
@@ -44,17 +46,20 @@ export function computeFileListColumnLayout(
     return col === "name" ? Math.max(160, widthFor("name")) : widthFor(col);
   };
 
-  const gridTemplate = activeResize
-    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`).join(" ")
-    : visibleColumns
-        .map((col) => {
-          const colW = effectiveColWidth(col);
-          return col === "name" ? `minmax(${colW}px, 1fr)` : `${colW}px`;
-        })
-        .join(" ");
+  const builtinTracks = activeResize
+    ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`)
+    : visibleColumns.map((col) => {
+        const colW = effectiveColWidth(col);
+        return col === "name" ? `minmax(${colW}px, 1fr)` : `${colW}px`;
+      });
+
+  const pluginTracks = pluginColumns.map((pCol) => `${pCol.column.defaultWidth}px`);
+  const gridTemplate = [...builtinTracks, ...pluginTracks].join(" ");
 
   const containerMinWidth =
-    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) + 20;
+    visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) +
+    pluginColumns.reduce((sum, pCol) => sum + pCol.column.defaultWidth, 0) +
+    20;
 
   return { gridTemplate, containerMinWidth };
 }
@@ -105,6 +110,7 @@ export interface DragColumnState {
 
 interface UseFileListColumnsOptions {
   visibleColumns: ColumnKey[];
+  pluginColumns?: readonly ResolvedPluginColumn[];
   columnWidths: Record<ColumnKey, number>;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
@@ -120,6 +126,7 @@ interface UseFileListColumnsOptions {
 
 export function useFileListColumns({
   visibleColumns,
+  pluginColumns = [],
   columnWidths,
   dateFormat,
   sizeFormat,
@@ -390,7 +397,8 @@ export function useFileListColumns({
   const { gridTemplate, containerMinWidth } = computeFileListColumnLayout(
     visibleColumns,
     columnWidths,
-    activeResize
+    activeResize,
+    pluginColumns
   );
 
   return {

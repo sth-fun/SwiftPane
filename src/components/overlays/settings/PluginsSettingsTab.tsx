@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   FolderOpen,
@@ -12,10 +12,12 @@ import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
 import { applyPluginThemeCss } from "../../../plugins/registry";
 import type {
+  PluginKind,
   PluginRecord,
   PluginRuntimeStatus,
   PluginSettingValue,
 } from "../../../plugins/types";
+import { pluginWorkerHost } from "../../../plugins/workerHost";
 import { useAppStore } from "../../../stores/useAppStore";
 
 interface PluginsSettingsTabProps {
@@ -58,6 +60,11 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const activePane = useAppStore((s) => s.activePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const showToast = useAppStore((s) => s.showToast);
+
+  const workerStatsMap = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
 
   const [reloading, setReloading] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -186,6 +193,18 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     }
   };
 
+  const kindLabel = (kind: PluginKind): string => {
+    switch (kind) {
+      case "script":
+        return t.plugins.kindScript;
+      case "native-vfs":
+        return t.plugins.kindNativeVfs;
+      case "declarative":
+      default:
+        return t.plugins.kindDeclarative;
+    }
+  };
+
   const plugins = pluginsOverview?.plugins ?? [];
 
   return (
@@ -250,6 +269,23 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
             const busy = togglingId === plugin.id;
             const hasError = plugin.status === "error";
             const schema = plugin.contributes.settings ?? [];
+            const previewers = plugin.contributes.previewers ?? [];
+            const columns = plugin.contributes.columns ?? [];
+            const vfsEntries = plugin.contributes.vfs ?? [];
+            const workerStats =
+              plugin.kind === "script" ? workerStatsMap[plugin.id] : undefined;
+            const effectiveStatus: PluginRuntimeStatus =
+              plugin.enabled &&
+              plugin.status !== "error" &&
+              plugin.kind === "script" &&
+              workerStats
+                ? workerStats.status
+                : plugin.status;
+            const canRestartWorker =
+              plugin.enabled &&
+              !hasError &&
+              plugin.kind === "script" &&
+              (effectiveStatus === "active" || effectiveStatus === "tripped");
             const isConfigOpen = expandedConfigId === plugin.id && schema.length > 0;
             const activeDraft = drafts[plugin.id] ?? buildInitialDraft(plugin);
 
@@ -272,12 +308,15 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                           ? t.plugins.sourceBuiltin
                           : t.plugins.sourceUser}
                       </span>
+                      <span className="px-1.5 py-0.5 rounded text-[10.5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+                        {kindLabel(plugin.kind)}
+                      </span>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10.5px] border ${statusBadgeClass(
-                          plugin.status
+                          effectiveStatus
                         )}`}
                       >
-                        {statusLabel(plugin.status)}
+                        {statusLabel(effectiveStatus)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -301,6 +340,17 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    {canRestartWorker && (
+                      <button
+                        type="button"
+                        onClick={() => pluginWorkerHost.resetPlugin(plugin.id)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{t.plugins.restartWorker}</span>
+                      </button>
+                    )}
+
                     {schema.length > 0 && !hasError && (
                       <button
                         type="button"
@@ -355,6 +405,53 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         {perm}
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {(previewers.length > 0 ||
+                  columns.length > 0 ||
+                  vfsEntries.length > 0 ||
+                  (workerStats &&
+                    (workerStats.lastDurationMs !== null ||
+                      workerStats.errorCount > 0))) && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] pt-0.5">
+                    {previewers.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                        {formatMessage(t.plugins.previewersCount, {
+                          count: String(previewers.length),
+                        })}
+                      </span>
+                    )}
+                    {columns.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                        {formatMessage(t.plugins.columnsCount, {
+                          count: String(columns.length),
+                        })}
+                      </span>
+                    )}
+                    {vfsEntries.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono">
+                        {formatMessage(t.plugins.vfsSchemesLabel, {
+                          schemes: vfsEntries.map((v) => `${v.scheme}://`).join(", "),
+                        })}
+                      </span>
+                    )}
+                    {workerStats?.lastDurationMs !== null &&
+                      workerStats?.lastDurationMs !== undefined && (
+                        <span className="tabular-nums">
+                          {formatMessage(t.plugins.lastDuration, {
+                            ms: String(workerStats.lastDurationMs),
+                          })}
+                        </span>
+                      )}
+                    {workerStats && workerStats.errorCount > 0 && (
+                      <span className="text-[var(--danger)] tabular-nums">
+                        {formatMessage(t.plugins.errorCountLabel, {
+                          count: String(workerStats.errorCount),
+                        })}
+                        {workerStats.lastError ? ` · ${workerStats.lastError}` : ""}
+                      </span>
+                    )}
                   </div>
                 )}
 

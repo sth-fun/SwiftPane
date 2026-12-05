@@ -1,5 +1,6 @@
 import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import type { AppSlice, AppState } from "../types";
 
 let toastSeq = 0;
@@ -65,16 +66,21 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
         : null,
     })),
   loadPlugins: async () => {
+    pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
     try {
       const pluginsOverview = await api.listPlugins();
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
     } catch {
       // Non-fatal during startup or tests without plugin backend
     }
   },
   reloadPlugins: async () => {
+    pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
     try {
       const pluginsOverview = await api.reloadPlugins();
+      pluginWorkerHost.reloadAll();
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
     } catch (err) {
       get().showToast(String(err), "error");
@@ -83,6 +89,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   setPluginEnabled: async (pluginId, enabled) => {
     try {
       const pluginsOverview = await api.setPluginEnabled(pluginId, enabled);
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
     } catch (err) {
       get().showToast(String(err), "error");
@@ -91,6 +98,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   savePluginSettings: async (pluginId, settings) => {
     try {
       const pluginsOverview = await api.savePluginSettings(pluginId, settings);
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       return true;
     } catch (err) {

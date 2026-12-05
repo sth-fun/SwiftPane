@@ -215,6 +215,8 @@ export const en = {
     modifiedLabel: "Date Modified",
     sizeLabel: "Size",
     typeLabel: "Type",
+    useBuiltinPreview: "Built-in Preview",
+    usePluginPreview: "Plugin: {title}",
   },
   relativeTime: {
     justNow: "Just now",
@@ -513,6 +515,15 @@ export const en = {
     resetDefaults: "Reset Defaults",
     settingsSaved: "Plugin settings saved",
     maintainerLabel: "by {maintainer}",
+    kindDeclarative: "Declarative",
+    kindScript: "Script (Worker)",
+    kindNativeVfs: "Native VFS",
+    restartWorker: "Restart",
+    lastDuration: "Last: {ms} ms",
+    errorCountLabel: "Errors: {count}",
+    vfsSchemesLabel: "Schemes: {schemes}",
+    previewersCount: "{count} Previewer(s)",
+    columnsCount: "{count} Column(s)",
   },
 } as const;
 

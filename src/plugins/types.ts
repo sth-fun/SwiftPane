@@ -1,4 +1,4 @@
-import type { FileEntry } from "../types";
+import type { FileEntry, ProviderCapabilities } from "../types";
 
 export type PluginKind = "declarative" | "script" | "native-vfs";
 export type PluginSource = "builtin" | "user";
@@ -65,10 +65,33 @@ export interface PluginSettingField {
   options: PluginSettingOption[];
 }
 
+export interface PluginPreviewerContribution {
+  id: string;
+  title: string;
+  extensions: string[];
+  priority: number;
+}
+
+export interface PluginColumnContribution {
+  id: string;
+  label: string;
+  defaultWidth: number;
+  align: "left" | "right";
+}
+
+export interface PluginVfsContribution {
+  scheme: string;
+  label: string;
+  capabilities: ProviderCapabilities;
+}
+
 export interface PluginContributes {
   actions: PluginActionContribution[];
   themes: PluginThemeContribution[];
   settings: PluginSettingField[];
+  previewers?: PluginPreviewerContribution[];
+  columns?: PluginColumnContribution[];
+  vfs?: PluginVfsContribution[];
 }
 
 export interface PluginRecord {
@@ -104,6 +127,70 @@ export interface PluginExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+}
+
+export interface PluginFileStat {
+  path: string;
+  name: string;
+  size: number;
+  isDir: boolean;
+  modifiedMs: number;
+  createdMs: number;
+}
+
+export interface PluginReadTextResult {
+  content: string;
+  truncated: boolean;
+  size: number;
+}
+
+export type PluginPreviewOutput =
+  | {
+      kind: "text";
+      content: string;
+      language?: string;
+    }
+  | {
+      kind: "table";
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      kind: "keyValue";
+      pairs: Array<{ label: string; value: string }>;
+    }
+  | {
+      kind: "html";
+      html: string;
+    }
+  | {
+      kind: "iframe";
+      html: string;
+    };
+
+export interface PluginActionResult {
+  message?: string;
+  refresh?: boolean;
+}
+
+export interface ResolvedPluginPreviewer {
+  pluginId: string;
+  pluginName: string;
+  previewer: PluginPreviewerContribution;
+}
+
+export interface ResolvedPluginColumn {
+  fullKey: string;
+  pluginId: string;
+  pluginName: string;
+  column: PluginColumnContribution;
+}
+
+export interface PluginWorkerStats {
+  status: "idle" | "active" | "tripped";
+  lastDurationMs: number | null;
+  errorCount: number;
+  lastError: string | null;
 }
 
 export interface ResolvedPluginAction {

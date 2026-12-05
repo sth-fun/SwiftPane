@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   collectMatchingContextActions,
+  getActivePluginColumns,
+  getMatchingPluginPreviewer,
   groupContextMenuActions,
   matchesPluginWhen,
 } from "./registry";
@@ -213,5 +215,70 @@ describe("plugin registry matching", () => {
       ]);
     }
     expect(grouped[1].kind).toBe("action");
+  });
+
+  it("matches script previewers by extension & priority, resolves active columns, and includes script actions without command", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
+      plugins: [
+        {
+          id: "com.example.inspector",
+          name: "Script Inspector",
+          version: "1.0.0",
+          description: "",
+          maintainer: "Example",
+          kind: "script",
+          source: "user",
+          status: "idle",
+          enabled: true,
+          permissions: ["ui:action", "ui:preview", "ui:column"],
+          settings: {},
+          error: null,
+          contributes: {
+            themes: [],
+            settings: [],
+            actions: [
+              {
+                id: "analyze",
+                title: "Analyze Script",
+                locations: ["contextMenu"],
+                when: { selection: "singleFile" },
+              },
+            ],
+            previewers: [
+              { id: "low", title: "Generic Text", extensions: ["csv"], priority: 1 },
+              { id: "high", title: "CSV Table", extensions: [".csv", "tsv"], priority: 10 },
+            ],
+            columns: [
+              { id: "lines", label: "Lines", defaultWidth: 80, align: "right" },
+            ],
+          },
+        },
+      ],
+    };
+
+    const csvEntry = makeEntry("report.csv", false);
+    const matched = getMatchingPluginPreviewer(overview, csvEntry);
+    expect(matched?.previewer.id).toBe("high");
+
+    // Directories never trigger file previewers
+    expect(getMatchingPluginPreviewer(overview, makeEntry("folder", true))).toBeNull();
+
+    // Tripped plugins are excluded
+    const tripped = new Set(["com.example.inspector"]);
+    expect(getMatchingPluginPreviewer(overview, csvEntry, tripped)).toBeNull();
+    expect(getActivePluginColumns(overview, tripped)).toEqual([]);
+
+    const cols = getActivePluginColumns(overview);
+    expect(cols).toHaveLength(1);
+    expect(cols[0].fullKey).toBe("plugin:com.example.inspector:lines");
+
+    const scriptActions = collectMatchingContextActions(overview, {
+      isBlankArea: false,
+      entries: [csvEntry],
+      cwd: "D:\\Work",
+    });
+    expect(scriptActions.map((a) => a.action.id)).toEqual(["analyze"]);
   });
 });

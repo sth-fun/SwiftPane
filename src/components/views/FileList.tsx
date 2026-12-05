@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Folder, Loader2 } from "lucide-react";
 import { getDictionary } from "../../i18n";
@@ -6,6 +13,8 @@ import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath } from "../../lib/format";
 import { openNativeMenuFromEvent } from "../../lib/nativeMenu";
 import { api } from "../../lib/tauri";
+import { getActivePluginColumns, makePluginColumnKey } from "../../plugins/registry";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId } from "../../types";
 import { FileListColumnMenu, FileListHeader } from "./fileList/FileListHeader";
@@ -101,6 +110,28 @@ export const FileList: React.FC<FileListProps> = ({
   const setTabViewMode = useAppStore((s) => s.setTabViewMode);
   const refreshPane = useAppStore((s) => s.refreshPane);
   const showToast = useAppStore((s) => s.showToast);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
+
+  const workerStats = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
+  const trippedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, st] of Object.entries(workerStats)) {
+      if (st.status === "tripped") ids.add(id);
+    }
+    return ids;
+  }, [workerStats]);
+  const pluginColumns = useMemo(
+    () => getActivePluginColumns(pluginsOverview, trippedIds),
+    [pluginsOverview, trippedIds]
+  );
+
+  const pluginCellCacheRef = useRef<Map<string, string>>(new Map());
+  const [pluginCellValuesByPath, setPluginCellValuesByPath] = useState<
+    Record<string, Record<string, string>>
+  >({});
 
   const viewMode = currentTab.viewMode ?? "details";
   const viewModeRef = useRef(viewMode);
@@ -248,6 +279,7 @@ export const FileList: React.FC<FileListProps> = ({
     autoFitAllColumns,
   } = useFileListColumns({
     visibleColumns,
+    pluginColumns,
     columnWidths,
     dateFormat,
     sizeFormat,
@@ -492,6 +524,116 @@ export const FileList: React.FC<FileListProps> = ({
     []
   );
 
+  useEffect(() => {
+    pluginCellCacheRef.current.clear();
+    setPluginCellValuesByPath({});
+  }, [pluginsOverview, refreshEpoch]);
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const visibleRangeKey =
+    !gridLayout && pluginColumns.length > 0 && virtualItems.length > 0
+      ? `${virtualItems[0].index}-${virtualItems[virtualItems.length - 1].index}:${virtualItems.length}`
+      : "";
+
+  useEffect(() => {
+    if (!visibleRangeKey || pluginColumns.length === 0 || !pluginsOverview) {
+      return;
+    }
+    const [rangePart] = visibleRangeKey.split(":");
+    const [startStr, endStr] = rangePart.split("-");
+    const startIdx = Number(startStr);
+    const endIdx = Number(endStr);
+    if (!Number.isFinite(startIdx) || !Number.isFinite(endIdx)) return;
+
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (ac.signal.aborted) return;
+      const visibleSlice = sortedEntries.slice(startIdx, endIdx + 1);
+      if (visibleSlice.length === 0) return;
+
+      const byPlugin = new Map<
+        string,
+        { colIds: Set<string>; entries: FileEntry[] }
+      >();
+
+      const hydratedFromCache: Record<string, Record<string, string>> = {};
+
+      for (const entry of visibleSlice) {
+        for (const pCol of pluginColumns) {
+          const cacheKey = `${pCol.fullKey}::${entry.path}::${entry.modifiedMs}`;
+          const cached = pluginCellCacheRef.current.get(cacheKey);
+          if (cached !== undefined) {
+            if (cached.length > 0) {
+              hydratedFromCache[entry.path] = hydratedFromCache[entry.path] ?? {};
+              hydratedFromCache[entry.path][pCol.fullKey] = cached;
+            }
+            continue;
+          }
+          let group = byPlugin.get(pCol.pluginId);
+          if (!group) {
+            group = { colIds: new Set(), entries: [] };
+            byPlugin.set(pCol.pluginId, group);
+          }
+          group.colIds.add(pCol.column.id);
+          if (!group.entries.includes(entry)) {
+            group.entries.push(entry);
+          }
+        }
+      }
+
+      if (Object.keys(hydratedFromCache).length > 0) {
+        setPluginCellValuesByPath((prev) => ({ ...prev, ...hydratedFromCache }));
+      }
+
+      for (const [pluginId, group] of byPlugin.entries()) {
+        const plugin = pluginsOverview.plugins.find((p) => p.id === pluginId);
+        if (!plugin) continue;
+        const colIds = Array.from(group.colIds);
+        for (let i = 0; i < group.entries.length; i += 30) {
+          const batch = group.entries.slice(i, i + 30);
+          void pluginWorkerHost
+            .resolveColumns(plugin, colIds, batch, ac.signal)
+            .then((resolved) => {
+              if (ac.signal.aborted) return;
+              const patch: Record<string, Record<string, string>> = {};
+              for (const entry of batch) {
+                for (const colId of colIds) {
+                  const fullKey = makePluginColumnKey(pluginId, colId);
+                  const val = resolved?.[colId]?.[entry.path];
+                  const normalized = val === undefined || val === null ? "" : String(val);
+                  pluginCellCacheRef.current.set(
+                    `${fullKey}::${entry.path}::${entry.modifiedMs}`,
+                    normalized
+                  );
+                  if (normalized.length > 0) {
+                    patch[entry.path] = patch[entry.path] ?? {};
+                    patch[entry.path][fullKey] = normalized;
+                  }
+                }
+              }
+              if (Object.keys(patch).length > 0) {
+                setPluginCellValuesByPath((prev) => {
+                  const next = { ...prev };
+                  for (const [path, vals] of Object.entries(patch)) {
+                    next[path] = { ...(next[path] ?? {}), ...vals };
+                  }
+                  return next;
+                });
+              }
+            })
+            .catch(() => {
+              // Handled by workerHost circuit breaker & runtime status
+            });
+        }
+      }
+    }, 50);
+
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [visibleRangeKey, pluginColumns, pluginsOverview, sortedEntries, cwd]);
+
   const renderConnectingFallback = () => (
     <>
       <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
@@ -582,6 +724,7 @@ export const FileList: React.FC<FileListProps> = ({
               headerRowRef={headerRowRef}
               paneId={paneId}
               visibleColumns={visibleColumns}
+              pluginColumns={pluginColumns}
               sortField={currentTab.sortField}
               sortDirection={currentTab.sortDirection}
               gridTemplate={gridTemplate}
@@ -688,6 +831,12 @@ export const FileList: React.FC<FileListProps> = ({
                         rowHeight={rowHeight}
                         gridTemplate={gridTemplate}
                         visibleColumns={visibleColumns}
+                        pluginColumns={pluginColumns.length > 0 ? pluginColumns : undefined}
+                        pluginCellValues={
+                          pluginColumns.length > 0
+                            ? pluginCellValuesByPath[entry.path]
+                            : undefined
+                        }
                         dateFormat={dateFormat}
                         sizeFormat={sizeFormat}
                         locale={locale}

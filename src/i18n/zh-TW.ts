@@ -217,6 +217,8 @@ export const zhTW: Translations = {
     modifiedLabel: "修改日期",
     sizeLabel: "大小",
     typeLabel: "類型",
+    useBuiltinPreview: "內建預覽",
+    usePluginPreview: "外掛：{title}",
   },
   relativeTime: {
     justNow: "剛剛",
@@ -514,5 +516,14 @@ export const zhTW: Translations = {
     resetDefaults: "重設為預設",
     settingsSaved: "已儲存外掛程式設定",
     maintainerLabel: "維護者：{maintainer}",
+    kindDeclarative: "宣告式",
+    kindScript: "指令碼 (Worker)",
+    kindNativeVfs: "原生 VFS",
+    restartWorker: "重新啟動",
+    lastDuration: "上次耗時：{ms} ms",
+    errorCountLabel: "錯誤：{count}",
+    vfsSchemesLabel: "通訊協定：{schemes}",
+    previewersCount: "{count} 個預覽器",
+    columnsCount: "{count} 個自訂欄位",
   },
 };

@@ -1,10 +1,13 @@
 import { extractUriScheme } from "../lib/directoryProvider";
+import type { FileEntry } from "../types";
 import type {
   ActionMatchInput,
   PluginContextMenuEntry,
   PluginWhenClause,
   PluginsOverview,
   ResolvedPluginAction,
+  ResolvedPluginColumn,
+  ResolvedPluginPreviewer,
 } from "./types";
 
 const PLUGIN_THEME_STYLE_ID = "swiftpane-plugin-theme";
@@ -57,13 +60,20 @@ export function matchesPluginWhen(
 
 export function collectMatchingContextActions(
   overview: PluginsOverview | null,
-  ctx: ActionMatchInput
+  ctx: ActionMatchInput,
+  trippedIds?: ReadonlySet<string>
 ): ResolvedPluginAction[] {
   if (!overview || overview.safeMode) return [];
   const results: ResolvedPluginAction[] = [];
 
   for (const plugin of overview.plugins) {
-    if (!plugin.enabled || plugin.status === "disabled" || plugin.status === "error" || plugin.status === "tripped") {
+    if (
+      !plugin.enabled ||
+      plugin.status === "disabled" ||
+      plugin.status === "error" ||
+      plugin.status === "tripped" ||
+      trippedIds?.has(plugin.id)
+    ) {
       continue;
     }
     for (const action of plugin.contributes.actions) {
@@ -73,7 +83,7 @@ export function collectMatchingContextActions(
       ) {
         continue;
       }
-      if (!action.command) continue;
+      if (plugin.kind === "declarative" && !action.command) continue;
       if (!matchesPluginWhen(action.when, ctx)) continue;
       results.push({
         key: `${plugin.id}:${action.id}`,
@@ -84,6 +94,77 @@ export function collectMatchingContextActions(
     }
   }
   return results;
+}
+
+export function makePluginColumnKey(pluginId: string, colId: string): string {
+  return `plugin:${pluginId}:${colId}`;
+}
+
+export function getActivePluginColumns(
+  overview: PluginsOverview | null,
+  trippedIds?: ReadonlySet<string>
+): ResolvedPluginColumn[] {
+  if (!overview || overview.safeMode) return [];
+  const cols: ResolvedPluginColumn[] = [];
+  for (const plugin of overview.plugins) {
+    if (
+      !plugin.enabled ||
+      plugin.kind !== "script" ||
+      plugin.status === "disabled" ||
+      plugin.status === "error" ||
+      plugin.status === "tripped" ||
+      trippedIds?.has(plugin.id)
+    ) {
+      continue;
+    }
+    for (const column of plugin.contributes.columns ?? []) {
+      cols.push({
+        fullKey: makePluginColumnKey(plugin.id, column.id),
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        column,
+      });
+    }
+  }
+  return cols;
+}
+
+export function getMatchingPluginPreviewer(
+  overview: PluginsOverview | null,
+  entry: FileEntry | null,
+  trippedIds?: ReadonlySet<string>
+): ResolvedPluginPreviewer | null {
+  if (!overview || overview.safeMode || !entry || entry.isDir) return null;
+  const ext = normalizeExt(entry.extension);
+  let best: ResolvedPluginPreviewer | null = null;
+
+  for (const plugin of overview.plugins) {
+    if (
+      !plugin.enabled ||
+      plugin.kind !== "script" ||
+      plugin.status === "disabled" ||
+      plugin.status === "error" ||
+      plugin.status === "tripped" ||
+      trippedIds?.has(plugin.id)
+    ) {
+      continue;
+    }
+    for (const previewer of plugin.contributes.previewers ?? []) {
+      const normalizedExts = previewer.extensions.map(normalizeExt).filter(Boolean);
+      const matches =
+        normalizedExts.includes("*") ||
+        (ext.length > 0 && normalizedExts.includes(ext));
+      if (!matches) continue;
+      if (!best || previewer.priority > best.previewer.priority) {
+        best = {
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+          previewer,
+        };
+      }
+    }
+  }
+  return best;
 }
 
 export function groupContextMenuActions(

@@ -217,6 +217,8 @@ export const zhCN: Translations = {
     modifiedLabel: "修改日期",
     sizeLabel: "大小",
     typeLabel: "类型",
+    useBuiltinPreview: "内置预览",
+    usePluginPreview: "插件：{title}",
   },
   relativeTime: {
     justNow: "刚刚",
@@ -514,5 +516,14 @@ export const zhCN: Translations = {
     resetDefaults: "恢复默认",
     settingsSaved: "插件设置已保存",
     maintainerLabel: "维护者：{maintainer}",
+    kindDeclarative: "声明式",
+    kindScript: "脚本 (Worker)",
+    kindNativeVfs: "原生 VFS",
+    restartWorker: "重启",
+    lastDuration: "最近耗时：{ms} ms",
+    errorCountLabel: "异常：{count}",
+    vfsSchemesLabel: "协议：{schemes}",
+    previewersCount: "{count} 个预览器",
+    columnsCount: "{count} 个自定义列",
   },
 };

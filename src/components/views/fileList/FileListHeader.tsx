@@ -5,6 +5,7 @@ import { ALL_COLUMNS, COLUMN_MAP } from "../../../lib/columns";
 import { hasCustomFolderSort } from "../../../lib/folderPrefs";
 import { useAppStore } from "../../../stores/useAppStore";
 import { PopupMenuContainer } from "../../common/PopupMenu";
+import type { ResolvedPluginColumn } from "../../../plugins/types";
 import type {
   ColumnKey,
   PaneId,
@@ -17,6 +18,7 @@ interface FileListHeaderProps {
   headerRowRef: React.RefObject<HTMLDivElement | null>;
   paneId: PaneId;
   visibleColumns: ColumnKey[];
+  pluginColumns?: ResolvedPluginColumn[];
   sortField: SortField;
   sortDirection: SortDirection;
   gridTemplate: string;
@@ -35,6 +37,7 @@ export const FileListHeader: React.FC<FileListHeaderProps> = React.memo(({
   headerRowRef,
   paneId,
   visibleColumns,
+  pluginColumns = [],
   sortField,
   sortDirection,
   gridTemplate,
@@ -140,6 +143,17 @@ export const FileListHeader: React.FC<FileListHeaderProps> = React.memo(({
           </div>
         );
       })}
+      {pluginColumns.map((pCol) => (
+        <div
+          key={pCol.fullKey}
+          title={`${pCol.pluginName}: ${pCol.column.label}`}
+          className={`flex items-center h-full pr-2 min-w-0 truncate ${
+            pCol.column.align === "right" ? "justify-end pr-1" : "justify-start"
+          }`}
+        >
+          <span className="truncate">{pCol.column.label}</span>
+        </div>
+      ))}
     </div>
   );
 });

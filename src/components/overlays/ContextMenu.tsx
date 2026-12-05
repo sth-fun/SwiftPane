@@ -38,6 +38,7 @@ import {
   groupContextMenuActions,
 } from "../../plugins/registry";
 import type { ResolvedPluginAction } from "../../plugins/types";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   PopupMenuContainer,
@@ -160,14 +161,34 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     void fn();
   };
 
-  const runPluginAction = (item: ResolvedPluginAction) =>
-    closeAndRun(() =>
+  const runPluginAction = (item: ResolvedPluginAction) => {
+    const actionCtx = {
+      cwd,
+      paths: targetPaths,
+      isBlankArea,
+    };
+    const pluginRecord = pluginsOverview?.plugins.find(
+      (p) => p.id === item.pluginId
+    );
+    if (!item.action.command && pluginRecord?.kind === "script") {
+      return closeAndRun(() =>
+        pluginWorkerHost
+          .invokeAction(pluginRecord, item.action.id, actionCtx)
+          .then((res) => {
+            if (res?.message) {
+              showToast(res.message);
+            }
+            if (res?.refresh) {
+              return refreshBothPanes();
+            }
+            return undefined;
+          })
+          .catch((err) => showToast(String(err), "error"))
+      );
+    }
+    return closeAndRun(() =>
       api
-        .executePluginAction(item.pluginId, item.action.id, {
-          cwd,
-          paths: targetPaths,
-          isBlankArea,
-        })
+        .executePluginAction(item.pluginId, item.action.id, actionCtx)
         .then((res) => {
           if (res.timedOut) {
             showToast(t.plugins.actionTimedOut, "error");
@@ -182,6 +203,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         })
         .catch((err) => showToast(String(err), "error"))
     );
+  };
 
   return (
     <>
@@ -368,11 +390,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {(() => {
         const pluginEntries = groupContextMenuActions(
-          collectMatchingContextActions(pluginsOverview, {
-            isBlankArea,
-            entries,
-            cwd,
-          })
+          collectMatchingContextActions(
+            pluginsOverview,
+            {
+              isBlankArea,
+              entries,
+              cwd,
+            },
+            pluginWorkerHost.getTrippedIds()
+          )
         );
         if (pluginEntries.length === 0) return null;
 

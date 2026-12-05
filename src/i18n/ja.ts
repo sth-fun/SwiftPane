@@ -217,6 +217,8 @@ export const ja: Translations = {
     modifiedLabel: "更新日時",
     sizeLabel: "サイズ",
     typeLabel: "種類",
+    useBuiltinPreview: "組み込みプレビュー",
+    usePluginPreview: "プラグイン: {title}",
   },
   relativeTime: {
     justNow: "たった今",
@@ -514,5 +516,14 @@ export const ja: Translations = {
     resetDefaults: "既定値に戻す",
     settingsSaved: "プラグイン設定を保存しました",
     maintainerLabel: "メンテナー: {maintainer}",
+    kindDeclarative: "宣言型",
+    kindScript: "スクリプト (Worker)",
+    kindNativeVfs: "ネイティブ VFS",
+    restartWorker: "再起動",
+    lastDuration: "前回: {ms} ms",
+    errorCountLabel: "エラー: {count}",
+    vfsSchemesLabel: "スキーム: {schemes}",
+    previewersCount: "プレビュー {count} 件",
+    columnsCount: "列 {count} 件",
   },
 };

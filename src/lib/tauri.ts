@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   PluginActionContext,
   PluginExecResult,
+  PluginFileStat,
+  PluginReadTextResult,
   PluginSettingValue,
   PluginsOverview,
 } from "../plugins/types";
@@ -54,6 +56,30 @@ export const api = {
     pluginId: string,
     settings: Record<string, PluginSettingValue>
   ) => invoke<PluginsOverview>("save_plugin_settings", { pluginId, settings }),
+  getPluginScript: (pluginId: string) =>
+    invoke<string>("get_plugin_script", { pluginId }),
+  pluginFsStat: (pluginId: string, path: string) =>
+    invoke<PluginFileStat>("plugin_fs_stat", { pluginId, path }),
+  pluginFsReadText: (pluginId: string, path: string, maxBytes?: number) =>
+    invoke<PluginReadTextResult>("plugin_fs_read_text", {
+      pluginId,
+      path,
+      maxBytes,
+    }),
+  pluginExecCommand: (
+    pluginId: string,
+    program: string,
+    args: string[],
+    cwd?: string,
+    timeoutMs?: number
+  ) =>
+    invoke<PluginExecResult>("plugin_exec_command", {
+      pluginId,
+      program,
+      args,
+      cwd,
+      timeoutMs,
+    }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

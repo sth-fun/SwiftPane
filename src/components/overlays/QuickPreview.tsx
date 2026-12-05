@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Marked } from "marked";
 import { ExternalLink, Maximize2, Minimize2, X, File as FileIcon } from "lucide-react";
 import {
@@ -10,6 +10,9 @@ import {
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
 import { api } from "../../lib/tauri";
+import { getMatchingPluginPreviewer } from "../../plugins/registry";
+import type { PluginPreviewOutput } from "../../plugins/types";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { FileEntry, PreviewData } from "../../types";
 
@@ -38,9 +41,24 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const t = getDictionary(locale);
   const previewTarget = useAppStore((s) => s.previewTarget);
   const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
+  const workerStats = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
+  const trippedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, st] of Object.entries(workerStats)) {
+      if (st.status === "tripped") ids.add(id);
+    }
+    return ids;
+  }, [workerStats]);
+
   const [data, setData] = useState<PreviewData | null>(null);
+  const [pluginOutput, setPluginOutput] = useState<PluginPreviewOutput | null>(null);
+  const [useBuiltinFallback, setUseBuiltinFallback] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actualSize, setActualSize] = useState(false);
@@ -48,34 +66,76 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const [renderMarkdown, setRenderMarkdown] = useState(true);
 
   const entry: FileEntry | null = previewTarget?.entry ?? null;
+  const matchedPreviewer = useMemo(
+    () => getMatchingPluginPreviewer(pluginsOverview, entry, trippedIds),
+    [pluginsOverview, entry, trippedIds]
+  );
+
+  useEffect(() => {
+    setUseBuiltinFallback(false);
+  }, [entry?.path]);
 
   useEffect(() => {
     if (!entry) return;
     let cancelled = false;
+    const ac = new AbortController();
     setData(null);
+    setPluginOutput(null);
     setLoading(true);
     setError(null);
     setActualSize(false);
 
-    void api
-      .getFilePreview(entry.path)
-      .then((res) => {
-        if (!cancelled) {
-          setData(res);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(String(err));
-          setLoading(false);
-        }
-      });
+    const loadBuiltin = () =>
+      api
+        .getFilePreview(entry.path)
+        .then((res) => {
+          if (!cancelled) {
+            setData(res);
+            setLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(String(err));
+            setLoading(false);
+          }
+        });
+
+    const pluginRecord = matchedPreviewer
+      ? pluginsOverview?.plugins.find((p) => p.id === matchedPreviewer.pluginId)
+      : undefined;
+
+    if (matchedPreviewer && pluginRecord && !useBuiltinFallback) {
+      void pluginWorkerHost
+        .invokePreview(pluginRecord, matchedPreviewer.previewer.id, entry, ac.signal)
+        .then((out) => {
+          if (cancelled) return;
+          if (out) {
+            setPluginOutput(out);
+            setLoading(false);
+          } else {
+            return loadBuiltin();
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            void loadBuiltin();
+          }
+        });
+    } else {
+      void loadBuiltin();
+    }
 
     return () => {
       cancelled = true;
+      ac.abort();
     };
-  }, [entry?.path]);
+  }, [
+    entry?.path,
+    matchedPreviewer?.pluginId,
+    matchedPreviewer?.previewer.id,
+    useBuiltinFallback,
+  ]);
 
   useEffect(() => {
     if (!entry) return;
@@ -177,6 +237,19 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {matchedPreviewer && (
+              <button
+                type="button"
+                onClick={() => setUseBuiltinFallback((v) => !v)}
+                className="h-7 px-2.5 rounded-md text-[12px] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90"
+              >
+                {useBuiltinFallback
+                  ? formatMessage(t.preview.usePluginPreview, {
+                      title: matchedPreviewer.previewer.title,
+                    })
+                  : t.preview.useBuiltinPreview}
+              </button>
+            )}
             {data?.kind === "image" && (
               <button
                 type="button"
@@ -252,6 +325,79 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
             <div className="flex-1 flex items-center justify-center text-[var(--danger)] px-6 text-center">
               {error}
             </div>
+          ) : pluginOutput && !useBuiltinFallback ? (
+            pluginOutput.kind === "text" ? (
+              <pre className="flex-1 overflow-auto p-4 m-0 mono-font text-[12.5px] leading-[1.55] text-[var(--text-primary)] whitespace-pre select-text">
+                {pluginOutput.content}
+              </pre>
+            ) : pluginOutput.kind === "table" ? (
+              <div className="flex-1 overflow-auto p-4">
+                <table className="w-full border-collapse text-[12.5px] select-text">
+                  <thead>
+                    <tr className="bg-[var(--bg-surface-subtle)] border-b border-[var(--border-subtle)]">
+                      {pluginOutput.headers.map((h, i) => (
+                        <th
+                          key={i}
+                          className="text-left font-semibold px-3 py-2 text-[var(--text-primary)] whitespace-nowrap"
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pluginOutput.rows.map((row, rIdx) => (
+                      <tr
+                        key={rIdx}
+                        className="border-b border-[var(--border-subtle)]/60 hover:bg-[var(--bg-hover)]"
+                      >
+                        {row.map((cell, cIdx) => (
+                          <td
+                            key={cIdx}
+                            className="px-3 py-1.5 text-[var(--text-secondary)] whitespace-nowrap"
+                          >
+                            {cell}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : pluginOutput.kind === "keyValue" ? (
+              <div className="flex-1 overflow-auto p-5">
+                <div className="max-w-[560px] mx-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)] text-[12.5px] select-text">
+                  {pluginOutput.pairs.map((pair, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-start justify-between gap-4 px-3.5 py-2"
+                    >
+                      <span className="text-[var(--text-muted)] shrink-0">
+                        {pair.label}
+                      </span>
+                      <span className="text-[var(--text-primary)] text-right break-all">
+                        {pair.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : pluginOutput.kind === "html" ? (
+              <div
+                onClick={handleMarkdownClick}
+                className="flex-1 overflow-auto px-6 py-4 md-preview text-[13.5px] select-text"
+                dangerouslySetInnerHTML={{
+                  __html: sanitizeHtml(pluginOutput.html),
+                }}
+              />
+            ) : (
+              <iframe
+                title={matchedPreviewer?.previewer.title ?? entry.name}
+                sandbox="allow-scripts"
+                srcDoc={pluginOutput.html}
+                className="w-full h-full border-0 bg-white flex-1"
+              />
+            )
           ) : data?.kind === "image" ? (
             <div className="flex-1 overflow-auto flex p-4 bg-[radial-gradient(circle,rgba(128,128,128,0.08)_1px,transparent_1px)] [background-size:16px_16px]">
               <img

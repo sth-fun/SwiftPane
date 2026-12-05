@@ -8,6 +8,7 @@ import {
   formatDateTime,
   iconUrl,
 } from "../../../lib/format";
+import type { ResolvedPluginColumn } from "../../../plugins/types";
 import type {
   ColumnKey,
   DateFormatMode,
@@ -23,6 +24,8 @@ interface FileListRowProps {
   rowHeight: number;
   gridTemplate: string;
   visibleColumns: ColumnKey[];
+  pluginColumns?: ResolvedPluginColumn[];
+  pluginCellValues?: Record<string, string>;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
   locale: LocaleCode;
@@ -73,6 +76,8 @@ export const FileListRow = React.memo<FileListRowProps>(({
   rowHeight,
   gridTemplate,
   visibleColumns,
+  pluginColumns,
+  pluginCellValues,
   dateFormat,
   sizeFormat,
   locale,
@@ -286,6 +291,20 @@ export const FileListRow = React.memo<FileListRowProps>(({
             );
           }
         }
+      })}
+      {pluginColumns?.map((pCol) => {
+        const val = pluginCellValues?.[pCol.fullKey];
+        return (
+          <div
+            key={pCol.fullKey}
+            title={val || undefined}
+            className={`truncate text-[var(--text-secondary)] pr-2 ${
+              pCol.column.align === "right" ? "text-right tabular-nums" : ""
+            }`}
+          >
+            {val && val.length > 0 ? val : "—"}
+          </div>
+        );
       })}
     </div>
   );
