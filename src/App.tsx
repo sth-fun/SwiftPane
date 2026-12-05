@@ -95,6 +95,10 @@ export function App() {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const splitResizeCleanupRef = useRef<(() => void) | null>(null);
+  const pluginInputDialogRef = useRef<PluginInputDialogRequest | null>(null);
+  pluginInputDialogRef.current = pluginInputDialog;
+  const pluginConfirmDialogRef = useRef<PluginConfirmDialogRequest | null>(null);
+  pluginConfirmDialogRef.current = pluginConfirmDialog;
 
   useEffect(() => () => splitResizeCleanupRef.current?.(), []);
 
@@ -220,6 +224,14 @@ export function App() {
 
     return () => {
       unsubStore();
+      if (pluginInputDialogRef.current) {
+        pluginInputDialogRef.current.resolve(null);
+        pluginInputDialogRef.current = null;
+      }
+      if (pluginConfirmDialogRef.current) {
+        pluginConfirmDialogRef.current.resolve(false);
+        pluginConfirmDialogRef.current = null;
+      }
       pluginWorkerHost.setWorkspaceBridge(null);
       pluginWorkerHost.setDialogBridge(null);
     };

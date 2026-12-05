@@ -322,4 +322,34 @@ describe("PluginWorkerHost", () => {
     expect(script).toContain("showInput:");
     expect(script).toContain("searchProviders");
   });
+
+  it("aborts in-flight fetchScript cleanly on reloadAll without spawning a zombie worker", async () => {
+    let resolveScript!: (code: string) => void;
+    const fetchScript = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveScript = resolve;
+        })
+    );
+    const createWorker = vi.fn();
+
+    const host = new PluginWorkerHost({
+      fetchScript,
+      createWorker,
+    });
+    const plugin = makeScriptPlugin("com.example.race");
+    const pendingCall = host.invokeAction(plugin, "run", {
+      cwd: "D:\\Work",
+      paths: [],
+      isBlankArea: true,
+    });
+
+    await vi.waitFor(() => expect(fetchScript).toHaveBeenCalledTimes(1));
+    host.reloadAll();
+    resolveScript("/* stale */");
+
+    await expect(pendingCall).rejects.toThrow(/cancelled/i);
+    expect(createWorker).not.toHaveBeenCalled();
+    expect(host.getStats(plugin.id).errorCount).toBe(0);
+  });
 });

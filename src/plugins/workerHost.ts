@@ -399,6 +399,8 @@ export class PluginWorkerHost {
   private readonly deps: Required<PluginWorkerHostDeps>;
   private workers = new Map<string, WorkerEntry>();
   private loadingPromises = new Map<string, Promise<WorkerEntry>>();
+  private hostGeneration = 1;
+  private pluginGenerations = new Map<string, number>();
   private trackers = new Map<string, PluginStateTracker>();
   private logs = new Map<string, PluginLogEntry[]>();
   private nextLogId = 1;
@@ -594,6 +596,7 @@ export class PluginWorkerHost {
   syncWithOverview(overview: PluginsOverview | null): void {
     let changed = false;
     if (!overview || overview.safeMode) {
+      this.hostGeneration += 1;
       if (this.workers.size > 0) {
         for (const id of Array.from(this.workers.keys())) {
           this.terminateWorkerOnly(id, false);
@@ -611,9 +614,16 @@ export class PluginWorkerHost {
       }
     }
 
+    for (const id of Array.from(this.loadingPromises.keys())) {
+      if (!activeById.has(id)) {
+        this.pluginGenerations.set(id, (this.pluginGenerations.get(id) ?? 0) + 1);
+      }
+    }
+
     for (const id of Array.from(this.workers.keys())) {
       const nextPlugin = activeById.get(id);
       if (!nextPlugin) {
+        this.pluginGenerations.set(id, (this.pluginGenerations.get(id) ?? 0) + 1);
         this.terminateWorkerOnly(id, true);
         changed = true;
       } else {
@@ -644,6 +654,10 @@ export class PluginWorkerHost {
   }
 
   resetPlugin(pluginId: string): void {
+    this.pluginGenerations.set(
+      pluginId,
+      (this.pluginGenerations.get(pluginId) ?? 0) + 1
+    );
     this.terminateWorkerOnly(pluginId, true);
     const tracker = this.trackers.get(pluginId);
     if (tracker) {
@@ -660,6 +674,8 @@ export class PluginWorkerHost {
   }
 
   reloadAll(): void {
+    this.hostGeneration += 1;
+    this.pluginGenerations.clear();
     for (const pending of this.pendingEvents.values()) {
       clearTimeout(pending.timer);
     }
@@ -749,8 +765,20 @@ export class PluginWorkerHost {
       return inflight;
     }
 
+    const startHostGen = this.hostGeneration;
+    const startPluginGen = this.pluginGenerations.get(plugin.id) ?? 0;
+
     const loadPromise = (async () => {
       const source = await this.deps.fetchScript(plugin.id);
+      if (
+        this.hostGeneration !== startHostGen ||
+        (this.pluginGenerations.get(plugin.id) ?? 0) !== startPluginGen ||
+        this.isTripped(plugin.id)
+      ) {
+        throw new CancelledWorkerLoadError(
+          `Plugin '${plugin.id}' worker load cancelled`
+        );
+      }
       const bootstrap = buildWorkerBootstrapScript(source, plugin.settings ?? {});
       const worker = this.deps.createWorker(bootstrap, plugin.id);
 
@@ -783,6 +811,9 @@ export class PluginWorkerHost {
       this.emitChange();
       return entry;
     })().catch((err) => {
+      if (err instanceof CancelledWorkerLoadError) {
+        throw err;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       this.recordFailure(plugin.id, msg, true);
       throw err instanceof Error ? err : new Error(msg);
@@ -1201,3 +1232,5 @@ export class PluginWorkerHost {
 }
 
 export const pluginWorkerHost = new PluginWorkerHost();
+
+class CancelledWorkerLoadError extends Error {}
