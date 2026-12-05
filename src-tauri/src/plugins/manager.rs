@@ -21,7 +21,8 @@ use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zip::ZipArchive;
 
@@ -108,6 +109,7 @@ struct ManagerState {
 
 pub struct PluginManager {
     state: RwLock<ManagerState>,
+    storage_lock: Mutex<()>,
     bulkhead: PluginBulkhead,
 }
 
@@ -175,15 +177,43 @@ fn load_disabled_ids(state_file: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-fn save_disabled_ids(state_file: &Path, disabled_ids: &HashSet<String>) -> Result<(), String> {
-    if let Some(parent) = state_file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create state folder: {}", e))?;
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    static WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Invalid target path '{}'", path.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Failed creating folder '{}': {}", parent.display(), e))?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
+    let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{}.tmp-{}-{}", name, std::process::id(), seq));
+
+    if let Err(err) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed writing '{}': {}", path.display(), err));
     }
+
+    if let Err(err) = fs::rename(&tmp, path) {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+            if let Err(retry_err) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Failed saving '{}': {}", path.display(), retry_err));
+            }
+        } else {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed saving '{}': {}", path.display(), err));
+        }
+    }
+    Ok(())
+}
+
+fn save_disabled_ids(state_file: &Path, disabled_ids: &HashSet<String>) -> Result<(), String> {
     let mut ids: Vec<String> = disabled_ids.iter().cloned().collect();
     ids.sort();
     let json = serde_json::to_string_pretty(&PersistedPluginState { disabled_ids: ids })
         .map_err(|e| format!("Serialize plugin state failed: {}", e))?;
-    fs::write(state_file, json).map_err(|e| format!("Save plugin state failed: {}", e))
+    atomic_write_bytes(state_file, json.as_bytes())
 }
 
 impl PluginManager {
@@ -218,6 +248,7 @@ impl PluginManager {
                 folder_roots: HashMap::new(),
                 registered_vfs_ids: Vec::new(),
             }),
+            storage_lock: Mutex::new(()),
             bulkhead: PluginBulkhead::default(),
         };
         let _ = manager.reload();
@@ -238,15 +269,12 @@ impl PluginManager {
         settings: &HashMap<String, Value>,
     ) -> Result<(), String> {
         let plugin_data_dir = data_dir.join(id_key);
-        fs::create_dir_all(&plugin_data_dir)
-            .map_err(|e| format!("Failed to create plugin data folder: {}", e))?;
         let json = serde_json::to_string_pretty(settings)
             .map_err(|e| format!("Serialize plugin settings failed: {}", e))?;
         if json.len() as u64 > MAX_SETTINGS_BYTES {
             return Err("Plugin settings exceed maximum allowed size".to_string());
         }
-        fs::write(plugin_data_dir.join("settings.json"), json)
-            .map_err(|e| format!("Save plugin settings failed: {}", e))
+        atomic_write_bytes(&plugin_data_dir.join("settings.json"), json.as_bytes())
     }
 
     fn scan_locked(guard: &mut ManagerState) {
@@ -1419,12 +1447,20 @@ impl PluginManager {
 
     pub fn storage_get(&self, plugin_id: &str, key: &str) -> Result<Option<Value>, String> {
         let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let _storage_guard = self
+            .storage_lock
+            .lock()
+            .map_err(|_| "Plugin storage lock poisoned".to_string())?;
         let map = Self::load_kv_storage(&dir.join("storage.json"));
         Ok(map.get(&clean_key).cloned())
     }
 
     pub fn storage_set(&self, plugin_id: &str, key: &str, value: Value) -> Result<(), String> {
         let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let _storage_guard = self
+            .storage_lock
+            .lock()
+            .map_err(|_| "Plugin storage lock poisoned".to_string())?;
         let storage_file = dir.join("storage.json");
         let mut map = Self::load_kv_storage(&storage_file);
         if !map.contains_key(&clean_key) && map.len() >= MAX_PLUGIN_STORAGE_KEYS {
@@ -1439,13 +1475,15 @@ impl PluginManager {
         if json.len() as u64 > MAX_PLUGIN_STORAGE_BYTES {
             return Err("Plugin storage exceeds 2 MB quota".to_string());
         }
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("Failed to create plugin data folder: {}", e))?;
-        fs::write(&storage_file, json).map_err(|e| format!("Failed to save plugin storage: {}", e))
+        atomic_write_bytes(&storage_file, json.as_bytes())
     }
 
     pub fn storage_delete(&self, plugin_id: &str, key: &str) -> Result<(), String> {
         let (dir, clean_key) = self.require_active_script_storage_paths(plugin_id, key)?;
+        let _storage_guard = self
+            .storage_lock
+            .lock()
+            .map_err(|_| "Plugin storage lock poisoned".to_string())?;
         let storage_file = dir.join("storage.json");
         if !storage_file.is_file() {
             return Ok(());
@@ -1454,8 +1492,7 @@ impl PluginManager {
         if map.remove(&clean_key).is_some() {
             let json = serde_json::to_string(&map)
                 .map_err(|e| format!("Serialize plugin storage failed: {}", e))?;
-            fs::write(&storage_file, json)
-                .map_err(|e| format!("Failed to update plugin storage: {}", e))?;
+            atomic_write_bytes(&storage_file, json.as_bytes())?;
         }
         Ok(())
     }
