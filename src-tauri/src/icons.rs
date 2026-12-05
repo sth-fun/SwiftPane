@@ -59,6 +59,44 @@ impl Drop for ShellPermit<'_> {
     }
 }
 
+pub struct IconPayload {
+    pub bytes: Vec<u8>,
+    pub cacheable: bool,
+}
+
+fn cache_key_in_dir(key: &str, dir_path: &str) -> bool {
+    if key.starts_with("__") {
+        return false;
+    }
+    let dir_norm = normalize_dir_path(dir_path).to_ascii_lowercase();
+    let dir_trimmed = dir_norm.trim_end_matches(['\\', '/']);
+    if dir_trimmed.is_empty() {
+        return false;
+    }
+    let dir_prefix = format!("{}\\", dir_trimmed);
+    let path_part = key.split('|').next().unwrap_or("");
+    path_part == dir_trimmed || path_part.starts_with(&dir_prefix)
+}
+
+fn evict_dir_from_lru(cache: &Mutex<LruCache<String, Vec<u8>>>, dir_path: &str) -> usize {
+    let Ok(mut guard) = cache.lock() else {
+        return 0;
+    };
+    let doomed: Vec<String> = guard
+        .iter()
+        .map(|(k, _)| k)
+        .filter(|k| cache_key_in_dir(k, dir_path))
+        .cloned()
+        .collect();
+    let mut removed = 0;
+    for key in doomed {
+        if guard.pop(&key).is_some() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 pub struct IconCache {
     icons: Mutex<LruCache<String, Vec<u8>>>,
     thumbs: Mutex<LruCache<String, Vec<u8>>>,
@@ -67,6 +105,16 @@ pub struct IconCache {
 }
 
 impl IconCache {
+    #[cfg(test)]
+    fn new_for_test() -> Self {
+        Self {
+            icons: Mutex::new(LruCache::new(NonZeroUsize::new(32).unwrap())),
+            thumbs: Mutex::new(LruCache::new(NonZeroUsize::new(32).unwrap())),
+            attr_lock: Mutex::new(()),
+            limiter: ShellLimiter::new(1),
+        }
+    }
+
     pub fn global() -> &'static Arc<IconCache> {
         static CACHE: OnceLock<Arc<IconCache>> = OnceLock::new();
         CACHE.get_or_init(|| {
@@ -79,13 +127,17 @@ impl IconCache {
         })
     }
 
+    pub fn invalidate_dir(&self, dir_path: &str) -> usize {
+        evict_dir_from_lru(&self.icons, dir_path) + evict_dir_from_lru(&self.thumbs, dir_path)
+    }
+
     pub fn get_icon_png(
         &self,
         path: &str,
         size: i32,
         is_dir_hint: Option<bool>,
         ext_hint: Option<&str>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<IconPayload> {
         let clamped = size.clamp(16, 256);
         let attr_size = if clamped <= 16 { 16 } else { 32 };
 
@@ -115,8 +167,17 @@ impl IconCache {
                 );
 
             if has_unique_icon {
+                let meta = std::fs::metadata(&norm).ok();
+                let mtime = meta.as_ref().map(|m| m.last_write_time()).unwrap_or(0);
+                let file_size = meta.as_ref().map(|m| m.file_size()).unwrap_or(0);
                 (
-                    format!("{}|{}", norm.to_lowercase(), clamped),
+                    format!(
+                        "{}|{}|{}|{}",
+                        norm.to_lowercase(),
+                        clamped,
+                        mtime,
+                        file_size
+                    ),
                     false,
                     Some(ext),
                     Some(norm),
@@ -133,7 +194,10 @@ impl IconCache {
 
         if let Ok(mut guard) = self.icons.lock() {
             if let Some(cached) = guard.get(&key) {
-                return Some(cached.clone());
+                return Some(IconPayload {
+                    bytes: cached.clone(),
+                    cacheable: true,
+                });
             }
         }
 
@@ -141,37 +205,51 @@ impl IconCache {
             let _permit = self.limiter.acquire();
             if let Ok(mut guard) = self.icons.lock() {
                 if let Some(cached) = guard.get(&key) {
-                    return Some(cached.clone());
+                    return Some(IconPayload {
+                        bytes: cached.clone(),
+                        cacheable: true,
+                    });
                 }
             }
             let norm_clone = norm.clone();
-            let png_bytes =
+            if let Some(png_bytes) =
                 run_sta(move || Ok(render_shell_image_sync(&norm_clone, clamped, false, false)))
                     .ok()
                     .flatten()
-                    .or_else(|| {
-                        let _g = self.attr_lock.lock().ok();
-                        let ext = attr_ext.as_deref().unwrap_or("");
-                        let fake_name = if ext.is_empty() {
-                            "file".to_string()
-                        } else {
-                            format!("file.{}", ext)
-                        };
-                        run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, attr_size)))
-                            .ok()
-                            .flatten()
-                    })?;
-
-            if let Ok(mut guard) = self.icons.lock() {
-                guard.put(key, png_bytes.clone());
+            {
+                if let Ok(mut guard) = self.icons.lock() {
+                    guard.put(key, png_bytes.clone());
+                }
+                return Some(IconPayload {
+                    bytes: png_bytes,
+                    cacheable: true,
+                });
             }
-            return Some(png_bytes);
+
+            let _g = self.attr_lock.lock().ok();
+            let ext = attr_ext.as_deref().unwrap_or("");
+            let fake_name = if ext.is_empty() {
+                "file".to_string()
+            } else {
+                format!("file.{}", ext)
+            };
+            let fallback_bytes =
+                run_sta(move || Ok(render_attr_icon_sync(&fake_name, false, attr_size)))
+                    .ok()
+                    .flatten()?;
+            return Some(IconPayload {
+                bytes: fallback_bytes,
+                cacheable: false,
+            });
         }
 
         let _attr_guard = self.attr_lock.lock().ok();
         if let Ok(mut guard) = self.icons.lock() {
             if let Some(cached) = guard.get(&key) {
-                return Some(cached.clone());
+                return Some(IconPayload {
+                    bytes: cached.clone(),
+                    cacheable: true,
+                });
             }
         }
 
@@ -194,7 +272,10 @@ impl IconCache {
         if let Ok(mut guard) = self.icons.lock() {
             guard.put(key, png_bytes.clone());
         }
-        Some(png_bytes)
+        Some(IconPayload {
+            bytes: png_bytes,
+            cacheable: true,
+        })
     }
 
     pub fn get_thumb_png(&self, path: &str, size: i32) -> Option<Vec<u8>> {
@@ -208,6 +289,7 @@ impl IconCache {
         let meta = std::fs::metadata(&norm).ok();
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let mtime = meta.as_ref().map(|m| m.last_write_time()).unwrap_or(0);
+        let file_size = meta.as_ref().map(|m| m.file_size()).unwrap_or(0);
         let is_placeholder = meta
             .as_ref()
             .is_some_and(|m| is_cloud_placeholder_attrs(m.file_attributes()));
@@ -236,7 +318,13 @@ impl IconCache {
             return Some(png_bytes);
         }
 
-        let key = format!("{}|{}|{}", norm.to_lowercase(), clamped, mtime);
+        let key = format!(
+            "{}|{}|{}|{}",
+            norm.to_lowercase(),
+            clamped,
+            mtime,
+            file_size
+        );
 
         if let Ok(mut guard) = self.thumbs.lock() {
             if let Some(cached) = guard.get(&key) {
@@ -266,6 +354,15 @@ impl IconCache {
         }
         Some(png_bytes)
     }
+}
+
+#[tauri::command]
+pub async fn invalidate_dir_icons(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        IconCache::global().invalidate_dir(&path);
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn can_have_unique_thumbnail(norm_path: &str, ext: &str, is_dir: bool) -> bool {
@@ -648,8 +745,8 @@ fn render_shell_image_sync(
 #[cfg(test)]
 mod tests {
     use super::{
-        bgra_to_rgba, can_have_unique_thumbnail, checked_rgba_len, encode_rgba_png,
-        fix_opaque_bgra_alpha, render_attr_icon_sync, MAX_BITMAP_DIM,
+        bgra_to_rgba, cache_key_in_dir, can_have_unique_thumbnail, checked_rgba_len,
+        encode_rgba_png, fix_opaque_bgra_alpha, render_attr_icon_sync, IconCache, MAX_BITMAP_DIM,
     };
 
     #[test]
@@ -718,5 +815,56 @@ mod tests {
                 ext
             );
         }
+    }
+
+    #[test]
+    fn cache_key_in_dir_matches_children_and_ignores_shared_and_siblings() {
+        assert!(!cache_key_in_dir("__dir__|16", r"D:\Downloads"));
+        assert!(!cache_key_in_dir("__ext__:exe|32", r"D:\Downloads"));
+        assert!(!cache_key_in_dir("__ext_thumb__:txt|96", r"D:\Downloads"));
+
+        assert!(cache_key_in_dir(
+            r"d:\downloads\app.exe|20|123|456",
+            r"D:\Downloads\"
+        ));
+        assert!(cache_key_in_dir(r"d:\downloads|96|123|0", r"D:\Downloads"));
+        assert!(!cache_key_in_dir(
+            r"d:\downloads2\app.exe|20|123|456",
+            r"D:\Downloads"
+        ));
+        assert!(cache_key_in_dir(r"c:\app.exe|20|1|2", r"C:\"));
+        assert!(!cache_key_in_dir(r"d:\downloads\app.exe|20|123|456", ""));
+    }
+
+    #[test]
+    fn invalidate_dir_evicts_only_target_directory_entries() {
+        let cache = IconCache::new_for_test();
+        {
+            let mut icons = cache.icons.lock().unwrap();
+            icons.put("__dir__|16".into(), vec![1]);
+            icons.put("__ext__:exe|32".into(), vec![2]);
+            icons.put(r"d:\downloads\setup.exe|20|100|200".into(), vec![3]);
+            icons.put(r"d:\other\tool.exe|20|100|200".into(), vec![4]);
+        }
+        {
+            let mut thumbs = cache.thumbs.lock().unwrap();
+            thumbs.put("__ext_thumb__:txt|96".into(), vec![5]);
+            thumbs.put(r"d:\downloads\setup.exe|96|100|200".into(), vec![6]);
+            thumbs.put(r"d:\other\pic.png|96|100|200".into(), vec![7]);
+        }
+
+        let evicted = cache.invalidate_dir(r"D:\Downloads");
+        assert_eq!(evicted, 2);
+
+        let icons = cache.icons.lock().unwrap();
+        assert!(icons.peek("__dir__|16").is_some());
+        assert!(icons.peek("__ext__:exe|32").is_some());
+        assert!(icons.peek(r"d:\downloads\setup.exe|20|100|200").is_none());
+        assert!(icons.peek(r"d:\other\tool.exe|20|100|200").is_some());
+
+        let thumbs = cache.thumbs.lock().unwrap();
+        assert!(thumbs.peek("__ext_thumb__:txt|96").is_some());
+        assert!(thumbs.peek(r"d:\downloads\setup.exe|96|100|200").is_none());
+        assert!(thumbs.peek(r"d:\other\pic.png|96|100|200").is_some());
     }
 }

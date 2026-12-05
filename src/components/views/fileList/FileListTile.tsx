@@ -16,6 +16,7 @@ interface FileListTileProps {
   isDropTarget: boolean;
   isRenaming: boolean;
   knownFolderId?: string;
+  refreshEpoch?: number;
   renameDraft: string;
   renameInputRef: React.RefObject<HTMLInputElement | null>;
   t: Translations;
@@ -63,6 +64,7 @@ export const FileListTile = React.memo<FileListTileProps>(
     isDropTarget,
     isRenaming,
     knownFolderId,
+    refreshEpoch = 0,
     renameDraft,
     renameInputRef,
     t,
@@ -79,7 +81,7 @@ export const FileListTile = React.memo<FileListTileProps>(
 
     useEffect(() => {
       setThumbFailed(false);
-    }, [entry.path, entry.modifiedMs, thumbRequestSize]);
+    }, [entry.path, entry.modifiedMs, entry.size, thumbRequestSize, refreshEpoch]);
 
     const isUncFolder = entry.isDir && entry.path.startsWith("\\\\");
     const folderIconClass =
@@ -145,7 +147,13 @@ export const FileListTile = React.memo<FileListTileProps>(
             <FolderFluentIcon className={folderIconClass} />
           ) : !thumbFailed ? (
             <img
-              src={thumbUrl(entry.path, thumbRequestSize, entry.modifiedMs)}
+              src={thumbUrl(
+                entry.path,
+                thumbRequestSize,
+                entry.modifiedMs,
+                entry.size,
+                refreshEpoch
+              )}
               alt=""
               loading="lazy"
               draggable={false}
@@ -154,7 +162,14 @@ export const FileListTile = React.memo<FileListTileProps>(
             />
           ) : (
             <img
-              src={iconUrl(entry.path, 32, entry.isDir)}
+              src={iconUrl(
+                entry.path,
+                32,
+                entry.isDir,
+                entry.modifiedMs,
+                entry.size,
+                refreshEpoch
+              )}
               alt=""
               loading="lazy"
               draggable={false}

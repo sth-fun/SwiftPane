@@ -25,6 +25,7 @@ interface FileListProps {
   sortedEntries: FileEntry[];
   loading: boolean;
   error: string | null;
+  refreshEpoch?: number;
   onStartPointerDrag: (
     e: React.PointerEvent,
     entry: FileEntry,
@@ -39,6 +40,7 @@ export const FileList: React.FC<FileListProps> = ({
   sortedEntries,
   loading,
   error,
+  refreshEpoch = 0,
   onStartPointerDrag,
   onCustomizeColumns,
 }) => {
@@ -652,6 +654,7 @@ export const FileList: React.FC<FileListProps> = ({
                               )}
                               isRenaming={isRenaming}
                               knownFolderId={knownFolderId}
+                              refreshEpoch={refreshEpoch}
                               renameDraft={isRenaming ? renameDraft : ""}
                               renameInputRef={renameInputRef}
                               t={t}
@@ -699,6 +702,7 @@ export const FileList: React.FC<FileListProps> = ({
                         )}
                         isRenaming={isRenaming}
                         knownFolderId={knownFolderId}
+                        refreshEpoch={refreshEpoch}
                         renameDraft={isRenaming ? renameDraft : ""}
                         renameInputRef={renameInputRef}
                         t={t}

@@ -192,7 +192,36 @@ export function getBreadcrumbSegments(
 
 const UNIQUE_ICON_EXTS = new Set(["exe", "ico", "lnk", "cur", "ani", "url", "scr"]);
 
-export function iconUrl(path: string, size = 24, isDir?: boolean): string {
+function buildMediaVersionParam(
+  modifiedMs?: number,
+  fileSize?: number,
+  refreshEpoch?: number
+): string {
+  const parts: string[] = [];
+  if (typeof modifiedMs === "number" && Number.isFinite(modifiedMs) && modifiedMs > 0) {
+    parts.push(String(Math.trunc(modifiedMs)));
+  }
+  if (typeof fileSize === "number" && Number.isFinite(fileSize) && fileSize >= 0) {
+    parts.push(String(Math.trunc(fileSize)));
+  }
+  if (
+    typeof refreshEpoch === "number" &&
+    Number.isFinite(refreshEpoch) &&
+    refreshEpoch > 0
+  ) {
+    parts.push(`r${Math.trunc(refreshEpoch)}`);
+  }
+  return parts.length > 0 ? `&v=${parts.join("_")}` : "";
+}
+
+export function iconUrl(
+  path: string,
+  size = 24,
+  isDir?: boolean,
+  modifiedMs?: number,
+  fileSize?: number,
+  refreshEpoch?: number
+): string {
   if (isDir === true) {
     return `http://swifticon.localhost/icon?kind=dir&size=${size}`;
   }
@@ -205,13 +234,17 @@ export function iconUrl(path: string, size = 24, isDir?: boolean): string {
       return `http://swifticon.localhost/icon?ext=${encodeURIComponent(ext)}&size=${size}`;
     }
   }
-  return `http://swifticon.localhost/icon?path=${encodeURIComponent(path)}&size=${size}`;
+  const versionParam = buildMediaVersionParam(modifiedMs, fileSize, refreshEpoch);
+  return `http://swifticon.localhost/icon?path=${encodeURIComponent(path)}&size=${size}${versionParam}`;
 }
 
-export function thumbUrl(path: string, size = 128, modifiedMs?: number): string {
-  const versionParam =
-    typeof modifiedMs === "number" && Number.isFinite(modifiedMs) && modifiedMs > 0
-      ? `&v=${Math.trunc(modifiedMs)}`
-      : "";
+export function thumbUrl(
+  path: string,
+  size = 128,
+  modifiedMs?: number,
+  fileSize?: number,
+  refreshEpoch?: number
+): string {
+  const versionParam = buildMediaVersionParam(modifiedMs, fileSize, refreshEpoch);
   return `http://swiftthumb.localhost/thumb?path=${encodeURIComponent(path)}&size=${size}${versionParam}`;
 }

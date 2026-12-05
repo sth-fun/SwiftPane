@@ -277,13 +277,20 @@ pub fn run() {
                 .or_else(|| params.get("dir").map(|v| v == "1"));
             let ext_hint = params.get("ext").cloned();
             tauri::async_runtime::spawn_blocking(move || {
-                let bytes =
+                let payload =
                     IconCache::global().get_icon_png(&path, size, is_dir_hint, ext_hint.as_deref());
-                let resp = match bytes {
-                    Some(data) => {
-                        build_response(200, Some("image/png"), Some("max-age=3600"), data)
-                    }
-                    None => build_response(404, None, None, Vec::new()),
+                let resp = match payload {
+                    Some(item) => build_response(
+                        200,
+                        Some("image/png"),
+                        Some(if item.cacheable {
+                            "max-age=3600"
+                        } else {
+                            "no-store"
+                        }),
+                        item.bytes,
+                    ),
+                    None => build_response(404, None, Some("no-store"), Vec::new()),
                 };
                 responder.respond(resp);
             });
@@ -301,7 +308,7 @@ pub fn run() {
                     Some(data) => {
                         build_response(200, Some("image/png"), Some("max-age=3600"), data)
                     }
-                    None => build_response(404, None, None, Vec::new()),
+                    None => build_response(404, None, Some("no-store"), Vec::new()),
                 };
                 responder.respond(resp);
             });
@@ -458,6 +465,7 @@ pub fn run() {
             context_menu::show_native_context_menu,
             preview::get_file_preview,
             fs_watch::watch_directory,
+            icons::invalidate_dir_icons,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

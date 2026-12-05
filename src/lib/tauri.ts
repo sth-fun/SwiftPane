@@ -72,6 +72,8 @@ export const api = {
   getFilePreview: (path: string) => invoke<PreviewData>("get_file_preview", { path }),
   watchDirectory: (paneId: PaneId, path: string) =>
     invoke<void>("watch_directory", { paneId, path }),
+  invalidateDirIcons: (path: string) =>
+    invoke<void>("invalidate_dir_icons", { path }),
 
   setMinimizeToTray: (enabled: boolean) =>
     invoke<void>("set_minimize_to_tray", { enabled }),

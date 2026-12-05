@@ -77,18 +77,26 @@ describe("format helpers", () => {
       { label: "movies", path: "\\\\nas\\media\\movies" },
     ]);
 
-    expect(iconUrl("D:\\folder", 20, true)).toBe("http://swifticon.localhost/icon?kind=dir&size=20");
-    expect(iconUrl("D:\\notes.txt", 24, false)).toBe(
+    expect(iconUrl("D:\\folder", 20, true, 1700000000000, 0, 2)).toBe(
+      "http://swifticon.localhost/icon?kind=dir&size=20"
+    );
+    expect(iconUrl("D:\\notes.txt", 24, false, 1700000000000, 128, 2)).toBe(
       "http://swifticon.localhost/icon?ext=txt&size=24"
     );
     expect(iconUrl("D:\\app.exe", 24, false)).toBe(
       "http://swifticon.localhost/icon?path=D%3A%5Capp.exe&size=24"
     );
-    expect(iconUrl("\\\\server\\share\\app.exe", 24, false)).toBe(
+    expect(iconUrl("D:\\app.exe", 24, false, 1700000000000, 4096, 3)).toBe(
+      "http://swifticon.localhost/icon?path=D%3A%5Capp.exe&size=24&v=1700000000000_4096_r3"
+    );
+    expect(iconUrl("\\\\server\\share\\app.exe", 24, false, 1700000000000, 4096, 3)).toBe(
       "http://swifticon.localhost/icon?ext=exe&size=24"
     );
     expect(thumbUrl("D:\\img test.png", 96)).toBe(
       "http://swiftthumb.localhost/thumb?path=D%3A%5Cimg%20test.png&size=96"
+    );
+    expect(thumbUrl("D:\\img test.png", 96, 1700000000000, 2048, 2)).toBe(
+      "http://swiftthumb.localhost/thumb?path=D%3A%5Cimg%20test.png&size=96&v=1700000000000_2048_r2"
     );
   });
 

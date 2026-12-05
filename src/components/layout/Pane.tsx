@@ -24,6 +24,7 @@ import {
   hasCustomFolderSort,
   isVirtualPath,
 } from "../../lib/folderPrefs";
+import { api } from "../../lib/tauri";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
 import { useAppStore } from "../../stores/useAppStore";
@@ -193,11 +194,14 @@ export const Pane: React.FC<PaneProps> = ({
   const handleRefresh = useCallback(() => {
     triggerRefreshFeedback();
     setPaneRefreshSeq((n) => n + 1);
+    if (!isVirtual) {
+      void api.invalidateDirIcons(currentTab.path).catch(() => {});
+    }
     if (currentTab.path !== VIRTUAL_RECYCLE_BIN) {
       notifyFsChanged(currentTab.path);
     }
     void refreshPane(paneId);
-  }, [currentTab.path, notifyFsChanged, paneId, refreshPane, triggerRefreshFeedback]);
+  }, [currentTab.path, isVirtual, notifyFsChanged, paneId, refreshPane, triggerRefreshFeedback]);
 
   useEffect(() => {
     if (refreshSignal > lastRefreshSignalRef.current) {
@@ -556,6 +560,7 @@ export const Pane: React.FC<PaneProps> = ({
           sortedEntries={filteredEntries}
           loading={runtime.loading}
           error={runtime.error}
+          refreshEpoch={paneRefreshSeq}
           onStartPointerDrag={onStartPointerDrag}
           onCustomizeColumns={onCustomizeColumns}
         />

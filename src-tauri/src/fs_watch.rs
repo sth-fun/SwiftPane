@@ -234,6 +234,7 @@ impl WatchManager {
                             })
                             .unwrap_or_default();
                         if !pane_ids.is_empty() {
+                            crate::icons::IconCache::global().invalidate_dir(&path_clone);
                             let _ = app.emit(
                                 "fs:changed",
                                 FsChangePayload {

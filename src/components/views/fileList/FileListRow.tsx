@@ -31,6 +31,7 @@ interface FileListRowProps {
   isDropTarget: boolean;
   isRenaming: boolean;
   knownFolderId?: string;
+  refreshEpoch?: number;
   renameDraft: string;
   renameInputRef: React.RefObject<HTMLInputElement | null>;
   t: Translations;
@@ -80,6 +81,7 @@ export const FileListRow = React.memo<FileListRowProps>(({
   isDropTarget,
   isRenaming,
   knownFolderId,
+  refreshEpoch = 0,
   renameDraft,
   renameInputRef,
   t,
@@ -152,7 +154,14 @@ export const FileListRow = React.memo<FileListRowProps>(({
               />
             ) : (
               <img
-                src={iconUrl(entry.path, 20, entry.isDir)}
+                src={iconUrl(
+                  entry.path,
+                  20,
+                  entry.isDir,
+                  entry.modifiedMs,
+                  entry.size,
+                  refreshEpoch
+                )}
                 alt=""
                 loading="lazy"
                 draggable={false}
