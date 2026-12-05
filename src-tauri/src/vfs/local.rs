@@ -16,11 +16,11 @@ pub fn normalize_local_uri_or_path(raw: &str) -> String {
     if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("file://") {
         let rest = &trimmed[7..];
         let decoded = percent_decode_str(rest).decode_utf8_lossy();
-        let candidate = if let Some(after_localhost) = decoded
-            .strip_prefix("localhost/")
-            .or_else(|| decoded.strip_prefix("localhost\\"))
+        let candidate = if decoded.len() >= 10
+            && decoded.as_bytes()[..9].eq_ignore_ascii_case(b"localhost")
+            && matches!(decoded.as_bytes()[9], b'/' | b'\\')
         {
-            after_localhost.to_string()
+            decoded[10..].to_string()
         } else if let Some(stripped) = decoded.strip_prefix('/') {
             let trimmed_leading = stripped.trim_start_matches('/');
             trimmed_leading.to_string()
@@ -154,8 +154,13 @@ fn copy_local_recursive(src: &Path, dest: &Path, depth: usize) -> Result<(), Str
 }
 
 pub(crate) fn copy_local_path_into_dir(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
-    if !src.exists() {
-        return Err(format!("Source path '{}' does not exist", src.display()));
+    let src_meta = std::fs::symlink_metadata(src)
+        .map_err(|e| format!("Source path '{}' cannot be accessed: {}", src.display(), e))?;
+    if src_meta.file_type().is_symlink() {
+        return Err(format!(
+            "Cannot copy symlink source '{}' directly",
+            src.display()
+        ));
     }
     std::fs::create_dir_all(dest_dir).map_err(|e| {
         format!(

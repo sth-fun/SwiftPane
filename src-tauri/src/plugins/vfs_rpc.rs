@@ -277,14 +277,6 @@ impl JsonRpcVfsProvider {
         let parsed: Value = serde_json::from_str(&response_line)
             .map_err(|e| format!("Invalid JSON-RPC response from VFS plugin: {}", e))?;
 
-        if let Some(err_obj) = parsed.get("error").filter(|v| !v.is_null()) {
-            let msg = err_obj
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("VFS plugin returned an error");
-            return Err(msg.to_string());
-        }
-
         let resp_id = parsed.get("id").and_then(Value::as_u64);
         if resp_id != Some(req_id) {
             Self::reset_process_locked(&mut state);
@@ -292,6 +284,14 @@ impl JsonRpcVfsProvider {
                 "VFS plugin '{}' returned mismatched JSON-RPC id (expected {}, got {:?})",
                 self.plugin_id, req_id, resp_id
             ));
+        }
+
+        if let Some(err_obj) = parsed.get("error").filter(|v| !v.is_null()) {
+            let msg = err_obj
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("VFS plugin returned an error");
+            return Err(msg.to_string());
         }
 
         Ok(parsed.get("result").cloned().unwrap_or(Value::Null))

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub const RESERVED_SCHEMES: &[&str] = &[
     "swiftpane",
     "file",
+    "archive",
     "swifticon",
     "swiftthumb",
     "swiftfile",
