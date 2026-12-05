@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
+### Added
+- Extensible plugin system in **Settings → Plugins** supporting declarative packs (custom context menu/toolbar actions, configurable settings, CSS themes, SVG icon packs, and community language packs), sandboxed Web Worker script plugins (custom Quick Previewers, visible-row file list columns, custom search providers, and live logs), and isolated virtual filesystem providers, with one-click `.zip` import/uninstall and `--safe-mode` recovery.
+- Built-in `.zip` archive browsing: right-click any `.zip` file and choose **Browse Archive** to explore folders, Quick Preview contents, and copy or drag files directly out of archives.
+- Virtualized grid thumbnail views with per-folder view mode memory.
+- CJK-aware type-ahead navigation in the file list with Chinese Pinyin and Japanese Romaji support.
+- Launch at Windows startup and silent start-to-tray options in **Settings → General**.
+- New keyboard shortcuts: `Alt+Enter` (Properties), `Ctrl+Shift+C` (Copy Path), and `Ctrl+Shift+T` (Reopen Closed Tab).
+
+### Improved
+- Resizable and toggleable plugin columns in the file list header and **Settings → Columns**, plus refined context menu visibility for file, folder, and multi-item selections.
+
+### Fixed
+- File and folder icons now refresh reliably when files change or panes reload.
+- Performance improvements and bug fixes.
+
 ## [0.1.2] - 2026-12-02
 
 ### Added

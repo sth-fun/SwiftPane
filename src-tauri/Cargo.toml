@@ -1,6 +1,6 @@
 [package]
 name = "swift-pane"
-version = "0.1.2"
+version = "1.0.0"
 description = "Fast, native, open-source file explorer for Windows 10 & 11"
 authors = ["SwiftPane"]
 edition = "2021"
