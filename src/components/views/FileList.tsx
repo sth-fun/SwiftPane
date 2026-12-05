@@ -149,6 +149,10 @@ export const FileList: React.FC<FileListProps> = ({
     Record<string, Record<string, string>>
   >({});
 
+  useEffect(() => {
+    setPluginCellValuesByPath({});
+  }, [cwd]);
+
   const viewMode = currentTab.viewMode ?? "details";
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
@@ -606,7 +610,13 @@ export const FileList: React.FC<FileListProps> = ({
       }
 
       if (Object.keys(hydratedFromCache).length > 0) {
-        setPluginCellValuesByPath((prev) => ({ ...prev, ...hydratedFromCache }));
+        setPluginCellValuesByPath((prev) => {
+          const next = { ...prev };
+          for (const [path, vals] of Object.entries(hydratedFromCache)) {
+            next[path] = { ...(next[path] ?? {}), ...vals };
+          }
+          return next;
+        });
       }
 
       for (const [pluginId, group] of byPlugin.entries()) {
@@ -625,10 +635,17 @@ export const FileList: React.FC<FileListProps> = ({
                   const fullKey = makePluginColumnKey(pluginId, colId);
                   const val = resolved?.[colId]?.[entry.path];
                   const normalized = val === undefined || val === null ? "" : String(val);
-                  pluginCellCacheRef.current.set(
-                    `${fullKey}::${entry.path}::${entry.modifiedMs}`,
-                    normalized
-                  );
+                  const cache = pluginCellCacheRef.current;
+                  const cacheKey = `${fullKey}::${entry.path}::${entry.modifiedMs}`;
+                  if (cache.has(cacheKey)) {
+                    cache.delete(cacheKey);
+                  } else if (cache.size >= 5000) {
+                    const oldestKey = cache.keys().next().value;
+                    if (oldestKey !== undefined) {
+                      cache.delete(oldestKey);
+                    }
+                  }
+                  cache.set(cacheKey, normalized);
                   if (normalized.length > 0) {
                     patch[entry.path] = patch[entry.path] ?? {};
                     patch[entry.path][fullKey] = normalized;
