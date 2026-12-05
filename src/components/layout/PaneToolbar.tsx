@@ -599,48 +599,6 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
               </button>
             );
           })}
-          {pluginToolbarActions.length > 0 && (
-            <>
-              <div className="w-[1px] h-3.5 bg-[var(--border-strong)] mx-1 shrink-0" />
-              {pluginToolbarActions.map((item) => {
-                const targetPaths =
-                  runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
-                const pluginRecord = pluginsOverview?.plugins.find(
-                  (p) => p.id === item.pluginId
-                );
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    title={`${item.pluginName}: ${item.action.title}`}
-                    onClick={() => {
-                      setActivePane(paneId);
-                      setOverflowPos(null);
-                      void runResolvedPluginAction(
-                        item,
-                        pluginRecord,
-                        {
-                          cwd,
-                          paths: targetPaths,
-                          isBlankArea: selectedEntries.length === 0,
-                        },
-                        t,
-                        showToast
-                      );
-                    }}
-                    className={`h-[24px] rounded-[5px] flex items-center justify-center gap-1.5 text-[11.5px] whitespace-nowrap shrink-0 transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
-                      toolbarDisplayMode === "icons-labels" ? "px-2" : "w-[28px]"
-                    }`}
-                  >
-                    <Puzzle className="w-3.5 h-3.5 shrink-0" />
-                    {toolbarDisplayMode === "icons-labels" && (
-                      <span>{item.action.title}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </>
-          )}
         </div>
       )}
 
