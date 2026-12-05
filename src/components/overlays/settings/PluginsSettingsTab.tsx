@@ -1,9 +1,21 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, FolderOpen, Palette, Puzzle, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  FolderOpen,
+  Palette,
+  Puzzle,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
 import { applyPluginThemeCss } from "../../../plugins/registry";
-import type { PluginRuntimeStatus } from "../../../plugins/types";
+import type {
+  PluginRecord,
+  PluginRuntimeStatus,
+  PluginSettingValue,
+} from "../../../plugins/types";
 import { useAppStore } from "../../../stores/useAppStore";
 
 interface PluginsSettingsTabProps {
@@ -25,6 +37,14 @@ function statusBadgeClass(status: PluginRuntimeStatus): string {
   }
 }
 
+function buildInitialDraft(plugin: PluginRecord): Record<string, PluginSettingValue> {
+  const out: Record<string, PluginSettingValue> = {};
+  for (const field of plugin.contributes.settings) {
+    out[field.key] = plugin.settings[field.key] ?? field.default;
+  }
+  return out;
+}
+
 export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   onCloseSettings,
 }) => {
@@ -34,12 +54,18 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const loadPlugins = useAppStore((s) => s.loadPlugins);
   const reloadPlugins = useAppStore((s) => s.reloadPlugins);
   const setPluginEnabled = useAppStore((s) => s.setPluginEnabled);
+  const savePluginSettings = useAppStore((s) => s.savePluginSettings);
   const activePane = useAppStore((s) => s.activePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const showToast = useAppStore((s) => s.showToast);
 
   const [reloading, setReloading] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [expandedConfigId, setExpandedConfigId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<
+    Record<string, Record<string, PluginSettingValue>>
+  >({});
   const [activeThemeKey, setActiveThemeKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -94,6 +120,56 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     }
   };
 
+  const toggleConfigPanel = (plugin: PluginRecord) => {
+    if (expandedConfigId === plugin.id) {
+      setExpandedConfigId(null);
+      return;
+    }
+    setDrafts((prev) => ({
+      ...prev,
+      [plugin.id]: buildInitialDraft(plugin),
+    }));
+    setExpandedConfigId(plugin.id);
+  };
+
+  const updateDraftField = (
+    plugin: PluginRecord,
+    key: string,
+    val: PluginSettingValue
+  ) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [plugin.id]: {
+        ...(prev[plugin.id] ?? buildInitialDraft(plugin)),
+        [key]: val,
+      },
+    }));
+  };
+
+  const handleResetDefaults = (plugin: PluginRecord) => {
+    const defaults: Record<string, PluginSettingValue> = {};
+    for (const field of plugin.contributes.settings) {
+      defaults[field.key] = field.default;
+    }
+    setDrafts((prev) => ({
+      ...prev,
+      [plugin.id]: defaults,
+    }));
+  };
+
+  const handleSaveSettings = async (plugin: PluginRecord) => {
+    const payload = drafts[plugin.id] ?? buildInitialDraft(plugin);
+    setSavingId(plugin.id);
+    try {
+      const ok = await savePluginSettings(plugin.id, payload);
+      if (ok) {
+        showToast(t.plugins.settingsSaved);
+      }
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const statusLabel = (status: PluginRuntimeStatus): string => {
     switch (status) {
       case "active":
@@ -126,9 +202,14 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
 
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-        <div className="text-[11.5px] text-[var(--text-muted)] truncate max-w-[320px]" title={pluginsOverview?.pluginsDir}>
+        <div
+          className="text-[11.5px] text-[var(--text-muted)] truncate max-w-[320px]"
+          title={pluginsOverview?.pluginsDir}
+        >
           {pluginsOverview?.pluginsDir
-            ? formatMessage(t.plugins.directoryLabel, { dir: pluginsOverview.pluginsDir })
+            ? formatMessage(t.plugins.directoryLabel, {
+                dir: pluginsOverview.pluginsDir,
+              })
             : ""}
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -168,6 +249,10 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
           {plugins.map((plugin) => {
             const busy = togglingId === plugin.id;
             const hasError = plugin.status === "error";
+            const schema = plugin.contributes.settings ?? [];
+            const isConfigOpen = expandedConfigId === plugin.id && schema.length > 0;
+            const activeDraft = drafts[plugin.id] ?? buildInitialDraft(plugin);
+
             return (
               <div
                 key={plugin.id}
@@ -205,27 +290,46 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={plugin.enabled}
-                    aria-label={formatMessage(t.plugins.toggleLabel, {
-                      name: plugin.name,
-                    })}
-                    disabled={busy || hasError || Boolean(pluginsOverview?.safeMode)}
-                    onClick={() => void handleToggle(plugin.id, !plugin.enabled)}
-                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-45 ${
-                      plugin.enabled
-                        ? "bg-[var(--accent)]"
-                        : "bg-[var(--border-strong)]"
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${
-                        plugin.enabled ? "translate-x-4" : "translate-x-0"
+                  <div className="flex items-center gap-2 shrink-0">
+                    {schema.length > 0 && !hasError && (
+                      <button
+                        type="button"
+                        onClick={() => toggleConfigPanel(plugin)}
+                        className={`h-7 px-2.5 rounded-md border text-[11.5px] flex items-center gap-1.5 transition-colors ${
+                          isConfigOpen
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>
+                          {isConfigOpen ? t.plugins.hideConfig : t.plugins.configure}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={plugin.enabled}
+                      aria-label={formatMessage(t.plugins.toggleLabel, {
+                        name: plugin.name,
+                      })}
+                      disabled={busy || hasError || Boolean(pluginsOverview?.safeMode)}
+                      onClick={() => void handleToggle(plugin.id, !plugin.enabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none disabled:opacity-45 ${
+                        plugin.enabled
+                          ? "bg-[var(--accent)]"
+                          : "bg-[var(--border-strong)]"
                       }`}
-                    />
-                  </button>
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${
+                          plugin.enabled ? "translate-x-4" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 {plugin.permissions.length > 0 && (
@@ -277,6 +381,133 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       })}
                     </div>
                   )}
+
+                {isConfigOpen && (
+                  <div className="mt-2 pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                    {schema.map((field) => {
+                      const val = activeDraft[field.key] ?? field.default;
+                      const inputId = `plugin-cfg-${plugin.id}-${field.key}`;
+
+                      if (field.type === "boolean") {
+                        const checked = Boolean(val);
+                        return (
+                          <div
+                            key={field.key}
+                            className="flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                                {field.title}
+                              </div>
+                              {field.description && (
+                                <div className="text-[11px] text-[var(--text-secondary)]">
+                                  {field.description}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={checked}
+                              aria-label={field.title}
+                              onClick={() => updateDraftField(plugin, field.key, !checked)}
+                              className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                                checked
+                                  ? "bg-[var(--accent)]"
+                                  : "bg-[var(--border-strong)]"
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${
+                                  checked ? "translate-x-4" : "translate-x-0"
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={field.key} className="space-y-1">
+                          <label
+                            htmlFor={inputId}
+                            className="block text-[12px] font-medium text-[var(--text-primary)]"
+                          >
+                            {field.title}
+                          </label>
+                          {field.description && (
+                            <div className="text-[11px] text-[var(--text-secondary)]">
+                              {field.description}
+                            </div>
+                          )}
+                          {field.type === "select" ? (
+                            <select
+                              id={inputId}
+                              value={String(val)}
+                              onChange={(e) =>
+                                updateDraftField(plugin, field.key, e.target.value)
+                              }
+                              className="w-full h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            >
+                              {field.options.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : field.type === "number" ? (
+                            <input
+                              id={inputId}
+                              type="number"
+                              value={typeof val === "number" ? val : Number(val) || 0}
+                              min={field.min ?? undefined}
+                              max={field.max ?? undefined}
+                              onChange={(e) => {
+                                const num = Number(e.target.value);
+                                if (Number.isFinite(num)) {
+                                  updateDraftField(plugin, field.key, num);
+                                }
+                              }}
+                              className="w-36 h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] tabular-nums"
+                            />
+                          ) : (
+                            <input
+                              id={inputId}
+                              type="text"
+                              value={String(val)}
+                              placeholder={field.placeholder ?? undefined}
+                              onChange={(e) =>
+                                updateDraftField(plugin, field.key, e.target.value)
+                              }
+                              className={`w-full h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] ${
+                                field.type === "path" ? "font-mono" : ""
+                              }`}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleResetDefaults(plugin)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{t.plugins.resetDefaults}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingId === plugin.id}
+                        onClick={() => void handleSaveSettings(plugin)}
+                        className="h-7 px-3 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12px] font-medium text-white"
+                      >
+                        {t.plugins.saveSettings}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {plugin.error && (
                   <div className="text-[11.5px] text-[var(--danger)] bg-[var(--danger)]/8 border border-[var(--danger)]/20 rounded px-2.5 py-1.5 font-mono break-all">

@@ -508,5 +508,10 @@ export const zhCN: Translations = {
     clearTheme: "取消 {label}",
     actionTimedOut: "插件动作执行超时",
     actionFailed: "插件动作执行失败：{error}",
+    configure: "配置参数",
+    hideConfig: "收起配置",
+    saveSettings: "保存设置",
+    resetDefaults: "恢复默认",
+    settingsSaved: "插件设置已保存",
   },
 };

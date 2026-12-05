@@ -478,6 +478,7 @@ pub fn run() {
             plugins::ensure_plugins_dir,
             plugins::get_plugin_theme_css,
             plugins::execute_plugin_action,
+            plugins::save_plugin_settings,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

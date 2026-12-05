@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   PluginActionContext,
   PluginExecResult,
+  PluginSettingValue,
   PluginsOverview,
 } from "../plugins/types";
 import type {
@@ -49,6 +50,10 @@ export const api = {
     actionId: string,
     context: PluginActionContext
   ) => invoke<PluginExecResult>("execute_plugin_action", { pluginId, actionId, context }),
+  savePluginSettings: (
+    pluginId: string,
+    settings: Record<string, PluginSettingValue>
+  ) => invoke<PluginsOverview>("save_plugin_settings", { pluginId, settings }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

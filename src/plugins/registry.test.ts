@@ -81,9 +81,11 @@ describe("plugin registry matching", () => {
           status: "active",
           enabled: true,
           permissions: ["ui:action", "process:exec"],
+          settings: {},
           error: null,
           contributes: {
             themes: [],
+            settings: [],
             actions: [
               {
                 id: "extract",
@@ -111,9 +113,11 @@ describe("plugin registry matching", () => {
           status: "disabled",
           enabled: false,
           permissions: ["process:exec"],
+          settings: {},
           error: null,
           contributes: {
             themes: [],
+            settings: [],
             actions: [
               {
                 id: "nope",
@@ -158,9 +162,11 @@ describe("plugin registry matching", () => {
           status: "active",
           enabled: true,
           permissions: ["ui:action", "process:exec"],
+          settings: {},
           error: null,
           contributes: {
             themes: [],
+            settings: [],
             actions: [
               {
                 id: "extract-auto",

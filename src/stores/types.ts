@@ -1,4 +1,4 @@
-import type { PluginsOverview } from "../plugins/types";
+import type { PluginSettingValue, PluginsOverview } from "../plugins/types";
 import type { StateCreator } from "zustand";
 import type {
   ClosedTabRecord,
@@ -201,6 +201,10 @@ export interface AppState {
   loadPlugins: () => Promise<void>;
   reloadPlugins: () => Promise<void>;
   setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
+  savePluginSettings: (
+    pluginId: string,
+    settings: Record<string, PluginSettingValue>
+  ) => Promise<boolean>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

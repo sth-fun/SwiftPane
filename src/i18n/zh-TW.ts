@@ -508,5 +508,10 @@ export const zhTW: Translations = {
     clearTheme: "取消 {label}",
     actionTimedOut: "外掛程式動作執行逾時",
     actionFailed: "外掛程式動作執行失敗：{error}",
+    configure: "設定參數",
+    hideConfig: "收合設定",
+    saveSettings: "儲存設定",
+    resetDefaults: "重設為預設",
+    settingsSaved: "已儲存外掛程式設定",
   },
 };

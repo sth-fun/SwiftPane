@@ -27,6 +27,7 @@ export type OverlaySlice = Pick<
   | "loadPlugins"
   | "reloadPlugins"
   | "setPluginEnabled"
+  | "savePluginSettings"
 >;
 
 export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
@@ -85,6 +86,16 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       set({ pluginsOverview });
     } catch (err) {
       get().showToast(String(err), "error");
+    }
+  },
+  savePluginSettings: async (pluginId, settings) => {
+    try {
+      const pluginsOverview = await api.savePluginSettings(pluginId, settings);
+      set({ pluginsOverview });
+      return true;
+    } catch (err) {
+      get().showToast(String(err), "error");
+      return false;
     }
   },
 });

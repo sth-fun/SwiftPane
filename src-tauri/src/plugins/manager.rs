@@ -2,11 +2,14 @@ use crate::fs_scan::normalize_dir_path;
 use crate::plugins::bulkhead::PluginBulkhead;
 use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
-    expand_command_args, extract_safe_theme_css, validate_manifest, validate_relative_plugin_path,
-    PluginActionContext, PluginCommandSpec, PluginContributes, PluginExecResult, PluginKind,
-    PluginManifest, PluginRecord, PluginRuntimeStatus, PluginSource, PluginsOverview,
+    expand_command_args, expand_config_placeholders, extract_safe_theme_css,
+    resolve_effective_settings, validate_and_merge_settings, validate_manifest,
+    validate_relative_plugin_path, PluginActionContext, PluginCommandSpec, PluginContributes,
+    PluginExecResult, PluginKind, PluginManifest, PluginRecord, PluginRuntimeStatus, PluginSource,
+    PluginsOverview,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -18,6 +21,7 @@ pub const SAFE_MODE_ARG: &str = "--safe-mode";
 const MAX_PLUGINS_SCANNED: usize = 128;
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
+const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 const EXEC_QUEUE_WAIT: Duration = Duration::from_secs(2);
 
 pub fn has_safe_mode_arg<I, S>(args: I) -> bool
@@ -36,13 +40,20 @@ struct PersistedPluginState {
     disabled_ids: Vec<String>,
 }
 
+struct LoadedPlugin {
+    root: PathBuf,
+    manifest: PluginManifest,
+    settings: HashMap<String, Value>,
+}
+
 struct ManagerState {
     plugins_dir: PathBuf,
+    data_dir: PathBuf,
     state_file: PathBuf,
     safe_mode: bool,
     disabled_ids: HashSet<String>,
     records: Vec<PluginRecord>,
-    manifests: HashMap<String, (PathBuf, PluginManifest)>,
+    manifests: HashMap<String, LoadedPlugin>,
 }
 
 pub struct PluginManager {
@@ -107,9 +118,15 @@ impl PluginManager {
 
     pub fn with_roots(plugins_dir: PathBuf, state_file: PathBuf, safe_mode: bool) -> Self {
         let disabled_ids = load_disabled_ids(&state_file);
+        let data_dir = state_file
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| plugins_dir.clone())
+            .join("plugin-data");
         let manager = Self {
             state: RwLock::new(ManagerState {
                 plugins_dir,
+                data_dir,
                 state_file,
                 safe_mode,
                 disabled_ids,
@@ -120,6 +137,31 @@ impl PluginManager {
         };
         let _ = manager.reload();
         manager
+    }
+
+    fn load_plugin_settings_file(data_dir: &Path, id_key: &str) -> HashMap<String, Value> {
+        let settings_path = data_dir.join(id_key).join("settings.json");
+        let Ok(raw) = read_bounded_utf8(&settings_path, MAX_SETTINGS_BYTES) else {
+            return HashMap::new();
+        };
+        serde_json::from_str::<HashMap<String, Value>>(&raw).unwrap_or_default()
+    }
+
+    fn save_plugin_settings_file(
+        data_dir: &Path,
+        id_key: &str,
+        settings: &HashMap<String, Value>,
+    ) -> Result<(), String> {
+        let plugin_data_dir = data_dir.join(id_key);
+        fs::create_dir_all(&plugin_data_dir)
+            .map_err(|e| format!("Failed to create plugin data folder: {}", e))?;
+        let json = serde_json::to_string_pretty(settings)
+            .map_err(|e| format!("Serialize plugin settings failed: {}", e))?;
+        if json.len() as u64 > MAX_SETTINGS_BYTES {
+            return Err("Plugin settings exceed maximum allowed size".to_string());
+        }
+        fs::write(plugin_data_dir.join("settings.json"), json)
+            .map_err(|e| format!("Save plugin settings failed: {}", e))
     }
 
     fn scan_locked(guard: &mut ManagerState) {
@@ -170,6 +212,7 @@ impl PluginManager {
                         enabled: false,
                         permissions: Vec::new(),
                         contributes: PluginContributes::default(),
+                        settings: HashMap::new(),
                         error: Some(err),
                     });
                     continue;
@@ -190,6 +233,7 @@ impl PluginManager {
                         enabled: false,
                         permissions: Vec::new(),
                         contributes: PluginContributes::default(),
+                        settings: HashMap::new(),
                         error: Some(format!("Invalid manifest JSON: {}", err)),
                     });
                     continue;
@@ -209,6 +253,7 @@ impl PluginManager {
                     enabled: false,
                     permissions: manifest.permissions.clone(),
                     contributes: PluginContributes::default(),
+                    settings: HashMap::new(),
                     error: Some(err),
                 });
                 continue;
@@ -226,6 +271,7 @@ impl PluginManager {
                     enabled: false,
                     permissions: manifest.permissions.clone(),
                     contributes: PluginContributes::default(),
+                    settings: HashMap::new(),
                     error: Some(format!("Duplicate plugin id '{}'", manifest.id)),
                 });
                 continue;
@@ -241,6 +287,10 @@ impl PluginManager {
                 PluginRuntimeStatus::Idle
             };
 
+            let persisted_settings = Self::load_plugin_settings_file(&guard.data_dir, &id_key);
+            let effective_settings =
+                resolve_effective_settings(&manifest.contributes.settings, &persisted_settings);
+
             guard.records.push(PluginRecord {
                 id: manifest.id.clone(),
                 name: manifest.name.clone(),
@@ -252,9 +302,17 @@ impl PluginManager {
                 enabled,
                 permissions: manifest.permissions.clone(),
                 contributes: manifest.contributes.clone(),
+                settings: effective_settings.clone(),
                 error: None,
             });
-            guard.manifests.insert(id_key, (dir, manifest));
+            guard.manifests.insert(
+                id_key,
+                LoadedPlugin {
+                    root: dir,
+                    manifest,
+                    settings: effective_settings,
+                },
+            );
         }
     }
 
@@ -332,11 +390,12 @@ impl PluginManager {
             if guard.disabled_ids.contains(&id_key) {
                 return Err(format!("Plugin '{}' is disabled", plugin_id));
             }
-            let (root, manifest) = guard
+            let loaded = guard
                 .manifests
                 .get(&id_key)
                 .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
-            let theme = manifest
+            let theme = loaded
+                .manifest
                 .contributes
                 .themes
                 .iter()
@@ -345,11 +404,36 @@ impl PluginManager {
                     format!("Theme '{}' not found in plugin '{}'", theme_id, plugin_id)
                 })?;
             validate_relative_plugin_path(&theme.css_file)?;
-            root.join(&theme.css_file)
+            loaded.root.join(&theme.css_file)
         };
 
         let raw_css = read_bounded_utf8(&css_path, MAX_THEME_CSS_BYTES)?;
         Ok(extract_safe_theme_css(&raw_css))
+    }
+
+    pub fn save_settings(
+        &self,
+        plugin_id: &str,
+        incoming: HashMap<String, Value>,
+    ) -> Result<PluginsOverview, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        if id_key.is_empty() {
+            return Err("Plugin id cannot be empty".to_string());
+        }
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+        let merged = {
+            let loaded = guard
+                .manifests
+                .get(&id_key)
+                .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+            validate_and_merge_settings(&loaded.manifest.contributes.settings, &incoming)?
+        };
+        Self::save_plugin_settings_file(&guard.data_dir, &id_key, &merged)?;
+        Self::scan_locked(&mut guard);
+        Ok(Self::overview_from_locked(&guard))
     }
 
     pub fn execute_action(
@@ -359,7 +443,7 @@ impl PluginManager {
         ctx: &PluginActionContext,
     ) -> Result<PluginExecResult, String> {
         let id_key = plugin_id.trim().to_ascii_lowercase();
-        let command_spec: PluginCommandSpec = {
+        let (command_spec, settings): (PluginCommandSpec, HashMap<String, Value>) = {
             let guard = self
                 .state
                 .read()
@@ -370,17 +454,23 @@ impl PluginManager {
             if guard.disabled_ids.contains(&id_key) {
                 return Err(format!("Plugin '{}' is disabled", plugin_id));
             }
-            let (_root, manifest) = guard
+            let loaded = guard
                 .manifests
                 .get(&id_key)
                 .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
-            if !manifest.permissions.iter().any(|p| p == "process:exec") {
+            if !loaded
+                .manifest
+                .permissions
+                .iter()
+                .any(|p| p == "process:exec")
+            {
                 return Err(format!(
                     "Plugin '{}' lacks 'process:exec' permission",
                     plugin_id
                 ));
             }
-            let action = manifest
+            let action = loaded
+                .manifest
                 .contributes
                 .actions
                 .iter()
@@ -388,30 +478,33 @@ impl PluginManager {
                 .ok_or_else(|| {
                     format!("Action '{}' not found in plugin '{}'", action_id, plugin_id)
                 })?;
-            action.command.clone().ok_or_else(|| {
+            let spec = action.command.clone().ok_or_else(|| {
                 format!(
                     "Action '{}' in plugin '{}' has no command specification",
                     action_id, plugin_id
                 )
-            })?
+            })?;
+            (spec, loaded.settings.clone())
         };
 
-        let expanded_args = expand_command_args(&command_spec.args, ctx);
+        let resolved_program = expand_config_placeholders(&command_spec.program, &settings);
+        let expanded_args = expand_command_args(&command_spec.args, ctx, &settings);
         let cwd_resolved = command_spec
             .cwd
             .as_deref()
             .map(|c| {
-                if c == "${dir}" {
+                let with_config = expand_config_placeholders(c, &settings);
+                if with_config == "${dir}" {
                     ctx.cwd.clone()
                 } else {
-                    c.to_string()
+                    with_config
                 }
             })
             .or_else(|| Some(ctx.cwd.clone()));
 
         if command_spec.detached {
             return spawn_detached_command(
-                &command_spec.program,
+                &resolved_program,
                 &expanded_args,
                 cwd_resolved.as_deref(),
             );
@@ -419,7 +512,7 @@ impl PluginManager {
 
         let _permit = self.bulkhead.acquire_exec(EXEC_QUEUE_WAIT)?;
         run_command_in_job(
-            &command_spec.program,
+            &resolved_program,
             &expanded_args,
             cwd_resolved.as_deref(),
             command_spec.timeout_ms,
@@ -538,13 +631,78 @@ mod tests {
             .is_err());
 
         // Reload in safe mode blocks actions regardless of persisted enable state
-        let safe_manager = PluginManager::with_roots(plugins_dir, state_file, true);
+        let safe_manager = PluginManager::with_roots(plugins_dir.clone(), state_file.clone(), true);
         let safe_overview = safe_manager.list_plugins();
         assert!(safe_overview.safe_mode);
         assert!(safe_overview.plugins.iter().all(|p| !p.enabled));
         assert!(safe_manager
             .execute_action("com.example.echo", "ping", &ctx)
             .is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saves_and_reloads_plugin_settings_with_validation() {
+        let root = make_temp_roots("settings");
+        let plugins_dir = root.join("plugins");
+        let state_file = root.join("plugin-state.json");
+        let pdir = plugins_dir.join("com.example.tool");
+        fs::create_dir_all(&pdir).unwrap();
+        fs::write(
+            pdir.join("manifest.json"),
+            r#"{
+              "id": "com.example.tool",
+              "name": "Tool",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "declarative",
+              "permissions": ["ui:action", "process:exec"],
+              "contributes": {
+                "settings": [{
+                  "key": "installDir",
+                  "title": "Install Folder",
+                  "type": "path",
+                  "default": "D:\\Tools\\App"
+                }],
+                "actions": [{
+                  "id": "run",
+                  "title": "Run",
+                  "locations": ["contextMenu"],
+                  "command": { "program": "${config.installDir}\\app.exe", "args": [] }
+                }]
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let mgr = PluginManager::with_roots(plugins_dir.clone(), state_file.clone(), false);
+        assert_eq!(
+            mgr.list_plugins().plugins[0].settings.get("installDir"),
+            Some(&serde_json::json!(r"D:\Tools\App"))
+        );
+
+        let mut bad = std::collections::HashMap::new();
+        bad.insert("installDir".to_string(), serde_json::json!(123));
+        assert!(mgr.save_settings("com.example.tool", bad).is_err());
+
+        let mut next = std::collections::HashMap::new();
+        next.insert(
+            "installDir".to_string(),
+            serde_json::json!(r"E:\Custom\App"),
+        );
+        let updated = mgr.save_settings("com.example.tool", next).unwrap();
+        assert_eq!(
+            updated.plugins[0].settings.get("installDir"),
+            Some(&serde_json::json!(r"E:\Custom\App"))
+        );
+
+        // Reload fresh manager from disk verifies persistence
+        let mgr2 = PluginManager::with_roots(plugins_dir, state_file, false);
+        assert_eq!(
+            mgr2.list_plugins().plugins[0].settings.get("installDir"),
+            Some(&serde_json::json!(r"E:\Custom\App"))
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

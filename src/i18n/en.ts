@@ -507,6 +507,11 @@ export const en = {
     clearTheme: "Clear {label}",
     actionTimedOut: "Plugin action timed out",
     actionFailed: "Plugin action failed: {error}",
+    configure: "Configure",
+    hideConfig: "Hide Config",
+    saveSettings: "Save Settings",
+    resetDefaults: "Reset Defaults",
+    settingsSaved: "Plugin settings saved",
   },
 } as const;
 

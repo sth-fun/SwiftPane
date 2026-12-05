@@ -39,9 +39,36 @@ export interface PluginThemeContribution {
   cssFile: string;
 }
 
+export type PluginSettingType =
+  | "string"
+  | "path"
+  | "number"
+  | "boolean"
+  | "select";
+
+export type PluginSettingValue = string | number | boolean;
+
+export interface PluginSettingOption {
+  value: string;
+  label: string;
+}
+
+export interface PluginSettingField {
+  key: string;
+  title: string;
+  description: string;
+  type: PluginSettingType;
+  default: PluginSettingValue;
+  placeholder?: string | null;
+  min?: number | null;
+  max?: number | null;
+  options: PluginSettingOption[];
+}
+
 export interface PluginContributes {
   actions: PluginActionContribution[];
   themes: PluginThemeContribution[];
+  settings: PluginSettingField[];
 }
 
 export interface PluginRecord {
@@ -55,6 +82,7 @@ export interface PluginRecord {
   enabled: boolean;
   permissions: string[];
   contributes: PluginContributes;
+  settings: Record<string, PluginSettingValue>;
   error: string | null;
 }
 

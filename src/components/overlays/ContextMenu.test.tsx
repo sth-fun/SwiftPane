@@ -297,9 +297,11 @@ describe("ContextMenu", () => {
             status: "active",
             enabled: true,
             permissions: ["ui:action", "process:exec"],
+            settings: {},
             error: null,
             contributes: {
               themes: [],
+              settings: [],
               actions: [
                 {
                   id: "extract-auto",

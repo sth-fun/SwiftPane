@@ -5,6 +5,8 @@ pub mod manifest;
 
 use crate::plugins::manager::PluginManager;
 use crate::plugins::manifest::{PluginActionContext, PluginExecResult, PluginsOverview};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[tauri::command]
@@ -70,6 +72,18 @@ pub async fn execute_plugin_action(
 ) -> Result<PluginExecResult, String> {
     let mgr = Arc::clone(state.inner());
     tokio::task::spawn_blocking(move || mgr.execute_action(&plugin_id, &action_id, &context))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_plugin_settings(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    settings: HashMap<String, Value>,
+) -> Result<PluginsOverview, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.save_settings(&plugin_id, settings))
         .await
         .map_err(|e| e.to_string())?
 }

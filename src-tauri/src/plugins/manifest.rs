@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub const PLUGIN_API_VERSION: u32 = 1;
@@ -80,16 +82,55 @@ pub struct PluginThemeContribution {
     pub css_file: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginSettingType {
+    String,
+    Path,
+    Number,
+    Boolean,
+    Select,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSettingOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSettingField {
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(rename = "type")]
+    pub field_type: PluginSettingType,
+    pub default: Value,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub options: Vec<PluginSettingOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContributes {
     #[serde(default)]
     pub actions: Vec<PluginActionContribution>,
     #[serde(default)]
     pub themes: Vec<PluginThemeContribution>,
+    #[serde(default)]
+    pub settings: Vec<PluginSettingField>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
     pub id: String,
@@ -111,7 +152,7 @@ pub struct PluginManifest {
     pub contributes: PluginContributes,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRecord {
     pub id: String,
@@ -124,10 +165,12 @@ pub struct PluginRecord {
     pub enabled: bool,
     pub permissions: Vec<String>,
     pub contributes: PluginContributes,
+    #[serde(default)]
+    pub settings: HashMap<String, Value>,
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginsOverview {
     pub safe_mode: bool,
@@ -261,7 +304,128 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
             }
         }
     }
+    let mut setting_keys = HashSet::new();
+    for field in &manifest.contributes.settings {
+        validate_setting_field(field)?;
+        if !setting_keys.insert(field.key.as_str()) {
+            return Err(format!("Duplicate setting key '{}'", field.key));
+        }
+    }
     Ok(())
+}
+
+fn validate_setting_key(key: &str) -> Result<(), String> {
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || bytes.len() > 48 {
+        return Err("Setting key must be between 1 and 48 characters".to_string());
+    }
+    if !bytes[0].is_ascii_alphabetic()
+        || !bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+    {
+        return Err(format!("Setting key '{}' contains invalid characters", key));
+    }
+    Ok(())
+}
+
+fn validate_setting_value(field: &PluginSettingField, val: &Value) -> Result<(), String> {
+    match field.field_type {
+        PluginSettingType::String | PluginSettingType::Path => {
+            if !val.is_string() {
+                return Err(format!("Setting '{}' must be a string", field.key));
+            }
+        }
+        PluginSettingType::Boolean => {
+            if !val.is_boolean() {
+                return Err(format!("Setting '{}' must be a boolean", field.key));
+            }
+        }
+        PluginSettingType::Number => {
+            let num = val
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("Setting '{}' must be a finite number", field.key))?;
+            if let Some(min) = field.min {
+                if num < min {
+                    return Err(format!("Setting '{}' must be >= {}", field.key, min));
+                }
+            }
+            if let Some(max) = field.max {
+                if num > max {
+                    return Err(format!("Setting '{}' must be <= {}", field.key, max));
+                }
+            }
+        }
+        PluginSettingType::Select => {
+            let selected = val
+                .as_str()
+                .ok_or_else(|| format!("Setting '{}' must be a string option", field.key))?;
+            if !field.options.iter().any(|opt| opt.value == selected) {
+                return Err(format!(
+                    "Setting '{}' value '{}' is not one of allowed options",
+                    field.key, selected
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_setting_field(field: &PluginSettingField) -> Result<(), String> {
+    validate_setting_key(&field.key)?;
+    if field.title.trim().is_empty() {
+        return Err(format!("Setting '{}' title cannot be empty", field.key));
+    }
+    if let (Some(min), Some(max)) = (field.min, field.max) {
+        if !min.is_finite() || !max.is_finite() || min > max {
+            return Err(format!(
+                "Setting '{}' has invalid min/max bounds",
+                field.key
+            ));
+        }
+    }
+    if field.field_type == PluginSettingType::Select && field.options.is_empty() {
+        return Err(format!(
+            "Select setting '{}' must declare at least one option",
+            field.key
+        ));
+    }
+    validate_setting_value(field, &field.default)
+}
+
+pub fn validate_and_merge_settings(
+    schema: &[PluginSettingField],
+    overrides: &HashMap<String, Value>,
+) -> Result<HashMap<String, Value>, String> {
+    let mut merged: HashMap<String, Value> = schema
+        .iter()
+        .map(|f| (f.key.clone(), f.default.clone()))
+        .collect();
+    for (key, val) in overrides {
+        let Some(field) = schema.iter().find(|f| f.key == *key) else {
+            return Err(format!("Unknown plugin setting '{}'", key));
+        };
+        validate_setting_value(field, val)?;
+        merged.insert(key.clone(), val.clone());
+    }
+    Ok(merged)
+}
+
+pub fn resolve_effective_settings(
+    schema: &[PluginSettingField],
+    persisted: &HashMap<String, Value>,
+) -> HashMap<String, Value> {
+    let mut merged = HashMap::with_capacity(schema.len());
+    for field in schema {
+        let resolved = persisted
+            .get(&field.key)
+            .filter(|v| validate_setting_value(field, v).is_ok())
+            .cloned()
+            .unwrap_or_else(|| field.default.clone());
+        merged.insert(field.key.clone(), resolved);
+    }
+    merged
 }
 
 fn is_allowed_theme_var(name: &str) -> bool {
@@ -337,7 +501,56 @@ pub fn extract_safe_theme_css(raw_css: &str) -> String {
     }
 }
 
-pub fn expand_command_args(template_args: &[String], ctx: &PluginActionContext) -> Vec<String> {
+fn stringify_setting_value(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+pub fn expand_config_placeholders(input: &str, settings: &HashMap<String, Value>) -> String {
+    const PREFIX: &str = "${config.";
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+
+    while let Some(rel_start) = input[cursor..].find(PREFIX) {
+        let start = cursor + rel_start;
+        out.push_str(&input[cursor..start]);
+
+        let key_start = start + PREFIX.len();
+        let Some(rel_end) = input[key_start..].find('}') else {
+            out.push_str(&input[start..]);
+            return out;
+        };
+        let end = key_start + rel_end;
+        let key = &input[key_start..end];
+        let raw_token = &input[start..=end];
+        let after = &input[end + 1..];
+
+        if let Some(val) = settings.get(key) {
+            let mut text = stringify_setting_value(val);
+            if after.starts_with(['\\', '/']) {
+                text = text.trim_end_matches(['\\', '/']).to_string();
+            }
+            out.push_str(&text);
+        } else {
+            out.push_str(raw_token);
+        }
+        cursor = end + 1;
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
+pub fn expand_command_args(
+    template_args: &[String],
+    ctx: &PluginActionContext,
+    settings: &HashMap<String, Value>,
+) -> Vec<String> {
     let primary_path = ctx
         .paths
         .first()
@@ -363,7 +576,8 @@ pub fn expand_command_args(template_args: &[String], ctx: &PluginActionContext) 
             }
             continue;
         }
-        let expanded = arg
+        let with_config = expand_config_placeholders(arg, settings);
+        let expanded = with_config
             .replace("${path}", primary_path)
             .replace("${dir}", &ctx.cwd)
             .replace("${name}", primary_name)
@@ -376,10 +590,14 @@ pub fn expand_command_args(template_args: &[String], ctx: &PluginActionContext) 
 #[cfg(test)]
 mod tests {
     use super::{
-        expand_command_args, extract_safe_theme_css, validate_manifest, validate_plugin_id,
-        validate_relative_plugin_path, PluginActionContext, PluginActionContribution,
-        PluginCommandSpec, PluginContributes, PluginKind, PluginManifest, PLUGIN_API_VERSION,
+        expand_command_args, expand_config_placeholders, extract_safe_theme_css,
+        resolve_effective_settings, validate_and_merge_settings, validate_manifest,
+        validate_plugin_id, validate_relative_plugin_path, PluginActionContext,
+        PluginActionContribution, PluginCommandSpec, PluginContributes, PluginKind, PluginManifest,
+        PluginSettingField, PluginSettingOption, PluginSettingType, PLUGIN_API_VERSION,
     };
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
 
     fn sample_manifest() -> PluginManifest {
         PluginManifest {
@@ -409,6 +627,7 @@ mod tests {
                     }),
                 }],
                 themes: Vec::new(),
+                settings: Vec::new(),
             },
         }
     }
@@ -478,8 +697,9 @@ mod tests {
             "${dir}\\${stem}.zip".to_string(),
             "${paths}".to_string(),
         ];
+        let empty_cfg: HashMap<String, Value> = HashMap::new();
         assert_eq!(
-            expand_command_args(&args, &ctx),
+            expand_command_args(&args, &ctx, &empty_cfg),
             vec![
                 r"--dir=D:\Work",
                 "--file",
@@ -498,8 +718,83 @@ mod tests {
             is_blank_area: false,
         };
         assert_eq!(
-            expand_command_args(&[r"${dir}\${stem}.7z".to_string()], &folder_ctx),
+            expand_command_args(&[r"${dir}\${stem}.7z".to_string()], &folder_ctx, &empty_cfg),
             vec![r"D:\Work\MyFolder.7z"]
+        );
+    }
+
+    #[test]
+    fn validates_settings_schema_merges_overrides_and_expands_config_placeholders() {
+        let schema = vec![
+            PluginSettingField {
+                key: "installDir".to_string(),
+                title: "Install Folder".to_string(),
+                description: String::new(),
+                field_type: PluginSettingType::Path,
+                default: json!(r"D:\Tools\Archiver"),
+                placeholder: None,
+                min: None,
+                max: None,
+                options: Vec::new(),
+            },
+            PluginSettingField {
+                key: "threads".to_string(),
+                title: "Threads".to_string(),
+                description: String::new(),
+                field_type: PluginSettingType::Number,
+                default: json!(4),
+                placeholder: None,
+                min: Some(1.0),
+                max: Some(16.0),
+                options: Vec::new(),
+            },
+            PluginSettingField {
+                key: "format".to_string(),
+                title: "Format".to_string(),
+                description: String::new(),
+                field_type: PluginSettingType::Select,
+                default: json!("zip"),
+                placeholder: None,
+                min: None,
+                max: None,
+                options: vec![
+                    PluginSettingOption {
+                        value: "zip".to_string(),
+                        label: "ZIP".to_string(),
+                    },
+                    PluginSettingOption {
+                        value: "7z".to_string(),
+                        label: "7Z".to_string(),
+                    },
+                ],
+            },
+        ];
+
+        let mut manifest = sample_manifest();
+        manifest.contributes.settings = schema.clone();
+        assert!(validate_manifest(&manifest).is_ok());
+
+        let mut bad_overrides = HashMap::new();
+        bad_overrides.insert("threads".to_string(), json!(64));
+        assert!(validate_and_merge_settings(&schema, &bad_overrides).is_err());
+
+        let mut ok_overrides = HashMap::new();
+        ok_overrides.insert("installDir".to_string(), json!(r"E:\Apps\Archiver\"));
+        ok_overrides.insert("format".to_string(), json!("7z"));
+        let merged = validate_and_merge_settings(&schema, &ok_overrides).unwrap();
+        assert_eq!(merged.get("threads"), Some(&json!(4)));
+
+        // Resolve tolerantly discards invalid persisted values and keeps defaults
+        let fallback = resolve_effective_settings(&schema, &bad_overrides);
+        assert_eq!(fallback.get("threads"), Some(&json!(4)));
+
+        assert_eq!(
+            expand_config_placeholders(r"${config.installDir}\archiver.exe", &merged),
+            r"E:\Apps\Archiver\archiver.exe"
+        );
+        assert_eq!(
+            expand_config_placeholders("--fmt=${config.format}", &merged),
+            "--fmt=7z"
         );
     }
 }
