@@ -59,7 +59,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
 
   const [data, setData] = useState<PreviewData | null>(null);
   const [pluginOutput, setPluginOutput] = useState<PluginPreviewOutput | null>(null);
-  const [useBuiltinFallback, setUseBuiltinFallback] = useState(false);
+  const [fallbackPath, setFallbackPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actualSize, setActualSize] = useState(false);
@@ -67,14 +67,11 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const [renderMarkdown, setRenderMarkdown] = useState(true);
 
   const entry: FileEntry | null = previewTarget?.entry ?? null;
+  const useBuiltinFallback = fallbackPath !== null && fallbackPath === entry?.path;
   const matchedPreviewer = useMemo(
     () => getMatchingPluginPreviewer(pluginsOverview, entry, trippedIds),
     [pluginsOverview, entry, trippedIds]
   );
-
-  useEffect(() => {
-    setUseBuiltinFallback(false);
-  }, [entry?.path]);
 
   useEffect(() => {
     if (!entry) return;
@@ -135,6 +132,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
     entry?.path,
     matchedPreviewer?.pluginId,
     matchedPreviewer?.previewer.id,
+    pluginsOverview,
     useBuiltinFallback,
   ]);
 
@@ -241,7 +239,11 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
             {matchedPreviewer && (
               <button
                 type="button"
-                onClick={() => setUseBuiltinFallback((v) => !v)}
+                onClick={() =>
+                  setFallbackPath((prev) =>
+                    prev === entry?.path ? null : entry?.path ?? null
+                  )
+                }
                 className="h-7 px-2.5 rounded-md text-[12px] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90"
               >
                 {useBuiltinFallback

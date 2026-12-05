@@ -34,6 +34,7 @@ import {
   findKnownFolderByPath,
   hasCustomFolderSort,
   isVirtualPath,
+  normalizeFolderKey,
 } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
@@ -298,12 +299,21 @@ export const Pane: React.FC<PaneProps> = ({
         return;
       }
       const parent = getParentPath(item.path);
-      if (parent && parent !== currentTab.path) {
+      if (
+        parent &&
+        normalizeFolderKey(parent) !== normalizeFolderKey(currentTab.path)
+      ) {
         await navigatePane(paneId, parent, true);
       }
-      useAppStore
-        .getState()
-        .setSelection(paneId, [item.path], item.path, item.path);
+      const activeAfter = useAppStore.getState().getActiveTab(paneId);
+      if (
+        !parent ||
+        normalizeFolderKey(activeAfter.path) === normalizeFolderKey(parent)
+      ) {
+        useAppStore
+          .getState()
+          .setSelection(paneId, [item.path], item.path, item.path);
+      }
     },
     [currentTab.path, navigatePane, paneId, setActivePane]
   );
