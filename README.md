@@ -41,7 +41,7 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 - **Non-Blocking Sidebar**: **Home**, **Pinned**, **Recycle Bin** (native `$Recycle.Bin` restore/empty), **Drives** (timeout-guarded for sleeping HDDs), **Network**, **WSL**, and **Recent**.
 - **Native Windows Interop**: `IFileOperation` transfers, `CF_HDROP` clipboard sync, OLE/internal drag-and-drop, terminal launcher (`pwsh` / PowerShell / CMD / WSL), tray mode, and global toggle hotkey.
 - **Quick Preview (`Space`)**: Instant centered preview for images, JSON, sanitized Markdown, code, and text (`UTF-8` / `UTF-16` / `GB18030`).
-- **Declarative Plugin System**: Extensible `manifest.json` plugins supporting context menu submenus (`group`), per-plugin configuration forms (`contributes.settings`), sanitized CSS themes, Job Object isolation, and `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
+- **Extensible Plugin System (L0 / L1 / L2)**: Supports L0 declarative actions, context menu submenus (`group`), settings schemas (`contributes.settings`), sanitized CSS themes, **L1 Web Worker script plugins** (custom Quick Previewers, visible-row columns, circuit breaker), and **L2 JSON-RPC VFS subprocess providers**, all with `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
 
 ---
 
@@ -69,7 +69,7 @@ Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 | Guide | Contents |
 | :--- | :--- |
 | [**User Guide**](docs/user-guide.md) | Dual-pane & tab workflows, sidebar features, Quick Preview, settings, and [shortcut reference](docs/user-guide.md#keyboard-and-mouse-shortcuts) |
-| [**Plugin Authoring Guide**](docs/plugins.md) | Writing L0 declarative plugins (`manifest.json`), context menu submenus, settings schemas, and theme packs |
+| [**Plugin Authoring Guide**](docs/plugins.md) | Writing L0 declarative, L1 Web Worker script, and L2 JSON-RPC VFS plugins, permissions, and theme packs |
 | [**Architecture**](docs/architecture.md) | Tech stack, repository layout, custom protocols, STA concurrency, and security model |
 | [**Development & Contributing**](docs/development.md) | Prerequisites, local dev, CI test suite, Release builds, and PR guidelines |
 | [**Changelog**](CHANGELOG.md) | Release history and notable changes |

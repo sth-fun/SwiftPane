@@ -2,7 +2,10 @@
 
 # Plugin Authoring Guide
 
-SwiftPane supports declarative **L0 Plugins** (`manifest.json` + optional CSS themes) for adding custom context menu actions, configurable parameters, and sanitized color themes — without blocking the UI thread or modifying SwiftPane's source code.
+SwiftPane supports three isolated plugin tiers:
+- **L0 Declarative (`"declarative"`)**: Zero JS execution — `manifest.json` + optional sanitized CSS variable themes for context menu actions, submenus, configurable parameters, and themes.
+- **L1 Script (`"script"`)**: Sandboxed **Web Worker** execution (`manifest.json` + `main` JS module) for custom Quick Previewers, zero-I/O visible-row file list columns, and scripted context menu actions with `SwiftPaneAPI v1`, watchdog timeouts, and automatic circuit breaking.
+- **L2 Native VFS (`"native-vfs"`)**: Isolated **subprocess** (`manifest.json` + `executable`) speaking NDJSON JSON-RPC 2.0 over stdin/stdout inside a Windows Job Object to register custom URI schemes (e.g. archives, remote filesystems) into SwiftPane tabs and panes.
 
 ---
 
@@ -62,13 +65,28 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 | `name` | `string` | Yes | Human-readable display name shown in **Settings → Plugins**. |
 | `version` | `string` | Yes | Semver string (e.g. `"1.0.0"`). |
 | `apiVersion` | `number` | Yes | Must be `1`. |
-| `kind` | `string` | Yes | Currently `"declarative"` (reserved values: `"script"`, `"native-vfs"`). |
+| `kind` | `string` | Yes | `"declarative"` (L0), `"script"` (L1 Web Worker), or `"native-vfs"` (L2 subprocess VFS). |
+| `main` | `string` | When `kind: "script"` | Relative path to the L1 script entry file (UTF-8, max 512 KB). |
+| `executable` | `string` | When `kind: "native-vfs"` | Relative path to the L2 JSON-RPC executable inside the plugin folder. |
 | `description` | `string` | No | Short summary displayed on the plugin card. |
 | `maintainer` | `string` | No | Maintainer name or handle shown next to the plugin ID in Settings (max 120 characters). |
-| `permissions` | `string[]` | No | Declared permissions. `"process:exec"` is **required** if any action defines a `command`; `"ui:action"` covers context menu entries. |
-| `contributes` | `object` | No | Declarations for `actions`, `themes`, and `settings`. |
+| `permissions` | `string[]` | No | Declared permissions required by the plugin's capabilities (see [Permissions Reference](#permissions-reference)). |
+| `contributes` | `object` | No | Declarations for `actions`, `themes`, `settings`, `previewers`, `columns`, and `vfs`. |
 
-> **Path Safety**: Relative asset paths inside a manifest (such as `cssFile`) must be UTF-8 relative paths without leading slashes, drive letters, NUL bytes, or `.` / `..` traversal segments.
+> **Path Safety**: Relative paths inside a manifest (`cssFile`, `main`, `executable`) must be UTF-8 relative paths without leading slashes, drive letters, NUL bytes, or `.` / `..` traversal segments.
+
+---
+
+## Permissions Reference
+
+| Permission | Required By | Enforced At | Purpose |
+| :--- | :--- | :--- | :--- |
+| `ui:action` | Context menu actions (`L0`/`L1`) | Displayed on plugin card | Declares context menu contributions shown in **Settings → Plugins**. |
+| `process:exec` | `command` actions (`L0`) or `api.process.exec` (`L1`) | Manifest load + every execution | Authorizes launching external executables via `PluginBulkhead` & Job Object. |
+| `ui:preview` | `contributes.previewers` (`L1`) | Manifest load | Authorizes custom **Quick Preview (`Space`)** handlers. |
+| `ui:column` | `contributes.columns` (`L1`) | Manifest load | Authorizes visible-row custom file list columns. |
+| `fs:read` | `api.fs.stat` & `api.fs.readText` (`L1`) | Every Worker RPC call | Authorizes bounded read-only file inspection (skips offline cloud placeholders). |
+| `vfs:provider` | `contributes.vfs` (`L2`) | Manifest load + registry | Authorizes registering custom non-reserved URI schemes in `ProviderRegistry`. |
 
 ---
 
@@ -255,10 +273,120 @@ For security and UI consistency, SwiftPane strips CSS comments, selectors, `@imp
 
 ---
 
+## L1 Script Plugins (`kind: "script"`)
+
+L1 script plugins execute lazily inside an isolated browser **Web Worker** — completely separated from the React DOM, `window`, and Tauri IPC.
+
+### Contributions
+
+- **`contributes.previewers`** *(requires `"ui:preview"`)*:
+  - Fields: `id`, `title`, `extensions` (e.g. `["csv", "tsv"]` or `["*"]`), optional `priority` (higher wins).
+  - Return a `PluginPreviewOutput` object (`{ kind: "text", content }` | `{ kind: "table", headers, rows }` | `{ kind: "keyValue", pairs }` | `{ kind: "html", html }` (sanitized) | `{ kind: "iframe", html }` (sandboxed without `allow-same-origin`)), or `null` to fall back to built-in preview.
+- **`contributes.columns`** *(requires `"ui:column"`)*:
+  - Fields: `id`, `label`, optional `defaultWidth` (`60`–`400`, default `120`), optional `align` (`"left"` | `"right"`).
+  - SwiftPane only invokes column resolvers for **currently visible virtualized rows** (debounced, batched up to 30 items, cached by `path + modifiedMs`) — never blocking directory scans.
+- **`contributes.actions`** *(omit `command` to handle in JS)*:
+  - Script actions can return `{ message?: string, refresh?: boolean }` to display a toast or refresh file panes.
+
+### Worker Host API (`self.swiftpane`)
+
+```js
+swiftpane.register({
+  previewers: {
+    "csv-table": async (entry) => {
+      const res = await swiftpane.api.fs.readText(entry.path, { maxBytes: 128 * 1024 });
+      const rows = res.content.trim().split(/\r?\n/).map((line) => line.split(","));
+      return { kind: "table", headers: rows[0] || [], rows: rows.slice(1, 200) };
+    },
+  },
+  columns: {
+    "line-count": async (entries) => {
+      const out = {};
+      for (const entry of entries) {
+        if (entry.isDir || entry.size > 1024 * 1024) continue;
+        const text = await swiftpane.api.fs.readText(entry.path, { maxBytes: 64 * 1024 });
+        out[entry.path] = `${text.content.split(/\r?\n/).length} lines`;
+      }
+      return out;
+    },
+  },
+  actions: {
+    "inspect-summary": async (ctx) => {
+      const cfg = swiftpane.api.settings.getAll();
+      swiftpane.api.ui.showToast(`Selected ${ctx.paths.length} item(s)`, "info");
+      return { refresh: false };
+    },
+  },
+});
+```
+
+Available namespaces on `swiftpane.api`:
+- `fs.stat(path)` *(requires `"fs:read"`)* — returns `{ path, name, size, isDir, modifiedMs, createdMs }`.
+- `fs.readText(path, { maxBytes })` *(requires `"fs:read"`)* — bounded read up to `512 KB`, returns `{ content, truncated, size }`.
+- `process.exec(program, args, { cwd, timeoutMs })` *(requires `"process:exec"`)* — executes via Job Object & `PluginBulkhead` (supports `${config.<key>}`).
+- `ui.showToast(message, kind)` — throttled toast notification.
+- `settings.getAll()` — snapshot of effective plugin settings (`default` merged with user overrides).
+
+### Watchdog & Circuit Breaker
+
+- Worker invocations time out after **5 s** (`previewers`/`columns`) or **10 s** (`actions`), immediately terminating hung Workers.
+- **3 consecutive errors/timeouts within 60 s** trip the plugin circuit breaker (`Tripped` status), disabling further calls until you click **Restart** or **Reload** in **Settings → Plugins**.
+
+---
+
+## L2 Native VFS Plugins (`kind: "native-vfs"`)
+
+L2 VFS plugins register custom URI schemes (such as `archive://`, `sftp://`, or `webdav://`) backed by a dedicated subprocess speaking **line-delimited JSON-RPC 2.0 (NDJSON)** over `stdin`/`stdout`.
+
+### Manifest Declaration (`vfs`)
+
+```json
+{
+  "id": "com.example.archive-vfs",
+  "name": "Archive VFS",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "native-vfs",
+  "executable": "bin/archive-vfs.exe",
+  "maintainer": "Example Org",
+  "permissions": ["vfs:provider"],
+  "contributes": {
+    "vfs": [
+      {
+        "scheme": "archive",
+        "label": "Archive Explorer",
+        "capabilities": {
+          "list": true,
+          "readFile": true,
+          "write": false,
+          "rename": false,
+          "delete": false
+        }
+      }
+    ]
+  }
+}
+```
+
+### Subprocess & JSON-RPC 2.0 Contract
+
+- **Lazy Spawn & Environment**: Spawned with `CREATE_NO_WINDOW` inside a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object upon the first request; SwiftPane passes `SWIFTPANE_PLUGIN_ID` and `SWIFTPANE_PLUGIN_SETTINGS` (JSON string of effective settings).
+- **Reserved Schemes**: Schemes `swiftpane`, `file`, `swifticon`, `swiftthumb`, `swiftfile`, `http`, `https` are reserved and rejected.
+- **Methods** *(each call has a 10 s response timeout; stdout lines capped at 4 MB)*:
+  - `vfs/listDir` (`{ path, showHidden, dirsOnly }`) → `{ path, entries: FileEntry[], totalCount, totalSize }`
+  - `vfs/readPreview` (`{ path }`) → `PreviewData` (`{ kind: "text" | "image" | "binary", ... }`)
+  - `vfs/createFolder` (`{ parent, name }`) / `vfs/createFile` (`{ parent, name }`) → `{ path }` or `string`
+  - `vfs/renameItem` (`{ path, newName }`) → `null`
+  - `vfs/deleteItems` (`{ paths, permanent }`) → `null`
+  - `vfs/copyItems` / `vfs/moveItems` (`{ sources, destDir }`) → `null`
+
+---
+
 ## Security & Isolation Guarantees
 
-- **Zero Startup Overhead**: Only `manifest.json` metadata is read on startup; external commands only spawn when explicitly clicked.
-- **No Shell Execution**: Programs are launched directly with `Command::new(program).args(args)`.
-- **Job Object & Bulkhead (`detached: false`)**: Non-detached commands run with `CREATE_NO_WINDOW`, `PluginBulkhead` concurrency limits (max 2 concurrent commands), `256 KB` stdout/stderr bounds, `1s–30s` timeout enforcement, and Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
-- **Safe Mode**: Launching with `--safe-mode` disables all plugins and themes immediately.
-- **Upcoming Extension Tiers**: SwiftPane already exposes a unified `DirectoryProvider` / `ProviderRegistry` foundation (`src-tauri/src/vfs/`, `src/lib/directoryProvider.ts`) for future **L1 Web Worker script plugins** (custom Quick Previewers and visible-row columns) and **L2 VFS providers** (Archive / SFTP / WebDAV).
+- **Zero Startup Overhead**: Only `manifest.json` metadata is read on startup; L1 Workers and L2 VFS subprocesses launch lazily on first use.
+- **Three Physical Isolation Boundaries**:
+  - **L0 Commands**: Direct `Command::new(program).args(args)` (no shell interpolation), `PluginBulkhead` concurrency limits (`max_exec = 2`), `256 KB` stdout/stderr bounds, `1s–30s` timeout enforcement, and Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+  - **L1 Workers**: Isolated Web Worker threads with `worker-src 'self' blob:`, independent `PluginBulkhead` I/O pool (`max_io = 4`), `512 KB` file read limits, offline cloud placeholder skip, DOMPurify HTML sanitization, sandboxed `<iframe sandbox="allow-scripts">`, and automatic circuit breaking.
+  - **L2 VFS Subprocesses**: Separate OS process per VFS provider assigned to a kill-on-close Windows Job Object with bounded NDJSON RPC framing.
+- **Safe Mode**: Launching with `--safe-mode` disables all L0, L1, and L2 plugins immediately.
