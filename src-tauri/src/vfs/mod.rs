@@ -1,7 +1,9 @@
+pub mod archive;
 pub mod local;
 pub mod registry;
 
 use crate::models::{DirectoryListing, PreviewData, ProviderInfo};
+use std::path::{Path, PathBuf};
 
 pub const RESERVED_SCHEMES: &[&str] = &[
     "swiftpane",
@@ -83,6 +85,14 @@ pub trait DirectoryProvider: Send + Sync {
 
     fn move_items(&self, _sources: &[String], _dest_dir: &str) -> Result<(), String> {
         Err(unsupported_op(self, "move_items"))
+    }
+
+    fn copy_out(&self, _source: &str, _local_dest_dir: &Path) -> Result<PathBuf, String> {
+        Err(unsupported_op(self, "copy_out"))
+    }
+
+    fn copy_in(&self, _local_source: &Path, _dest_dir: &str) -> Result<(), String> {
+        Err(unsupported_op(self, "copy_in"))
     }
 
     fn read_preview(&self, _path: &str) -> Result<PreviewData, String> {

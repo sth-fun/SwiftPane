@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
@@ -429,6 +429,61 @@ impl DirectoryProvider for JsonRpcVfsProvider {
         let _ = self.call_rpc(
             "vfs/moveItems",
             json!({ "sources": sources, "destDir": dest_dir }),
+        )?;
+        Ok(())
+    }
+
+    fn copy_out(&self, source: &str, local_dest_dir: &Path) -> Result<PathBuf, String> {
+        self.require_cap(self.info.capabilities.read_file, "copy_out")?;
+        let val = self.call_rpc(
+            "vfs/copyOut",
+            json!({
+                "source": source,
+                "localDestDir": local_dest_dir.to_string_lossy().as_ref(),
+            }),
+        )?;
+        let out_str = val
+            .as_str()
+            .or_else(|| val.get("path").and_then(Value::as_str))
+            .ok_or_else(|| {
+                format!(
+                    "Invalid vfs/copyOut result from '{}': missing output path",
+                    self.plugin_id
+                )
+            })?;
+        let out_path = PathBuf::from(out_str);
+        let canon_dest = local_dest_dir.canonicalize().map_err(|e| {
+            format!(
+                "Failed resolving destination '{}': {}",
+                local_dest_dir.display(),
+                e
+            )
+        })?;
+        let canon_out = out_path.canonicalize().map_err(|e| {
+            format!(
+                "VFS plugin '{}' copyOut output '{}' does not exist: {}",
+                self.plugin_id,
+                out_path.display(),
+                e
+            )
+        })?;
+        if !canon_out.starts_with(&canon_dest) || canon_out == canon_dest {
+            return Err(format!(
+                "VFS plugin '{}' returned unsafe copyOut path outside destination directory",
+                self.plugin_id
+            ));
+        }
+        Ok(canon_out)
+    }
+
+    fn copy_in(&self, local_source: &Path, dest_dir: &str) -> Result<(), String> {
+        self.require_cap(self.info.capabilities.write, "copy_in")?;
+        let _ = self.call_rpc(
+            "vfs/copyIn",
+            json!({
+                "localSource": local_source.to_string_lossy().as_ref(),
+                "destDir": dest_dir,
+            }),
         )?;
         Ok(())
     }

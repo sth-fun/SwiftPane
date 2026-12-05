@@ -1,7 +1,13 @@
 use crate::models::{DirectoryListing, PreviewData, ProviderCapabilities, ProviderInfo};
+use crate::vfs::archive::BuiltinArchiveProvider;
 use crate::vfs::local::{LocalFsProvider, LOCAL_PROVIDER_ID};
 use crate::vfs::{is_reserved_scheme, is_valid_scheme, parse_uri_scheme, DirectoryProvider};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+type ResolvedSourceList = Vec<(String, Arc<dyn DirectoryProvider>)>;
 
 pub struct ProviderRegistry {
     providers: RwLock<Vec<Arc<dyn DirectoryProvider>>>,
@@ -16,7 +22,10 @@ impl Default for ProviderRegistry {
 impl ProviderRegistry {
     pub fn new() -> Self {
         Self {
-            providers: RwLock::new(vec![Arc::new(LocalFsProvider)]),
+            providers: RwLock::new(vec![
+                Arc::new(LocalFsProvider),
+                Arc::new(BuiltinArchiveProvider),
+            ]),
         }
     }
 
@@ -92,7 +101,10 @@ impl ProviderRegistry {
             return false;
         };
         let before = guard.len();
-        guard.retain(|p| !p.info().id.eq_ignore_ascii_case(trimmed));
+        guard.retain(|p| {
+            let info = p.info();
+            info.is_builtin || !info.id.eq_ignore_ascii_case(trimmed)
+        });
         guard.len() != before
     }
 
@@ -217,20 +229,130 @@ impl ProviderRegistry {
         if sources.is_empty() {
             return Ok(());
         }
-        self.resolve_same_provider(sources, Some(dest_dir))?
-            .copy_items(sources, dest_dir)
+        if let Ok(same) = self.resolve_same_provider(sources, Some(dest_dir)) {
+            return same.copy_items(sources, dest_dir);
+        }
+        self.cross_provider_copy(sources, dest_dir)?;
+        Ok(())
     }
 
     pub fn move_items(&self, sources: &[String], dest_dir: &str) -> Result<(), String> {
         if sources.is_empty() {
             return Ok(());
         }
-        self.resolve_same_provider(sources, Some(dest_dir))?
-            .move_items(sources, dest_dir)
+        if let Ok(same) = self.resolve_same_provider(sources, Some(dest_dir)) {
+            return same.move_items(sources, dest_dir);
+        }
+
+        let resolved_sources = self.resolve_source_providers(sources)?;
+        for (_, src_provider) in &resolved_sources {
+            let caps = src_provider.info().capabilities;
+            if !caps.delete && !caps.trash {
+                return Err(format!(
+                    "Cannot move items out of read-only provider '{}'",
+                    src_provider.info().id
+                ));
+            }
+        }
+
+        let succeeded = self.cross_provider_copy(sources, dest_dir)?;
+        let mut by_provider: HashMap<String, (Arc<dyn DirectoryProvider>, Vec<String>)> =
+            HashMap::new();
+        for (src, provider) in resolved_sources {
+            if succeeded.contains(&src) {
+                let id = provider.info().id;
+                by_provider
+                    .entry(id)
+                    .or_insert_with(|| (provider, Vec::new()))
+                    .1
+                    .push(src);
+            }
+        }
+        for (_, (provider, paths)) in by_provider {
+            provider.delete_items(&paths, true)?;
+        }
+        Ok(())
+    }
+
+    fn resolve_source_providers(&self, sources: &[String]) -> Result<ResolvedSourceList, String> {
+        let mut out = Vec::with_capacity(sources.len());
+        for src in sources {
+            let provider = self.resolve(src)?;
+            out.push((src.clone(), provider));
+        }
+        Ok(out)
+    }
+
+    fn cross_provider_copy(
+        &self,
+        sources: &[String],
+        dest_dir: &str,
+    ) -> Result<Vec<String>, String> {
+        let dest_provider = self.resolve(dest_dir)?;
+        let dest_id = dest_provider.info().id;
+        if dest_id != LOCAL_PROVIDER_ID && !dest_provider.info().capabilities.write {
+            return Err(format!(
+                "Cross-provider destination '{}' is read-only",
+                dest_id
+            ));
+        }
+
+        let dest_local_dir = (dest_id == LOCAL_PROVIDER_ID)
+            .then(|| PathBuf::from(dest_provider.normalize_path(dest_dir)));
+        let resolved_sources = self.resolve_source_providers(sources)?;
+        let mut copied = Vec::with_capacity(sources.len());
+
+        for (src, src_provider) in resolved_sources {
+            let src_id = src_provider.info().id;
+            if let Some(local_dest) = &dest_local_dir {
+                src_provider.copy_out(&src, local_dest)?;
+            } else if src_id == LOCAL_PROVIDER_ID {
+                let local_src = PathBuf::from(src_provider.normalize_path(&src));
+                dest_provider.copy_in(&local_src, dest_dir)?;
+            } else {
+                let staging = TempStagingDir::new("cross-vfs")?;
+                let staged_path = src_provider.copy_out(&src, staging.path())?;
+                dest_provider.copy_in(&staged_path, dest_dir)?;
+            }
+            copied.push(src);
+        }
+        Ok(copied)
     }
 
     pub fn read_preview(&self, path: &str) -> Result<PreviewData, String> {
         self.resolve(path)?.read_preview(path)
+    }
+}
+
+struct TempStagingDir {
+    path: PathBuf,
+}
+
+impl TempStagingDir {
+    fn new(label: &str) -> Result<Self, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "swiftpane-vfs-{}-{}-{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&path)
+            .map_err(|e| format!("Failed creating staging directory: {}", e))?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempStagingDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -358,11 +480,17 @@ mod tests {
     }
 
     #[test]
-    fn registry_routes_validates_unregisters_and_guards_cross_provider_transfers() {
+    fn registry_routes_validates_unregisters_and_supports_cross_provider_transfers() {
         let reg = ProviderRegistry::new();
-        assert_eq!(reg.list_providers().len(), 1);
-        assert_eq!(reg.list_providers()[0].id, "local");
+        assert_eq!(reg.list_providers().len(), 2);
+        assert!(reg.list_providers().iter().any(|p| p.id == "local"));
+        assert!(reg
+            .list_providers()
+            .iter()
+            .any(|p| p.id == "builtin.archive"));
         assert!(reg.capabilities_for(r"C:\Windows").watch);
+        assert!(reg.capabilities_for("archive://D:/docs.zip").read_file);
+        assert!(!reg.capabilities_for("archive://D:/docs.zip").write);
         assert!(!reg.capabilities_for("swiftpane://home").list);
         assert!(!reg.capabilities_for("sftp://prod/etc").list);
 
@@ -379,7 +507,7 @@ mod tests {
 
         reg.register(Arc::new(DummySftpProvider))
             .expect("custom sftp provider should register");
-        assert_eq!(reg.list_providers().len(), 2);
+        assert_eq!(reg.list_providers().len(), 3);
 
         let listing = reg.list_dir("sftp://prod/etc", false, false).unwrap();
         assert_eq!(listing.entries.len(), 1);
@@ -417,15 +545,134 @@ mod tests {
             }))
             .is_err());
 
-        // Cross-provider transfer guard
+        // DummySftpProvider has no copy_out implementation -> returns unsupported error
         let cross_err = reg
             .copy_items(&["sftp://prod/etc/nginx.conf".to_string()], r"C:\Temp")
             .unwrap_err();
-        assert!(cross_err.contains("Cross-provider transfer"));
+        assert!(cross_err.contains("is not supported by provider 'plugin.sftp'"));
 
-        // Local built-in cannot be unregistered; custom can
+        // Local built-ins cannot be unregistered; custom can
         assert!(!reg.unregister("local"));
+        assert!(!reg.unregister("builtin.archive"));
         assert!(reg.unregister("plugin.sftp"));
-        assert_eq!(reg.list_providers().len(), 1);
+        assert_eq!(reg.list_providers().len(), 2);
+    }
+
+    #[test]
+    fn cross_provider_copy_and_move_bridge_local_and_vfs() {
+        use std::sync::Mutex;
+
+        struct MemVfsProvider {
+            deleted: Arc<Mutex<Vec<String>>>,
+            uploaded: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl DirectoryProvider for MemVfsProvider {
+            fn info(&self) -> ProviderInfo {
+                ProviderInfo {
+                    id: "plugin.mem".to_string(),
+                    schemes: vec!["mem".to_string()],
+                    display_name: "MemVFS".to_string(),
+                    is_builtin: false,
+                    capabilities: ProviderCapabilities {
+                        list: true,
+                        read_file: true,
+                        write: true,
+                        delete: true,
+                        ..Default::default()
+                    },
+                }
+            }
+
+            fn handles(&self, path: &str) -> bool {
+                parse_uri_scheme(path).as_deref() == Some("mem")
+            }
+
+            fn normalize_path(&self, raw: &str) -> String {
+                raw.trim().to_string()
+            }
+
+            fn list_dir(
+                &self,
+                path: &str,
+                _show_hidden: bool,
+                _dirs_only: bool,
+            ) -> Result<DirectoryListing, String> {
+                Ok(DirectoryListing {
+                    path: path.to_string(),
+                    entries: Vec::new(),
+                    total_count: 0,
+                    total_size: 0,
+                })
+            }
+
+            fn copy_out(
+                &self,
+                source: &str,
+                local_dest_dir: &std::path::Path,
+            ) -> Result<std::path::PathBuf, String> {
+                let name = source.rsplit('/').next().unwrap_or("file.txt");
+                let out = local_dest_dir.join(name);
+                std::fs::write(&out, b"from-mem-vfs").map_err(|e| e.to_string())?;
+                Ok(out)
+            }
+
+            fn copy_in(
+                &self,
+                local_source: &std::path::Path,
+                dest_dir: &str,
+            ) -> Result<(), String> {
+                let body = std::fs::read_to_string(local_source).map_err(|e| e.to_string())?;
+                self.uploaded
+                    .lock()
+                    .unwrap()
+                    .push(format!("{}=>{}", dest_dir, body));
+                Ok(())
+            }
+
+            fn delete_items(&self, paths: &[String], _permanent: bool) -> Result<(), String> {
+                self.deleted.lock().unwrap().extend(paths.iter().cloned());
+                Ok(())
+            }
+        }
+
+        let reg = ProviderRegistry::new();
+        let deleted = Arc::new(Mutex::new(Vec::new()));
+        let uploaded = Arc::new(Mutex::new(Vec::new()));
+        reg.register(Arc::new(MemVfsProvider {
+            deleted: Arc::clone(&deleted),
+            uploaded: Arc::clone(&uploaded),
+        }))
+        .unwrap();
+
+        let temp_dir = super::TempStagingDir::new("reg-cross-test").unwrap();
+        let dest_str = temp_dir.path().to_string_lossy().to_string();
+
+        // VFS -> Local move copies out then deletes source
+        reg.move_items(&["mem://box/hello.txt".to_string()], &dest_str)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(temp_dir.path().join("hello.txt")).unwrap(),
+            "from-mem-vfs"
+        );
+        assert_eq!(*deleted.lock().unwrap(), vec!["mem://box/hello.txt"]);
+
+        // Local -> VFS copy uploads local file via copy_in
+        let local_src = temp_dir
+            .path()
+            .join("hello.txt")
+            .to_string_lossy()
+            .to_string();
+        reg.copy_items(&[local_src], "mem://target").unwrap();
+        assert_eq!(
+            *uploaded.lock().unwrap(),
+            vec!["mem://target=>from-mem-vfs"]
+        );
+
+        // Moving out of read-only archive:// fails cleanly upfront
+        let ro_err = reg
+            .move_items(&["archive://D:/sample.zip!/a.txt".to_string()], &dest_str)
+            .unwrap_err();
+        assert!(ro_err.contains("read-only provider"));
     }
 }

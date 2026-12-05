@@ -17,7 +17,7 @@ fn is_image_ext(ext: &str) -> bool {
     )
 }
 
-fn language_for_ext(ext: &str) -> &'static str {
+pub(crate) fn language_for_ext(ext: &str) -> &'static str {
     match ext {
         "rs" => "rust",
         "ts" | "tsx" => "typescript",
@@ -55,7 +55,7 @@ fn effective_ext(path: &Path) -> String {
     String::new()
 }
 
-fn is_known_text_ext(ext: &str) -> bool {
+pub(crate) fn is_known_text_ext(ext: &str) -> bool {
     matches!(
         ext,
         "txt"
@@ -115,7 +115,7 @@ fn trim_trailing_incomplete_utf8(bytes: &[u8]) -> &[u8] {
     }
 }
 
-fn decode_text_bytes(bytes: &[u8], truncated: bool) -> (String, String) {
+pub(crate) fn decode_text_bytes(bytes: &[u8], truncated: bool) -> (String, String) {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let body = if truncated {
             trim_trailing_incomplete_utf8(&bytes[3..])

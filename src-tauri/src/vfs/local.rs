@@ -4,8 +4,10 @@ use crate::models::{DirectoryListing, PreviewData, ProviderCapabilities, Provide
 use crate::preview;
 use crate::vfs::{parse_uri_scheme, DirectoryProvider};
 use percent_encoding::percent_decode_str;
+use std::path::{Path, PathBuf};
 
 pub const LOCAL_PROVIDER_ID: &str = "local";
+const MAX_LOCAL_COPY_DEPTH: usize = 64;
 
 pub struct LocalFsProvider;
 
@@ -98,10 +100,83 @@ impl DirectoryProvider for LocalFsProvider {
         fs_ops::move_items_sync(&norm_sources, &norm_dest)
     }
 
+    fn copy_out(&self, source: &str, local_dest_dir: &Path) -> Result<PathBuf, String> {
+        let norm = self.normalize_path(source);
+        copy_local_path_into_dir(Path::new(&norm), local_dest_dir)
+    }
+
+    fn copy_in(&self, local_source: &Path, dest_dir: &str) -> Result<(), String> {
+        let norm_dest = self.normalize_path(dest_dir);
+        copy_local_path_into_dir(local_source, Path::new(&norm_dest))?;
+        Ok(())
+    }
+
     fn read_preview(&self, path: &str) -> Result<PreviewData, String> {
         let norm = self.normalize_path(path);
         preview::get_file_preview_sync(&norm)
     }
+}
+
+fn copy_local_recursive(src: &Path, dest: &Path, depth: usize) -> Result<(), String> {
+    if depth > MAX_LOCAL_COPY_DEPTH {
+        return Err("Directory nesting exceeds maximum copy depth".to_string());
+    }
+    let meta = std::fs::symlink_metadata(src)
+        .map_err(|e| format!("Failed inspecting '{}': {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest)
+            .map_err(|e| format!("Failed creating '{}': {}", dest.display(), e))?;
+        let entries = std::fs::read_dir(src)
+            .map_err(|e| format!("Failed reading '{}': {}", src.display(), e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("Failed reading directory entry: {}", e))?;
+            copy_local_recursive(&entry.path(), &dest.join(entry.file_name()), depth + 1)?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating '{}': {}", parent.display(), e))?;
+        }
+        std::fs::copy(src, dest).map_err(|e| {
+            format!(
+                "Failed copying '{}' to '{}': {}",
+                src.display(),
+                dest.display(),
+                e
+            )
+        })?;
+        Ok(())
+    }
+}
+
+pub(crate) fn copy_local_path_into_dir(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    if !src.exists() {
+        return Err(format!("Source path '{}' does not exist", src.display()));
+    }
+    std::fs::create_dir_all(dest_dir).map_err(|e| {
+        format!(
+            "Failed creating destination '{}': {}",
+            dest_dir.display(),
+            e
+        )
+    })?;
+    let name = src
+        .file_name()
+        .ok_or_else(|| format!("Invalid source filename '{}'", src.display()))?;
+    let target = dest_dir.join(name);
+
+    if let (Ok(canon_src), Ok(canon_dest)) = (src.canonicalize(), dest_dir.canonicalize()) {
+        if canon_src == canon_dest || canon_dest.starts_with(&canon_src) {
+            return Err("Cannot copy a directory into itself".to_string());
+        }
+    }
+
+    copy_local_recursive(src, &target, 0)?;
+    Ok(target)
 }
 
 #[cfg(test)]
