@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { formatMessage, getDictionary, getLocalizedTabTitle } from "../../i18n";
 import { ALL_COLUMNS } from "../../lib/columns";
+import { getPathCapabilities } from "../../lib/directoryProvider";
 import {
   findKnownFolderByPath,
   hasCustomFolderSort,
@@ -436,7 +437,8 @@ export const Pane: React.FC<PaneProps> = ({
   const canBack = currentTab.historyIndex > 0;
   const canForward = currentTab.historyIndex < currentTab.history.length - 1;
 
-  const isPaneDropTarget = isHoverDropPane && !isVirtual;
+  const cwdCaps = getPathCapabilities(currentTab.path);
+  const isPaneDropTarget = isHoverDropPane && !isVirtual && cwdCaps.write;
 
   const tabIcon = (path: string) => {
     if (path === VIRTUAL_HOME) return <HomeFluentIcon className="w-3.5 h-3.5 shrink-0" />;
@@ -625,7 +627,7 @@ export const Pane: React.FC<PaneProps> = ({
         {/* New Folder (when toolbar hidden) + Filter */}
         {!isVirtual && (
           <>
-            {!toolbarEnabled && (
+            {!toolbarEnabled && cwdCaps.write && (
               <button
                 type="button"
                 title={t.toolbar.newFolder}

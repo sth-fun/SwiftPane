@@ -7,14 +7,15 @@ import {
   isSameDrive,
   refreshBothPanes,
 } from "../lib/fileActions";
+import { extractUriScheme, getPathCapabilities } from "../lib/directoryProvider";
 import { isVirtualPath, normalizeFolderKey } from "../lib/folderPrefs";
 import { getTabTitle } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../stores/useAppStore";
 import type { FileEntry, PaneId } from "../types";
 
-function isBrowsableDir(path: string | undefined): path is string {
-  return Boolean(path && !isVirtualPath(path));
+function isWritableDropDir(path: string | undefined): path is string {
+  return Boolean(path && !isVirtualPath(path) && getPathCapabilities(path).write);
 }
 
 function pinFolderList(dirPaths: string[]): void {
@@ -40,7 +41,9 @@ async function transferDroppedItems(
   forceCopy = false,
   forceMove = false
 ): Promise<void> {
-  if (!normalizeFolderKey(destDir) || paths.length === 0) return;
+  if (!normalizeFolderKey(destDir) || paths.length === 0 || !getPathCapabilities(destDir).write) {
+    return;
+  }
 
   const shouldMove = forceMove || (!forceCopy && isSameDrive(paths[0], destDir));
   const validSources = filterValidTransferSources(paths, destDir, shouldMove);
@@ -94,14 +97,14 @@ export function useFileDrag() {
         let targetDir: string | null = null;
         for (const el of els) {
           const folderAttr = el.getAttribute("data-drop-folder");
-          if (folderAttr) {
+          if (folderAttr && getPathCapabilities(folderAttr).write) {
             targetDir = folderAttr;
             break;
           }
           const paneAttr = el.getAttribute("data-drop-pane") as PaneId | null;
           if (paneAttr) {
             const tab = store.getActiveTab(paneAttr);
-            if (isBrowsableDir(tab?.path)) {
+            if (isWritableDropDir(tab?.path)) {
               targetDir = tab.path;
             }
             break;
@@ -192,7 +195,9 @@ export function useFileDrag() {
         const paths = currentDrag.paths;
         pendingDragRef.current = null;
         setDragState(null);
-        void startDrag({ item: paths, icon: "" }).catch(() => {});
+        if (paths.every((p) => extractUriScheme(p) === null)) {
+          void startDrag({ item: paths, icon: "" }).catch(() => {});
+        }
         return;
       }
 
@@ -216,10 +221,13 @@ export function useFileDrag() {
         const f = el.getAttribute("data-drop-folder");
         if (f) {
           const targetKey = normalizeFolderKey(f);
-          const blocked = dragKeys.some((srcKey) => {
-            const srcPrefix = srcKey.endsWith("\\") ? srcKey : `${srcKey}\\`;
-            return targetKey === srcKey || targetKey.startsWith(srcPrefix);
-          });
+          const blocked =
+            !getPathCapabilities(f).write ||
+            dragKeys.some((srcKey) => {
+              const sep = srcKey.includes("://") ? "/" : "\\";
+              const srcPrefix = srcKey.endsWith(sep) ? srcKey : `${srcKey}${sep}`;
+              return targetKey === srcKey || targetKey.startsWith(srcPrefix);
+            });
           if (blocked) {
             hoveredBlockedFolder = true;
           } else if (!hoverTargetPath && !hoveredBlockedFolder) {
@@ -277,7 +285,7 @@ export function useFileDrag() {
       let destDir = currentDrag.hoverTargetPath;
       if (!destDir && currentDrag.hoverPane) {
         const targetTab = store.getActiveTab(currentDrag.hoverPane);
-        if (isBrowsableDir(targetTab?.path)) {
+        if (isWritableDropDir(targetTab?.path)) {
           destDir = targetTab.path;
         }
       }

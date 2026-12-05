@@ -25,6 +25,7 @@ import {
   refreshBothPanes,
   sortAndFilterEntries,
 } from "./lib/fileActions";
+import { getPathCapabilities } from "./lib/directoryProvider";
 import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
 import { getVisiblePanes } from "./lib/paneLayout";
 import { SPLIT_CENTER_RATIO, computeAxisSplitRatio } from "./lib/splitSnap";
@@ -491,7 +492,7 @@ export function App() {
     const store = useAppStore.getState();
     const paneId = store.activePane;
     const tab = store.getActiveTab(paneId);
-    if (!tab || isVirtualPath(tab.path)) return;
+    if (!tab || isVirtualPath(tab.path) || !getPathCapabilities(tab.path).write) return;
     try {
       if (mode === "folder") {
         await api.createFolder(tab.path, name);

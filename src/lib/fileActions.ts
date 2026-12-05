@@ -1,5 +1,6 @@
 import { formatMessage, getDictionary, getFileTypeLabel } from "../i18n";
 import type { Translations } from "../i18n/en";
+import { getPathCapabilities } from "./directoryProvider";
 import { isVirtualPath, normalizeFolderKey } from "./folderPrefs";
 import { formatAttributes, getParentPath } from "./format";
 import { getTransferTargetPane, getVisiblePanes } from "./paneLayout";
@@ -165,7 +166,7 @@ export async function refreshBothPanes(): Promise<void> {
 }
 
 export async function performPaste(destDir: string): Promise<void> {
-  if (isVirtualPath(destDir)) {
+  if (isVirtualPath(destDir) || !getPathCapabilities(destDir).write) {
     return;
   }
   const store = useAppStore.getState();
@@ -233,16 +234,25 @@ export async function transferToOtherPane(
     sourcePane,
     (candidate) => {
       const tab = store.getActiveTab(candidate);
-      return Boolean(tab) && !isVirtualPath(tab.path);
+      return Boolean(tab) && !isVirtualPath(tab.path) && getPathCapabilities(tab.path).write;
     }
   );
   const targetTab = targetPane ? store.getActiveTab(targetPane) : null;
   const selected = store.paneRuntime[sourcePane].selectedPaths;
 
   if (selected.length === 0) return;
-  if (!targetTab || isVirtualPath(targetTab.path)) {
+  if (!targetTab || isVirtualPath(targetTab.path) || !getPathCapabilities(targetTab.path).write) {
     const t = getDictionary(store.locale);
     store.showToast(t.toasts.openDestOtherPane, "error");
+    return;
+  }
+  if (
+    mode === "move" &&
+    selected.some((p) => {
+      const caps = getPathCapabilities(p);
+      return !caps.delete && !caps.trash;
+    })
+  ) {
     return;
   }
 

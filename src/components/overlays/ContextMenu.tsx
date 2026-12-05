@@ -150,6 +150,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const folderTargetPath = single?.isDir ? single.path : cwd;
   const paths = entries.map((e) => e.path);
   const targetPaths = paths.length > 0 ? paths : [cwd];
+  const cwdCaps = getPathCapabilities(cwd);
+  const folderCaps = getPathCapabilities(folderTargetPath);
+  const targetCaps = getPathCapabilities(single ? single.path : cwd);
+  const canRemoveTargets = targetCaps.delete || targetCaps.trash;
   const isPinned = Boolean(
     single?.isDir &&
       isPathPinned(single.path, knownFolders, hiddenKnownIds, customPinned)
@@ -282,12 +286,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {!isBlankArea && entries.length > 0 && (
         <>
-          <PopupMenuItem
-            icon={<Scissors className="w-3.5 h-3.5" />}
-            label={t.contextMenu.cut}
-            shortcut="Ctrl+X"
-            onClick={() => closeAndRun(() => setClipboardFiles(paths, true))}
-          />
+          {canRemoveTargets && (
+            <PopupMenuItem
+              icon={<Scissors className="w-3.5 h-3.5" />}
+              label={t.contextMenu.cut}
+              shortcut="Ctrl+X"
+              onClick={() => closeAndRun(() => setClipboardFiles(paths, true))}
+            />
+          )}
           <PopupMenuItem
             icon={<Copy className="w-3.5 h-3.5" />}
             label={t.contextMenu.copy}
@@ -297,7 +303,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
-      {isFolderTarget && (
+      {isFolderTarget && folderCaps.write && (
         <PopupMenuItem
           icon={<ClipboardPaste className="w-3.5 h-3.5" />}
           label={t.contextMenu.paste}
@@ -313,21 +319,23 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
       />
 
-      {isFolderTarget && (
+      {isFolderTarget && (folderCaps.openTerminal || Boolean(single?.isDir)) && (
         <>
           <PopupMenuDivider />
 
-          <PopupMenuItem
-            icon={<Terminal className="w-3.5 h-3.5" />}
-            label={openTerminalLabel}
-            onClick={() =>
-              closeAndRun(() =>
-                api
-                  .openInTerminal(folderTargetPath, defaultTerminal)
-                  .catch((err) => showToast(String(err), "error"))
-              )
-            }
-          />
+          {folderCaps.openTerminal && (
+            <PopupMenuItem
+              icon={<Terminal className="w-3.5 h-3.5" />}
+              label={openTerminalLabel}
+              onClick={() =>
+                closeAndRun(() =>
+                  api
+                    .openInTerminal(folderTargetPath, defaultTerminal)
+                    .catch((err) => showToast(String(err), "error"))
+                )
+              }
+            />
+          )}
 
           {single?.isDir && (
             <PopupMenuItem
@@ -344,7 +352,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
-      {isBlankArea && (
+      {isBlankArea && cwdCaps.write && (
         <>
           <PopupMenuDivider />
           <PopupMenuItem
@@ -361,10 +369,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
-      {!isBlankArea && entries.length > 0 && (
+      {!isBlankArea && entries.length > 0 && (targetCaps.rename || canRemoveTargets) && (
         <>
           <PopupMenuDivider />
-          {single && (
+          {single && targetCaps.rename && (
             <PopupMenuItem
               icon={<Edit3 className="w-3.5 h-3.5" />}
               label={t.contextMenu.rename}
@@ -374,20 +382,26 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               }
             />
           )}
-          <PopupMenuItem
-            icon={<Trash2 className="w-3.5 h-3.5" />}
-            label={shiftHeld ? t.contextMenu.deletePermanent : t.contextMenu.delete}
-            shortcut={shiftHeld ? "Shift+Del" : "Del"}
-            danger={shiftHeld}
-            onClick={(e) => {
-              const permanent = shiftHeld || e.shiftKey;
-              closeAndRun(() =>
-                permanent
-                  ? onRequestPermanentDelete(paths)
-                  : deleteSelectedPaths(paths, false)
-              );
-            }}
-          />
+          {canRemoveTargets && (targetCaps.delete || !shiftHeld) && (
+            <PopupMenuItem
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              label={
+                shiftHeld && targetCaps.delete
+                  ? t.contextMenu.deletePermanent
+                  : t.contextMenu.delete
+              }
+              shortcut={shiftHeld && targetCaps.delete ? "Shift+Del" : "Del"}
+              danger={shiftHeld && targetCaps.delete}
+              onClick={(e) => {
+                const permanent = (shiftHeld || e.shiftKey) && targetCaps.delete;
+                closeAndRun(() =>
+                  permanent
+                    ? onRequestPermanentDelete(paths)
+                    : deleteSelectedPaths(paths, false)
+                );
+              }}
+            />
+          )}
         </>
       )}
 
@@ -469,34 +483,42 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         );
       })()}
 
-      <PopupMenuDivider />
+      {(targetCaps.properties || targetCaps.nativeContextMenu) && (
+        <>
+          <PopupMenuDivider />
 
-      <PopupMenuItem
-        icon={<Info className="w-3.5 h-3.5" />}
-        label={t.contextMenu.properties}
-        shortcut="Alt+Enter"
-        onClick={() =>
-          closeAndRun(() =>
-            api
-              .showProperties(targetPaths)
-              .then(refreshBothPanes)
-              .catch((err) => showToast(String(err), "error"))
-          )
-        }
-      />
+          {targetCaps.properties && (
+            <PopupMenuItem
+              icon={<Info className="w-3.5 h-3.5" />}
+              label={t.contextMenu.properties}
+              shortcut="Alt+Enter"
+              onClick={() =>
+                closeAndRun(() =>
+                  api
+                    .showProperties(targetPaths)
+                    .then(refreshBothPanes)
+                    .catch((err) => showToast(String(err), "error"))
+                )
+              }
+            />
+          )}
 
-      <PopupMenuItem
-        icon={<MoreHorizontal className="w-3.5 h-3.5" />}
-        label={t.contextMenu.showMoreOptions}
-        shortcut={t.contextMenu.shiftRightClick}
-        onClick={() => {
-          const cx = contextMenu.x;
-          const cy = contextMenu.y;
-          closeAndRun(() =>
-            openNativeMenuFromClient(targetPaths, cx, cy, refreshBothPanes)
-          );
-        }}
-      />
+          {targetCaps.nativeContextMenu && (
+            <PopupMenuItem
+              icon={<MoreHorizontal className="w-3.5 h-3.5" />}
+              label={t.contextMenu.showMoreOptions}
+              shortcut={t.contextMenu.shiftRightClick}
+              onClick={() => {
+                const cx = contextMenu.x;
+                const cy = contextMenu.y;
+                closeAndRun(() =>
+                  openNativeMenuFromClient(targetPaths, cx, cy, refreshBothPanes)
+                );
+              }}
+            />
+          )}
+        </>
+      )}
     </PopupMenuContainer>
 
     {openPluginGroup && (

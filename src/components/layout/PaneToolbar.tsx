@@ -26,6 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { getDictionary, getTerminalLabel } from "../../i18n";
+import { getPathCapabilities } from "../../lib/directoryProvider";
 import {
   copyPathsToClipboard,
   deleteSelectedPaths,
@@ -130,13 +131,13 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       const list = s.tabs[candidate];
       const id = s.activeTabId[candidate];
       const tab = list.find((tb) => tb.id === id) ?? list[0];
-      return Boolean(tab) && !isVirtualPath(tab.path);
+      return Boolean(tab) && !isVirtualPath(tab.path) && getPathCapabilities(tab.path).write;
     });
     if (!targetPane) return false;
     const list = s.tabs[targetPane];
     const id = s.activeTabId[targetPane];
     const tab = list.find((tb) => tb.id === id) ?? list[0];
-    return Boolean(tab) && !isVirtualPath(tab.path);
+    return Boolean(tab) && !isVirtualPath(tab.path) && getPathCapabilities(tab.path).write;
   });
 
   const setActivePane = useAppStore((s) => s.setActivePane);
@@ -234,12 +235,35 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     ? getTerminalLabel(activeTerminal, t)
     : t.toolbarActions.openTerminal;
 
+  const cwdCaps = getPathCapabilities(cwd);
+  const targetCaps = single ? getPathCapabilities(single.path) : cwdCaps;
+  const folderCaps = single?.isDir ? targetCaps : cwdCaps;
+  const canRemoveTarget = targetCaps.delete || targetCaps.trash;
+
   const isActionDisabled = (meta: ToolbarActionMeta): boolean => {
     if (meta.requiresSelection && runtime.selectedPaths.length === 0) return true;
     if (meta.requiresSingleSelection && selectedEntries.length !== 1) return true;
     if (meta.requiresSingleFile && (!single || single.isDir)) return true;
     if (meta.requiresDualPane && !canTransferOther) return true;
-    return false;
+    switch (meta.id) {
+      case "new-folder":
+      case "new-file":
+        return !cwdCaps.write;
+      case "paste":
+        return !folderCaps.write;
+      case "rename":
+        return !targetCaps.rename;
+      case "cut":
+      case "delete":
+      case "move-to-other":
+        return !canRemoveTarget;
+      case "open-terminal":
+        return !folderCaps.openTerminal;
+      case "properties":
+        return !targetCaps.properties;
+      default:
+        return false;
+    }
   };
 
   const estimateItemWidth = (item: ToolbarItem): number => {

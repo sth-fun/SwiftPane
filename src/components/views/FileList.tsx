@@ -489,6 +489,7 @@ export const FileList: React.FC<FileListProps> = ({
       }
 
       if (e.shiftKey) {
+        if (!getPathCapabilities(cwd).nativeContextMenu) return;
         openNativeMenuFromEvent(
           activeSel.map((x) => x.path),
           e,
@@ -513,6 +514,7 @@ export const FileList: React.FC<FileListProps> = ({
     e.preventDefault();
     setActivePane(paneId);
     if (e.shiftKey) {
+      if (!getPathCapabilities(cwd).nativeContextMenu) return;
       openNativeMenuFromEvent([cwd], e, () => refreshPane(paneId));
       return;
     }

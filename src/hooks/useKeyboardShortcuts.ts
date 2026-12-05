@@ -240,12 +240,14 @@ export function useKeyboardShortcuts({
       }
 
       if (isVirtual) return;
+      const cwdCaps = getPathCapabilities(tab.path);
 
       if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Enter") {
         e.preventDefault();
         clearTypeAhead();
         const targets =
           runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [tab.path];
+        if (!getPathCapabilities(targets[0]).properties) return;
         void api
           .showProperties(targets)
           .then(refreshBothPanes)
@@ -281,6 +283,7 @@ export function useKeyboardShortcuts({
           return;
         }
         if (keyLower === "n") {
+          if (!cwdCaps.write) return;
           e.preventDefault();
           clearTypeAhead();
           onOpenNewFolder();
@@ -332,6 +335,8 @@ export function useKeyboardShortcuts({
 
       if (ctrlOnly && keyLower === "x") {
         if (runtime.selectedPaths.length > 0) {
+          const caps = getPathCapabilities(runtime.selectedPaths[0]);
+          if (!caps.delete && !caps.trash) return;
           e.preventDefault();
           clearTypeAhead();
           void setClipboardFiles(runtime.selectedPaths, true);
@@ -340,6 +345,7 @@ export function useKeyboardShortcuts({
       }
 
       if (ctrlOnly && keyLower === "v") {
+        if (!cwdCaps.write) return;
         e.preventDefault();
         clearTypeAhead();
         void performPaste(tab.path);
@@ -353,6 +359,10 @@ export function useKeyboardShortcuts({
         return;
       }
       if (e.key === "F6" && !e.ctrlKey && !e.altKey) {
+        if (runtime.selectedPaths.length > 0) {
+          const caps = getPathCapabilities(runtime.selectedPaths[0]);
+          if (!caps.delete && !caps.trash) return;
+        }
         e.preventDefault();
         clearTypeAhead();
         void transferToOtherPane(pane, "move");
@@ -361,6 +371,7 @@ export function useKeyboardShortcuts({
 
       if (e.key === "F2" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length === 1) {
+          if (!getPathCapabilities(runtime.selectedPaths[0]).rename) return;
           e.preventDefault();
           clearTypeAhead();
           store.setRenamingPath({ paneId: pane, path: runtime.selectedPaths[0] });
@@ -370,6 +381,8 @@ export function useKeyboardShortcuts({
 
       if (e.key === "Delete" && !e.ctrlKey && !e.altKey) {
         if (runtime.selectedPaths.length > 0) {
+          const caps = getPathCapabilities(runtime.selectedPaths[0]);
+          if (e.shiftKey ? !caps.delete : !caps.delete && !caps.trash) return;
           e.preventDefault();
           clearTypeAhead();
           if (e.shiftKey) {
