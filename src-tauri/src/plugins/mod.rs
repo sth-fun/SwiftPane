@@ -7,6 +7,7 @@ pub mod vfs_rpc;
 use crate::plugins::manager::PluginManager;
 use crate::plugins::manifest::{
     PluginActionContext, PluginExecResult, PluginFileStat, PluginReadTextResult, PluginsOverview,
+    ResolvedIconPackData,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -163,6 +164,30 @@ pub async fn uninstall_plugin(
 ) -> Result<PluginsOverview, String> {
     let mgr = Arc::clone(state.inner());
     tokio::task::spawn_blocking(move || mgr.uninstall(&plugin_id, remove_data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_plugin_icon_pack(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    pack_id: String,
+) -> Result<ResolvedIconPackData, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.get_icon_pack(&plugin_id, &pack_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_plugin_locale_json(
+    state: tauri::State<'_, Arc<PluginManager>>,
+    plugin_id: String,
+    code: String,
+) -> Result<Value, String> {
+    let mgr = Arc::clone(state.inner());
+    tokio::task::spawn_blocking(move || mgr.get_locale_json(&plugin_id, &code))
         .await
         .map_err(|e| e.to_string())?
 }

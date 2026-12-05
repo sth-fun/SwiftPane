@@ -485,6 +485,8 @@ pub fn run() {
             plugins::plugin_exec_command,
             plugins::install_plugin_zip,
             plugins::uninstall_plugin,
+            plugins::get_plugin_icon_pack,
+            plugins::get_plugin_locale_json,
             updater::check_for_update,
             updater::download_and_install_update,
             autostart::get_autostart_state,

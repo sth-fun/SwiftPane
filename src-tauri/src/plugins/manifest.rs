@@ -1,5 +1,6 @@
 use crate::models::ProviderCapabilities;
 use crate::vfs::{is_reserved_scheme, is_valid_scheme};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -160,6 +161,46 @@ pub struct PluginVfsContribution {
     pub capabilities: ProviderCapabilities,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginIconPackContribution {
+    pub id: String,
+    pub label: String,
+    pub map_file: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginLocaleContribution {
+    pub code: String,
+    pub label: String,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IconPackMapFile {
+    #[serde(default)]
+    pub extensions: HashMap<String, String>,
+    #[serde(default)]
+    pub folders: HashMap<String, String>,
+    #[serde(default)]
+    pub default_file: Option<String>,
+    #[serde(default)]
+    pub default_folder: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedIconPackData {
+    pub id: String,
+    pub label: String,
+    pub extensions: HashMap<String, String>,
+    pub folders: HashMap<String, String>,
+    pub default_file: Option<String>,
+    pub default_folder: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContributes {
@@ -175,6 +216,10 @@ pub struct PluginContributes {
     pub columns: Vec<PluginColumnContribution>,
     #[serde(default)]
     pub vfs: Vec<PluginVfsContribution>,
+    #[serde(default)]
+    pub icon_packs: Vec<PluginIconPackContribution>,
+    #[serde(default)]
+    pub locales: Vec<PluginLocaleContribution>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -491,6 +536,30 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
             ));
         }
     }
+
+    let mut icon_pack_ids = HashSet::new();
+    for pack in &manifest.contributes.icon_packs {
+        if pack.id.trim().is_empty() || pack.label.trim().is_empty() {
+            return Err("Icon pack contribution id and label cannot be empty".to_string());
+        }
+        if !icon_pack_ids.insert(pack.id.trim().to_ascii_lowercase()) {
+            return Err(format!("Duplicate icon pack id '{}'", pack.id));
+        }
+        validate_relative_plugin_path(&pack.map_file)?;
+    }
+
+    let mut locale_codes = HashSet::new();
+    for loc in &manifest.contributes.locales {
+        validate_locale_code(&loc.code)?;
+        if loc.label.trim().is_empty() {
+            return Err(format!("Locale '{}' label cannot be empty", loc.code));
+        }
+        if !locale_codes.insert(loc.code.trim().to_ascii_lowercase()) {
+            return Err(format!("Duplicate locale code '{}'", loc.code));
+        }
+        validate_relative_plugin_path(&loc.file)?;
+    }
+
     let mut setting_keys = HashSet::new();
     for field in &manifest.contributes.settings {
         validate_setting_field(field)?;
@@ -499,6 +568,95 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn validate_locale_code(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 {
+        return Err(format!("Invalid locale code '{}'", raw));
+    }
+    let parts: Vec<&str> = trimmed.split('-').collect();
+    if !(1..=3).contains(&parts.len()) {
+        return Err(format!("Invalid locale code '{}'", raw));
+    }
+    let primary = parts[0];
+    if !(2..=3).contains(&primary.len()) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err(format!("Invalid locale primary tag in '{}'", raw));
+    }
+    for sub in &parts[1..] {
+        if !(2..=8).contains(&sub.len()) || !sub.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(format!("Invalid locale subtag in '{}'", raw));
+        }
+    }
+    Ok(())
+}
+
+fn contains_inline_event_attr(lower_bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 3 < lower_bytes.len() {
+        let boundary_ok = i == 0
+            || lower_bytes[i - 1].is_ascii_whitespace()
+            || matches!(lower_bytes[i - 1], b'/' | b'"' | b'\'');
+        if boundary_ok && lower_bytes[i..].starts_with(b"on") {
+            let mut j = i + 2;
+            let mut alpha_count = 0;
+            while j < lower_bytes.len() && lower_bytes[j].is_ascii_alphabetic() {
+                alpha_count += 1;
+                j += 1;
+            }
+            if alpha_count > 0 {
+                while j < lower_bytes.len() && lower_bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if lower_bytes.get(j) == Some(&b'=') {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn sanitize_svg_to_data_url(raw_svg: &str) -> Result<String, String> {
+    let mut trimmed = raw_svg.trim().trim_start_matches('\u{feff}').trim();
+    if trimmed.starts_with("<?xml") {
+        let Some(end) = trimmed.find("?>") else {
+            return Err("Malformed XML declaration in SVG icon".to_string());
+        };
+        trimmed = trimmed[end + 2..].trim();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("<svg") || !lower.contains("</svg>") {
+        return Err("Icon asset is not a valid <svg> document".to_string());
+    }
+    const FORBIDDEN_PATTERNS: &[&str] = &[
+        "<!doctype",
+        "<!entity",
+        "<script",
+        "<foreignobject",
+        "<iframe",
+        "<object",
+        "<embed",
+        "javascript:",
+        "vbscript:",
+        "data:text/html",
+    ];
+    for pattern in FORBIDDEN_PATTERNS {
+        if lower.contains(pattern) {
+            return Err(format!(
+                "SVG icon contains forbidden construct '{}'",
+                pattern
+            ));
+        }
+    }
+    if contains_inline_event_attr(lower.as_bytes()) {
+        return Err("SVG icon cannot contain inline event handler attributes".to_string());
+    }
+    Ok(format!(
+        "data:image/svg+xml;charset=utf-8,{}",
+        utf8_percent_encode(trimmed, NON_ALPHANUMERIC)
+    ))
 }
 
 fn validate_setting_key(key: &str) -> Result<(), String> {
@@ -778,11 +936,12 @@ pub fn expand_command_args(
 mod tests {
     use super::{
         expand_command_args, expand_config_placeholders, extract_safe_theme_css,
-        resolve_effective_settings, validate_and_merge_settings, validate_manifest,
-        validate_plugin_id, validate_relative_plugin_path, PluginActionContext,
-        PluginActionContribution, PluginColumnContribution, PluginCommandSpec, PluginContributes,
-        PluginKind, PluginManifest, PluginPreviewerContribution, PluginSettingField,
-        PluginSettingOption, PluginSettingType, PluginVfsContribution, PLUGIN_API_VERSION,
+        resolve_effective_settings, sanitize_svg_to_data_url, validate_and_merge_settings,
+        validate_locale_code, validate_manifest, validate_plugin_id, validate_relative_plugin_path,
+        PluginActionContext, PluginActionContribution, PluginColumnContribution, PluginCommandSpec,
+        PluginContributes, PluginIconPackContribution, PluginKind, PluginLocaleContribution,
+        PluginManifest, PluginPreviewerContribution, PluginSettingField, PluginSettingOption,
+        PluginSettingType, PluginVfsContribution, PLUGIN_API_VERSION,
     };
     use crate::models::ProviderCapabilities;
     use serde_json::{json, Value};
@@ -821,6 +980,8 @@ mod tests {
                 previewers: Vec::new(),
                 columns: Vec::new(),
                 vfs: Vec::new(),
+                icon_packs: Vec::new(),
+                locales: Vec::new(),
             },
         }
     }
@@ -1045,5 +1206,41 @@ mod tests {
         // Reserved scheme must fail
         vfs_manifest.contributes.vfs[0].scheme = "file".to_string();
         assert!(validate_manifest(&vfs_manifest).is_err());
+    }
+
+    #[test]
+    fn validates_icon_packs_locales_and_sanitizes_svgs() {
+        assert!(validate_locale_code("ko").is_ok());
+        assert!(validate_locale_code("de-DE").is_ok());
+        assert!(validate_locale_code("zh-Hans-SG").is_ok());
+        assert!(validate_locale_code("bad_locale").is_err());
+        assert!(validate_locale_code("12").is_err());
+
+        let clean_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><polygon points="0,0 16,8 0,16"/></svg>"#;
+        let data_url = sanitize_svg_to_data_url(clean_svg).unwrap();
+        assert!(data_url.starts_with("data:image/svg+xml;charset=utf-8,"));
+
+        assert!(sanitize_svg_to_data_url(r#"<svg><script>alert(1)</script></svg>"#).is_err());
+        assert!(sanitize_svg_to_data_url(r#"<svg onload="alert(1)"></svg>"#).is_err());
+        assert!(sanitize_svg_to_data_url(r#"<svg><foreignObject/></svg>"#).is_err());
+        assert!(sanitize_svg_to_data_url(r#"<!DOCTYPE svg><svg></svg>"#).is_err());
+
+        let mut l0_assets = sample_manifest();
+        l0_assets.contributes.actions.clear();
+        l0_assets.permissions.clear();
+        l0_assets.contributes.icon_packs = vec![PluginIconPackContribution {
+            id: "vivid".to_string(),
+            label: "Vivid Icons".to_string(),
+            map_file: "icons/map.json".to_string(),
+        }];
+        l0_assets.contributes.locales = vec![PluginLocaleContribution {
+            code: "ko-KR".to_string(),
+            label: "한국어".to_string(),
+            file: "locales/ko-KR.json".to_string(),
+        }];
+        assert!(validate_manifest(&l0_assets).is_ok());
+
+        l0_assets.contributes.locales[0].code = "invalid/code".to_string();
+        assert!(validate_manifest(&l0_assets).is_err());
     }
 }

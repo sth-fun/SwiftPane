@@ -4,10 +4,11 @@ use crate::plugins::bulkhead::PluginBulkhead;
 use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
     expand_command_args, expand_config_placeholders, extract_safe_theme_css,
-    resolve_effective_settings, validate_and_merge_settings, validate_manifest,
-    validate_relative_plugin_path, PluginActionContext, PluginCommandSpec, PluginContributes,
-    PluginExecResult, PluginFileStat, PluginKind, PluginManifest, PluginReadTextResult,
-    PluginRecord, PluginRuntimeStatus, PluginSource, PluginsOverview,
+    resolve_effective_settings, sanitize_svg_to_data_url, validate_and_merge_settings,
+    validate_manifest, validate_relative_plugin_path, IconPackMapFile, PluginActionContext,
+    PluginCommandSpec, PluginContributes, PluginExecResult, PluginFileStat, PluginKind,
+    PluginManifest, PluginReadTextResult, PluginRecord, PluginRuntimeStatus, PluginSource,
+    PluginsOverview, ResolvedIconPackData,
 };
 use crate::plugins::vfs_rpc::JsonRpcVfsProvider;
 use crate::vfs::registry::ProviderRegistry;
@@ -30,6 +31,9 @@ const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 const MAX_SCRIPT_BYTES: u64 = 512 * 1024;
+const MAX_LOCALE_BYTES: u64 = 256 * 1024;
+const MAX_SVG_ICON_BYTES: u64 = 32 * 1024;
+const MAX_ICON_PACK_FILES: usize = 256;
 const MAX_PLUGIN_ZIP_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ZIP_ENTRIES: usize = 256;
 const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
@@ -1094,6 +1098,155 @@ impl PluginManager {
         Self::scan_locked(&mut guard);
         Ok(Self::overview_from_locked(&guard))
     }
+
+    pub fn get_icon_pack(
+        &self,
+        plugin_id: &str,
+        pack_id: &str,
+    ) -> Result<ResolvedIconPackData, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        let (plugin_root, label, map_rel) = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+            if guard.safe_mode {
+                return Err("Plugins are disabled in Safe Mode".to_string());
+            }
+            if guard.disabled_ids.contains(&id_key) {
+                return Err(format!("Plugin '{}' is disabled", plugin_id));
+            }
+            let loaded = guard
+                .manifests
+                .get(&id_key)
+                .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+            let pack = loaded
+                .manifest
+                .contributes
+                .icon_packs
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(pack_id.trim()))
+                .ok_or_else(|| {
+                    format!(
+                        "Icon pack '{}' not found in plugin '{}'",
+                        pack_id, plugin_id
+                    )
+                })?;
+            validate_relative_plugin_path(&pack.map_file)?;
+            (
+                loaded.root.clone(),
+                pack.label.clone(),
+                pack.map_file.clone(),
+            )
+        };
+
+        let map_path = plugin_root.join(&map_rel);
+        let map_dir = map_path.parent().unwrap_or(&plugin_root);
+        let raw_map = read_bounded_utf8(&map_path, MAX_MANIFEST_BYTES)?;
+        let map: IconPackMapFile = serde_json::from_str(&raw_map)
+            .map_err(|e| format!("Invalid icon pack map '{}': {}", map_rel, e))?;
+
+        let mut svg_cache: HashMap<PathBuf, String> = HashMap::new();
+        let mut resolve_svg = |rel: &str| -> Result<String, String> {
+            validate_relative_plugin_path(rel)?;
+            let candidate_from_root = plugin_root.join(rel);
+            let full_path = if candidate_from_root.is_file() {
+                candidate_from_root
+            } else {
+                map_dir.join(rel)
+            };
+            if let Some(cached) = svg_cache.get(&full_path) {
+                return Ok(cached.clone());
+            }
+            if svg_cache.len() >= MAX_ICON_PACK_FILES {
+                return Err(format!(
+                    "Icon pack '{}' exceeds max {} SVG files",
+                    pack_id, MAX_ICON_PACK_FILES
+                ));
+            }
+            let raw_svg = read_bounded_utf8(&full_path, MAX_SVG_ICON_BYTES)?;
+            let data_url = sanitize_svg_to_data_url(&raw_svg)?;
+            svg_cache.insert(full_path, data_url.clone());
+            Ok(data_url)
+        };
+
+        let mut extensions = HashMap::with_capacity(map.extensions.len());
+        for (raw_ext, rel_svg) in map.extensions {
+            let norm_ext = raw_ext.trim().trim_start_matches('.').to_ascii_lowercase();
+            if norm_ext.is_empty() {
+                continue;
+            }
+            extensions.insert(norm_ext, resolve_svg(&rel_svg)?);
+        }
+
+        let mut folders = HashMap::with_capacity(map.folders.len());
+        for (raw_folder, rel_svg) in map.folders {
+            let norm_folder = raw_folder.trim().to_ascii_lowercase();
+            if norm_folder.is_empty() {
+                continue;
+            }
+            folders.insert(norm_folder, resolve_svg(&rel_svg)?);
+        }
+
+        let default_file = map
+            .default_file
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(&mut resolve_svg)
+            .transpose()?;
+        let default_folder = map
+            .default_folder
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(&mut resolve_svg)
+            .transpose()?;
+
+        Ok(ResolvedIconPackData {
+            id: pack_id.trim().to_string(),
+            label,
+            extensions,
+            folders,
+            default_file,
+            default_folder,
+        })
+    }
+
+    pub fn get_locale_json(&self, plugin_id: &str, code: &str) -> Result<Value, String> {
+        let id_key = plugin_id.trim().to_ascii_lowercase();
+        let locale_path = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| "Plugin manager lock poisoned".to_string())?;
+            if guard.safe_mode {
+                return Err("Plugins are disabled in Safe Mode".to_string());
+            }
+            if guard.disabled_ids.contains(&id_key) {
+                return Err(format!("Plugin '{}' is disabled", plugin_id));
+            }
+            let loaded = guard
+                .manifests
+                .get(&id_key)
+                .ok_or_else(|| format!("Plugin '{}' not found", plugin_id))?;
+            let loc = loaded
+                .manifest
+                .contributes
+                .locales
+                .iter()
+                .find(|l| l.code.eq_ignore_ascii_case(code.trim()))
+                .ok_or_else(|| format!("Locale '{}' not found in plugin '{}'", code, plugin_id))?;
+            validate_relative_plugin_path(&loc.file)?;
+            loaded.root.join(&loc.file)
+        };
+
+        let raw = read_bounded_utf8(&locale_path, MAX_LOCALE_BYTES)?;
+        let parsed: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid locale JSON '{}': {}", code, e))?;
+        if !parsed.is_object() {
+            return Err(format!("Locale file for '{}' must be a JSON object", code));
+        }
+        Ok(parsed)
+    }
 }
 
 #[cfg(test)]
@@ -1472,6 +1625,74 @@ mod tests {
             .join("plugin-data")
             .join("com.example.zippack")
             .exists());
+
+        drop(mgr);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn loads_sanitized_icon_pack_and_community_locale_json() {
+        let root = make_temp_roots("l0_assets");
+        let plugins_dir = root.join("plugins");
+        let state_file = root.join("plugin-state.json");
+        let pdir = plugins_dir.join("com.example.assets");
+        fs::create_dir_all(pdir.join("icons")).unwrap();
+        fs::create_dir_all(pdir.join("locales")).unwrap();
+
+        fs::write(
+            pdir.join("manifest.json"),
+            r#"{
+              "id": "com.example.assets",
+              "name": "Asset Pack",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "declarative",
+              "contributes": {
+                "iconPacks": [{ "id": "clean", "label": "Clean Icons", "mapFile": "icons/map.json" }],
+                "locales": [{ "code": "ko", "label": "한국어", "file": "locales/ko.json" }]
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            pdir.join("icons").join("map.json"),
+            r#"{
+              "extensions": { ".RS": "icons/rust.svg" },
+              "folders": { "src": "icons/folder-src.svg" },
+              "defaultFile": "icons/file.svg"
+            }"#,
+        )
+        .unwrap();
+        let valid_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+        fs::write(pdir.join("icons").join("rust.svg"), valid_svg).unwrap();
+        fs::write(pdir.join("icons").join("folder-src.svg"), valid_svg).unwrap();
+        fs::write(pdir.join("icons").join("file.svg"), valid_svg).unwrap();
+        fs::write(
+            pdir.join("locales").join("ko.json"),
+            r#"{ "toolbar": { "back": "뒤로" } }"#,
+        )
+        .unwrap();
+
+        let mgr = PluginManager::with_roots(plugins_dir, state_file, false);
+        let pack = mgr.get_icon_pack("com.example.assets", "clean").unwrap();
+        assert!(pack
+            .extensions
+            .get("rs")
+            .unwrap()
+            .starts_with("data:image/svg+xml;charset=utf-8,"));
+        assert!(pack.folders.contains_key("src"));
+        assert!(pack.default_file.is_some());
+
+        let loc = mgr.get_locale_json("com.example.assets", "ko").unwrap();
+        assert_eq!(loc["toolbar"]["back"], "뒤로");
+
+        // Unsafe SVG must be rejected
+        fs::write(
+            pdir.join("icons").join("rust.svg"),
+            r#"<svg onload="alert(1)"></svg>"#,
+        )
+        .unwrap();
+        assert!(mgr.get_icon_pack("com.example.assets", "clean").is_err());
 
         drop(mgr);
         let _ = fs::remove_dir_all(&root);
