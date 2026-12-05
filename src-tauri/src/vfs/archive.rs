@@ -46,8 +46,7 @@ fn resolve_local_candidate_path(raw_archive: &str) -> Option<PathBuf> {
 
     let local_candidate = if trimmed_archive.starts_with("//") {
         trimmed_archive.to_string()
-    } else if trimmed_archive.starts_with('/') {
-        let rest_after_slash = &trimmed_archive[1..];
+    } else if let Some(rest_after_slash) = trimmed_archive.strip_prefix('/') {
         let b = rest_after_slash.as_bytes();
         if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
             rest_after_slash.to_string()
