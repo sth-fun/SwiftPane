@@ -1,6 +1,6 @@
 use crate::fs_scan::describe_file_type;
 use crate::models::{DirectoryListing, FileEntry, PreviewData, ProviderCapabilities, ProviderInfo};
-use crate::preview::{decode_text_bytes, is_known_text_ext, language_for_ext};
+use crate::preview::{decode_text_bytes, effective_ext, is_known_text_ext, language_for_ext};
 use crate::vfs::local::normalize_local_uri_or_path;
 use crate::vfs::{parse_uri_scheme, DirectoryProvider};
 use percent_encoding::percent_decode_str;
@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use zip::ZipArchive;
 
 pub const ARCHIVE_PROVIDER_ID: &str = "builtin.archive";
@@ -34,53 +35,140 @@ fn normalize_inner_path(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-pub fn parse_archive_uri(raw: &str) -> Result<(PathBuf, String), String> {
-    let trimmed = raw.trim();
-    let scheme = parse_uri_scheme(trimmed)
-        .filter(|s| s == "archive")
-        .ok_or_else(|| format!("Invalid archive URI '{}'", raw))?;
-    let _ = scheme;
-    let rest = &trimmed[trimmed.find("://").unwrap_or(0) + 3..];
-    let (raw_archive, raw_inner) = match rest.find("!/") {
-        Some(idx) => (&rest[..idx], &rest[idx + 2..]),
-        None => (rest, ""),
-    };
-
+fn resolve_local_candidate_path(raw_archive: &str) -> Option<PathBuf> {
     let decoded_archive = percent_decode_str(raw_archive.trim())
         .decode_utf8_lossy()
         .to_string();
     let trimmed_archive = decoded_archive.trim();
     if trimmed_archive.is_empty() {
-        return Err("Archive URI must reference a local archive file".to_string());
+        return None;
     }
 
-    let local_candidate = if trimmed_archive.starts_with('/') {
-        let stripped = trimmed_archive.trim_start_matches('/');
-        stripped.to_string()
+    let local_candidate = if trimmed_archive.starts_with("//") {
+        trimmed_archive.to_string()
+    } else if trimmed_archive.starts_with('/') {
+        let rest_after_slash = &trimmed_archive[1..];
+        let b = rest_after_slash.as_bytes();
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            rest_after_slash.to_string()
+        } else {
+            trimmed_archive.trim_start_matches('/').to_string()
+        }
     } else {
         trimmed_archive.to_string()
     };
     let normalized_local = normalize_local_uri_or_path(&local_candidate);
     if normalized_local.is_empty() {
-        return Err("Archive path cannot be empty".to_string());
+        None
+    } else {
+        Some(PathBuf::from(normalized_local))
     }
+}
+
+fn split_archive_boundary(rest: &str) -> (&str, &str) {
+    for (idx, _) in rest.rmatch_indices("!/") {
+        let left = rest[..idx].trim_end();
+        let decoded_left = percent_decode_str(left).decode_utf8_lossy();
+        if decoded_left.to_ascii_lowercase().ends_with(".zip") {
+            return (&rest[..idx], &rest[idx + 2..]);
+        }
+    }
+    for (idx, _) in rest.rmatch_indices("!/") {
+        let left = &rest[..idx];
+        if let Some(candidate) = resolve_local_candidate_path(left) {
+            if candidate.is_file() {
+                return (left, &rest[idx + 2..]);
+            }
+        }
+    }
+    (rest, "")
+}
+
+pub fn parse_archive_uri(raw: &str) -> Result<(PathBuf, String), String> {
+    let trimmed = raw.trim();
+    if parse_uri_scheme(trimmed).as_deref() != Some("archive") {
+        return Err(format!("Invalid archive URI '{}'", raw));
+    }
+    let rest = &trimmed[trimmed.find("://").unwrap_or(0) + 3..];
+    let (raw_archive, raw_inner) = split_archive_boundary(rest);
+
+    let archive_path = resolve_local_candidate_path(raw_archive)
+        .ok_or_else(|| "Archive path cannot be empty".to_string())?;
 
     let decoded_inner = percent_decode_str(raw_inner)
         .decode_utf8_lossy()
         .to_string();
     let inner = normalize_inner_path(&decoded_inner)?;
-    Ok((PathBuf::from(normalized_local), inner))
+    Ok((archive_path, inner))
+}
+
+fn encode_archive_percent(s: &str) -> String {
+    s.replace('%', "%25")
 }
 
 pub fn format_archive_uri(archive_path: &Path, inner_path: &str) -> String {
     let norm_local = normalize_local_uri_or_path(&archive_path.to_string_lossy());
-    let forward = norm_local.replace('\\', "/");
-    let clean_inner = inner_path.trim_matches(['/', '\\']);
+    let forward = encode_archive_percent(&norm_local.replace('\\', "/"));
+    let clean_inner = encode_archive_percent(inner_path.trim_matches(['/', '\\']));
     if clean_inner.is_empty() {
         format!("archive://{}", forward)
     } else {
         format!("archive://{}!/{}", forward, clean_inner)
     }
+}
+
+struct ArchiveTempDir {
+    path: PathBuf,
+}
+
+impl ArchiveTempDir {
+    fn new() -> Result<Self, String> {
+        static EXTRACT_SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = EXTRACT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "swiftpane-archive-extract-{}-{}",
+            std::process::id(),
+            seq
+        ));
+        std::fs::create_dir(&path)
+            .map_err(|e| format!("Failed creating staging directory: {}", e))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for ArchiveTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn merge_dir_contents(src_dir: &Path, dest_dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed creating '{}': {}", dest_dir.display(), e))?;
+    for entry in std::fs::read_dir(src_dir)
+        .map_err(|e| format!("Failed reading staged archive folder: {}", e))?
+    {
+        let entry = entry.map_err(|e| format!("Failed inspecting staged entry: {}", e))?;
+        let target = dest_dir.join(entry.file_name());
+        if entry.path().is_dir() {
+            merge_dir_contents(&entry.path(), &target)?;
+        } else {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating '{}': {}", parent.display(), e))?;
+            }
+            if std::fs::rename(entry.path(), &target).is_err() {
+                std::fs::copy(entry.path(), &target).map_err(|e| {
+                    format!(
+                        "Failed copying extracted file '{}': {}",
+                        target.display(),
+                        e
+                    )
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -245,7 +333,7 @@ impl DirectoryProvider for BuiltinArchiveProvider {
 
             if is_dir_item {
                 dir_children
-                    .entry(child_name.to_ascii_lowercase())
+                    .entry(child_name.clone())
                     .or_insert_with(|| FileEntry {
                         name: child_name.clone(),
                         path: child_uri,
@@ -262,9 +350,9 @@ impl DirectoryProvider for BuiltinArchiveProvider {
                         sync_status: String::new(),
                     });
             } else if !dirs_only {
-                let ext = split_extension(child_name);
+                let ext = effective_ext(Path::new(child_name));
                 file_children.insert(
-                    child_name.to_ascii_lowercase(),
+                    child_name.clone(),
                     FileEntry {
                         name: child_name.clone(),
                         path: child_uri,
@@ -340,7 +428,7 @@ impl DirectoryProvider for BuiltinArchiveProvider {
             let size = entry.size();
             let modified_ms = zip_datetime_to_unix_ms(entry.last_modified());
             let name = parts.last().map(String::as_str).unwrap_or("");
-            let ext = split_extension(name);
+            let ext = effective_ext(Path::new(name));
             let file_type = describe_file_type(&ext, false);
             let known_text = is_known_text_ext(&ext);
 
@@ -354,7 +442,9 @@ impl DirectoryProvider for BuiltinArchiveProvider {
                 });
             }
 
-            let mut buf = Vec::with_capacity(MAX_ARCHIVE_PREVIEW_BYTES.min(size as usize + 1));
+            let target_cap = (size.min(MAX_ARCHIVE_PREVIEW_BYTES as u64) as usize + 1)
+                .min(MAX_ARCHIVE_PREVIEW_BYTES + 1);
+            let mut buf = Vec::with_capacity(target_cap);
             entry
                 .take((MAX_ARCHIVE_PREVIEW_BYTES + 1) as u64)
                 .read_to_end(&mut buf)
@@ -464,9 +554,10 @@ impl DirectoryProvider for BuiltinArchiveProvider {
             .unwrap_or_else(|| "archive".to_string());
 
         let dest_root = local_dest_dir.join(&folder_name);
+        let staging = ArchiveTempDir::new()?;
         let mut extracted_files = 0usize;
         let mut extracted_bytes = 0u64;
-        let mut matched_any = false;
+        let mut matched_any = target_parts.is_empty();
 
         for idx in 0..archive.len() {
             let mut entry = archive
@@ -479,6 +570,10 @@ impl DirectoryProvider for BuiltinArchiveProvider {
                 continue;
             };
             if !target_parts.is_empty() {
+                if parts == target_parts && entry.is_dir() {
+                    matched_any = true;
+                    continue;
+                }
                 if parts.len() <= target_parts.len() || parts[..target_parts.len()] != target_parts
                 {
                     continue;
@@ -489,7 +584,7 @@ impl DirectoryProvider for BuiltinArchiveProvider {
 
             matched_any = true;
             let rel_parts = &parts[target_parts.len()..];
-            let mut out_path = dest_root.clone();
+            let mut out_path = staging.path.clone();
             for seg in rel_parts {
                 out_path.push(seg);
             }
@@ -520,7 +615,6 @@ impl DirectoryProvider for BuiltinArchiveProvider {
                 .map_err(|e| format!("Failed extracting '{}': {}", out_path.display(), e))?;
             extracted_bytes = extracted_bytes.saturating_add(written);
             if extracted_bytes > MAX_ARCHIVE_COPY_BYTES {
-                let _ = std::fs::remove_dir_all(&dest_root);
                 return Err("Archive extraction exceeds 512 MB limit".to_string());
             }
         }
@@ -531,13 +625,7 @@ impl DirectoryProvider for BuiltinArchiveProvider {
                 format_archive_uri(&archive_path, &inner_path)
             ));
         }
-        std::fs::create_dir_all(&dest_root).map_err(|e| {
-            format!(
-                "Failed creating extracted folder '{}': {}",
-                dest_root.display(),
-                e
-            )
-        })?;
+        merge_dir_contents(&staging.path, &dest_root)?;
         Ok(dest_root)
     }
 }
@@ -584,6 +672,25 @@ mod tests {
         );
 
         assert!(parse_archive_uri("archive:///D:/Work/my%20pack.zip!/docs/../secret.txt").is_err());
+
+        // UNC paths, literal %, and parent dirs ending with `!`
+        let (unc_path, unc_inner) =
+            parse_archive_uri("archive:////nas/share/team.zip!/dir").unwrap();
+        assert_eq!(unc_path, PathBuf::from(r"\\nas\share\team.zip"));
+        assert_eq!(unc_inner, "dir");
+        assert_eq!(
+            format_archive_uri(&unc_path, &unc_inner),
+            "archive:////nas/share/team.zip!/dir"
+        );
+
+        let (bang_path, bang_inner) =
+            parse_archive_uri("archive://D:/Wow!/100%25/arch.zip").unwrap();
+        assert_eq!(bang_path, PathBuf::from(r"D:\Wow!\100%\arch.zip"));
+        assert_eq!(bang_inner, "");
+        assert_eq!(
+            format_archive_uri(Path::new(r"D:\Work\100%.zip"), "50%"),
+            "archive://D:/Work/100%25.zip!/50%25"
+        );
     }
 
     #[test]
@@ -599,6 +706,7 @@ mod tests {
             // Nested entry without explicit intermediate folder entries
             writer.start_file("nested/sub/notes.txt", opts).unwrap();
             writer.write_all(b"nested text").unwrap();
+            writer.add_directory("empty_dir/", opts).unwrap();
             writer.finish().unwrap();
         }
 
@@ -610,7 +718,7 @@ mod tests {
             .iter()
             .map(|e| e.name.as_str())
             .collect();
-        assert_eq!(names, vec!["nested", "README.md"]);
+        assert_eq!(names, vec!["empty_dir", "nested", "README.md"]);
 
         // Virtual intermediate directory listing works
         let sub_uri = format_archive_uri(&zip_path, "nested/sub");
@@ -646,6 +754,11 @@ mod tests {
             std::fs::read_to_string(extracted_dir.join("sub").join("notes.txt")).unwrap(),
             "nested text"
         );
+
+        // copy_out works on explicit empty directories inside ZIP
+        let empty_uri = format_archive_uri(&zip_path, "empty_dir");
+        let extracted_empty = provider.copy_out(&empty_uri, &out_dir).unwrap();
+        assert!(extracted_empty.is_dir());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

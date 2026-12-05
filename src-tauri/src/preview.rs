@@ -41,7 +41,7 @@ pub(crate) fn language_for_ext(ext: &str) -> &'static str {
     }
 }
 
-fn effective_ext(path: &Path) -> String {
+pub(crate) fn effective_ext(path: &Path) -> String {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         return ext.to_ascii_lowercase();
     }
@@ -219,7 +219,8 @@ pub(crate) fn get_file_preview_sync(path: &str) -> Result<PreviewData, String> {
     }
 
     let mut file = File::open(p).map_err(|e| format!("Cannot open file: {}", e))?;
-    let target_len = MAX_TEXT_PREVIEW_BYTES.min(size as usize + 1);
+    let target_len =
+        (size.min(MAX_TEXT_PREVIEW_BYTES as u64) as usize + 1).min(MAX_TEXT_PREVIEW_BYTES);
     let mut buf = vec![0u8; target_len];
     let initial_cap = if is_known_text {
         target_len
