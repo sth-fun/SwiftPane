@@ -634,6 +634,48 @@ pub fn validate_locale_code(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn contains_external_svg_ref(bytes: &[u8]) -> bool {
+    const ATTRS: &[&[u8]] = &[b"href", b"xlink:href", b"src"];
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_is_ident = i > 0
+            && (bytes[i - 1].is_ascii_alphanumeric()
+                || bytes[i - 1] == b'_'
+                || bytes[i - 1] == b'-'
+                || bytes[i - 1] == b':');
+        if prev_is_ident {
+            i += 1;
+            continue;
+        }
+        for attr in ATTRS {
+            if i + attr.len() <= bytes.len() && &bytes[i..i + attr.len()] == *attr {
+                let mut j = i + attr.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                        j += 1;
+                    }
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let rest = &bytes[j..];
+                    if !rest.starts_with(b"#") {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn contains_inline_event_attr(lower_bytes: &[u8]) -> bool {
     let mut i = 0;
     while i + 3 < lower_bytes.len() {
@@ -707,8 +749,6 @@ pub fn sanitize_svg_to_data_url(raw_svg: &str) -> Result<String, String> {
         "vbscript:",
         "data:text/html",
         "&#",
-        "http://",
-        "https://",
     ];
     for pattern in FORBIDDEN_PATTERNS {
         if lower.contains(pattern) {
@@ -717,6 +757,9 @@ pub fn sanitize_svg_to_data_url(raw_svg: &str) -> Result<String, String> {
                 pattern
             ));
         }
+    }
+    if contains_external_svg_ref(lower.as_bytes()) {
+        return Err("SVG icon cannot contain external href/src references".to_string());
     }
     if contains_inline_event_attr(lower.as_bytes()) {
         return Err("SVG icon cannot contain inline event handler attributes".to_string());
@@ -1321,6 +1364,11 @@ mod tests {
         assert!(data_url.starts_with("data:image/svg+xml;charset=utf-8,"));
 
         assert!(sanitize_svg_to_data_url(r#"<svg><script>alert(1)</script></svg>"#).is_err());
+        assert!(sanitize_svg_to_data_url(
+            r#"<svg><use href="https://evil.example/x.svg#a"/></svg>"#
+        )
+        .is_err());
+        assert!(sanitize_svg_to_data_url(r##"<svg><use href="#local-shape"/></svg>"##).is_ok());
         assert!(
             sanitize_svg_to_data_url(r#"<svg><svg:script>alert(1)</svg:script></svg>"#).is_err()
         );
