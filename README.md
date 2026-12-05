@@ -41,6 +41,7 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 - **Non-Blocking Sidebar**: **Home**, **Pinned**, **Recycle Bin** (native `$Recycle.Bin` restore/empty), **Drives** (timeout-guarded for sleeping HDDs), **Network**, **WSL**, and **Recent**.
 - **Native Windows Interop**: `IFileOperation` transfers, `CF_HDROP` clipboard sync, OLE/internal drag-and-drop, terminal launcher (`pwsh` / PowerShell / CMD / WSL), tray mode, and global toggle hotkey.
 - **Quick Preview (`Space`)**: Instant centered preview for images, JSON, sanitized Markdown, code, and text (`UTF-8` / `UTF-16` / `GB18030`).
+- **Declarative Plugin System**: Extensible `manifest.json` plugins supporting context menu submenus (`group`), per-plugin configuration forms (`contributes.settings`), sanitized CSS themes, Job Object isolation, and `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
 
 ---
 
@@ -68,6 +69,7 @@ Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 | Guide | Contents |
 | :--- | :--- |
 | [**User Guide**](docs/user-guide.md) | Dual-pane & tab workflows, sidebar features, Quick Preview, settings, and [shortcut reference](docs/user-guide.md#keyboard-and-mouse-shortcuts) |
+| [**Plugin Authoring Guide**](docs/plugins.md) | Writing L0 declarative plugins (`manifest.json`), context menu submenus, settings schemas, and theme packs |
 | [**Architecture**](docs/architecture.md) | Tech stack, repository layout, custom protocols, STA concurrency, and security model |
 | [**Development & Contributing**](docs/development.md) | Prerequisites, local dev, CI test suite, Release builds, and PR guidelines |
 | [**Changelog**](CHANGELOG.md) | Release history and notable changes |
@@ -76,9 +78,8 @@ Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 
 ## Roadmap
 
-- **Multi-Layout Workspaces**: Expand beyond single/dual-pane splits into multi-column, stacked, and saved workspace layouts.
-- **TypeScript Extension SDK**: User-loadable ESM plugins (`manifest.json` + `index.js`) for custom actions, previewers, columns, and themes.
-- **Media & Grid Views**: Dedicated thumbnail grid layout and optional instant search integration.
+- **Plugin Runtime Expansion**: Building on shipped L0 declarative plugins and the unified `DirectoryProvider` VFS abstraction, expand to sandboxed L1 Web Worker scripts (custom previewers, visible-row columns) and L2 VFS providers (Archives, SFTP, WebDAV).
+- **Type-Ahead & Workspace Polish**: Complete tab context actions, cross-pane tab drag, and media streaming enhancements.
 - **Community Localizations**: Modular language packs under `src/i18n/`.
 
 ---
