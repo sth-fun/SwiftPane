@@ -439,6 +439,14 @@ L2 VFS plugins register custom URI schemes (such as `archive://`, `sftp://`, or 
   - `vfs/renameItem` (`{ path, newName }`) → `null`
   - `vfs/deleteItems` (`{ paths, permanent }`) → `null`
   - `vfs/copyItems` / `vfs/moveItems` (`{ sources, destDir }`) → `null`
+  - `vfs/copyOut` (`{ source, localDestDir }`) → `{ path }` (local extracted/downloaded file or folder path inside `localDestDir`; required for cross-provider copy/move out of this provider)
+  - `vfs/copyIn` (`{ localSource, destDir }`) → `null` (imports a staged local file/folder into `destDir`; required for cross-provider copy/move into this provider)
+
+### Built-in `archive://` VFS
+
+SwiftPane also registers a built-in read-only `archive://` provider (`builtin.archive`) for `.zip` archives:
+- Right-click any local `.zip` file and choose **Browse Archive** (or navigate directly to `archive://<local-path>` / `archive://<local-path>!/<inner-path>`).
+- Supports directory browsing, Quick Preview, and cross-provider extraction (copy or drag files/folders out of `archive://` into local folders via `copyOut`).
 
 ---
 
