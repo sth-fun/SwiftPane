@@ -41,7 +41,7 @@ Built with **Rust**, **Tauri 2**, **React 19**, and **TypeScript** — deliverin
 - **Non-Blocking Sidebar**: **Home**, **Pinned**, **Recycle Bin** (native `$Recycle.Bin` restore/empty), **Drives** (timeout-guarded for sleeping HDDs), **Network**, **WSL**, and **Recent**.
 - **Native Windows Interop**: `IFileOperation` transfers, `CF_HDROP` clipboard sync, OLE/internal drag-and-drop, terminal launcher (`pwsh` / PowerShell / CMD / WSL), tray mode, and global toggle hotkey.
 - **Quick Preview (`Space`)**: Instant centered preview for images, JSON, sanitized Markdown, code, and text (`UTF-8` / `UTF-16` / `GB18030`).
-- **Extensible Plugin System (L0 / L1 / L2)**: Supports L0 declarative actions, context menu submenus (`group`), settings schemas (`contributes.settings`), sanitized CSS themes, **L1 Web Worker script plugins** (custom Quick Previewers, visible-row columns, circuit breaker), and **L2 JSON-RPC VFS subprocess providers**, all with `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
+- **Built-in Archive Browsing & Extensible Plugins**: Browse `.zip` archives directly as folders, and extend SwiftPane with **declarative packs** (custom menu & toolbar actions, themes, community language packs), **sandboxed Web Worker scripts** (custom Quick Previewers, file list columns, search providers), and **isolated subprocess VFS providers** for custom filesystems, all with `.zip` installation and `--safe-mode` recovery — see the [**Plugin Authoring Guide**](docs/plugins.md).
 
 ---
 
@@ -69,7 +69,7 @@ Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 | Guide | Contents |
 | :--- | :--- |
 | [**User Guide**](docs/user-guide.md) | Dual-pane & tab workflows, sidebar features, Quick Preview, settings, and [shortcut reference](docs/user-guide.md#keyboard-and-mouse-shortcuts) |
-| [**Plugin Authoring Guide**](docs/plugins.md) | Writing L0 declarative, L1 Web Worker script, and L2 JSON-RPC VFS plugins, permissions, and theme packs |
+| [**Plugin Authoring Guide**](docs/plugins.md) | Building declarative packs, Web Worker scripts, and subprocess VFS plugins, plus permissions, themes, and locales |
 | [**Architecture**](docs/architecture.md) | Tech stack, repository layout, custom protocols, STA concurrency, and security model |
 | [**Development & Contributing**](docs/development.md) | Prerequisites, local dev, CI test suite, Release builds, and PR guidelines |
 | [**Changelog**](CHANGELOG.md) | Release history and notable changes |
@@ -78,9 +78,9 @@ Get-FileHash .\swift-pane-v*-windows-*.exe -Algorithm SHA256
 
 ## Roadmap
 
-- **Plugin Runtime Expansion**: Building on shipped L0 declarative plugins and the unified `DirectoryProvider` VFS abstraction, expand to sandboxed L1 Web Worker scripts (custom previewers, visible-row columns) and L2 VFS providers (Archives, SFTP, WebDAV).
+- **More Virtual Filesystem Providers**: Expand beyond built-in ZIP archive browsing to additional archive formats (`.7z`, `.tar`) and remote filesystems (SFTP, WebDAV) via VFS providers.
 - **Type-Ahead & Workspace Polish**: Complete tab context actions, cross-pane tab drag, and media streaming enhancements.
-- **Community Localizations**: Modular language packs under `src/i18n/`.
+- **Plugin Ecosystem & Distribution**: Official example plugins, plugin catalog discovery, and richer community themes and language packs.
 
 ---
 
