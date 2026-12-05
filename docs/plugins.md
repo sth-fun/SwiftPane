@@ -71,7 +71,7 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 | `description` | `string` | No | Short summary displayed on the plugin card. |
 | `maintainer` | `string` | No | Maintainer name or handle shown next to the plugin ID in Settings (max 120 characters). |
 | `permissions` | `string[]` | No | Declared permissions required by the plugin's capabilities (see [Permissions Reference](#permissions-reference)). |
-| `contributes` | `object` | No | Declarations for `actions`, `themes`, `settings`, `previewers`, `columns`, and `vfs`. |
+| `contributes` | `object` | No | Declarations for `actions`, `themes`, `iconPacks`, `locales`, `settings`, `previewers`, `columns`, and `vfs`. |
 
 > **Path Safety**: Relative paths inside a manifest (`cssFile`, `main`, `executable`) must be UTF-8 relative paths without leading slashes, drive letters, NUL bytes, or `.` / `..` traversal segments.
 
@@ -167,6 +167,45 @@ Themes provide custom color palettes via CSS custom properties, applied from **S
 | `cssFile` | `string` | Relative path to CSS file (max 64 KB). |
 
 For security and UI consistency, SwiftPane strips CSS comments, selectors, `@import`, `url(...)`, and `expression(...)`, extracting only whitelisted variables (`--bg-*`, `--text-*`, `--accent*`, `--border-*`, `--shadow-*`, `--danger`, `--warning`, `--success`, `--file-icon-filter`) into `:root`.
+
+---
+
+## Icon Packs (`contributes.iconPacks`)
+
+Icon packs override file extension icons, folder names, and default file/folder icons in the file list before `swifticon://` (applied via **Settings → Plugins → Apply Icons**).
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `string` | Unique icon pack ID within the plugin. |
+| `label` | `string` | Display name on the toggle button. |
+| `mapFile` | `string` | Relative path to the JSON mapping file (max 128 KB). |
+
+**`icons/map.json` format:**
+
+```json
+{
+  "extensions": { "rs": "icons/rust.svg", "md": "icons/markdown.svg" },
+  "folders": { "src": "icons/folder-src.svg" },
+  "defaultFile": "icons/default-file.svg",
+  "defaultFolder": "icons/default-folder.svg"
+}
+```
+
+> **SVG Security Rules**: Each referenced SVG (max 32 KB, max 256 unique SVG files per pack) must be a valid `<svg>...</svg>` file; SwiftPane blocks `<!DOCTYPE`, `<!ENTITY`, `<script`, `<foreignObject`, `javascript:`, and inline `on*=` attributes, encoding clean SVGs as `data:image/svg+xml` URLs for `<img>` rendering.
+
+---
+
+## Community Locale Packs (`contributes.locales`)
+
+Locale packs add community UI translations that appear automatically in **Settings → General → Language**.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `code` | `string` | Valid BCP-47 language tag (e.g. `"ko"`, `"de-DE"`, `"fr"`). |
+| `label` | `string` | Display name shown in the Language dropdown (e.g. `"한국어"`). |
+| `file` | `string` | Relative path to a partial or complete JSON dictionary matching `src/i18n/en.ts` keys (max 256 KB). |
+
+Missing keys, non-string overrides, or translations whose `{placeholder}` tokens differ from English automatically fall back cleanly to English.
 
 ---
 
