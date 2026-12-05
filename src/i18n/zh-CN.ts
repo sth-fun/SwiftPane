@@ -546,5 +546,6 @@ export const zhCN: Translations = {
     hideLogs: "收起日志",
     clearLogs: "清空",
     noLogs: "暂无运行时日志记录。",
+    circuitBreakerTripped: "插件“{plugin}”触发熔断保护（{error}）",
   },
 };

@@ -2,7 +2,9 @@ import {
   SUPPORTED_LOCALES,
   clearCommunityLocales,
   detectSystemLocale,
+  formatMessage,
   getCommunityLocales,
+  getDictionary,
   registerCommunityLocale,
 } from "../../i18n";
 import { syncBackendDirectoryProviders } from "../../lib/directoryProvider";
@@ -86,6 +88,16 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
     })),
   loadPlugins: async () => {
     pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
+    pluginWorkerHost.setCircuitBreakerHandler((pluginId, err) => {
+      const dict = getDictionary(get().locale);
+      get().showToast(
+        formatMessage(dict.plugins.circuitBreakerTripped, {
+          plugin: pluginId,
+          error: err,
+        }),
+        "error"
+      );
+    });
     try {
       const pluginsOverview = await api.listPlugins();
       pluginWorkerHost.syncWithOverview(pluginsOverview);
@@ -98,6 +110,16 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   },
   reloadPlugins: async () => {
     pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
+    pluginWorkerHost.setCircuitBreakerHandler((pluginId, err) => {
+      const dict = getDictionary(get().locale);
+      get().showToast(
+        formatMessage(dict.plugins.circuitBreakerTripped, {
+          plugin: pluginId,
+          error: err,
+        }),
+        "error"
+      );
+    });
     try {
       const pluginsOverview = await api.reloadPlugins();
       pluginWorkerHost.reloadAll();
@@ -133,6 +155,16 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   },
   installPluginZip: async (bytes) => {
     pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
+    pluginWorkerHost.setCircuitBreakerHandler((pluginId, err) => {
+      const dict = getDictionary(get().locale);
+      get().showToast(
+        formatMessage(dict.plugins.circuitBreakerTripped, {
+          plugin: pluginId,
+          error: err,
+        }),
+        "error"
+      );
+    });
     try {
       const pluginsOverview = await api.installPluginZip(bytes);
       pluginWorkerHost.reloadAll();

@@ -546,5 +546,6 @@ export const zhTW: Translations = {
     hideLogs: "收合日誌",
     clearLogs: "清除",
     noLogs: "尚無執行期日誌記錄。",
+    circuitBreakerTripped: "外掛「{plugin}」已觸發熔斷保護（{error}）",
   },
 };

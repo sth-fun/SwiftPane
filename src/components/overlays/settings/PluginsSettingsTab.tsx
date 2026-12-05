@@ -25,7 +25,11 @@ import type {
   PluginRuntimeStatus,
   PluginSettingValue,
 } from "../../../plugins/types";
-import { pluginWorkerHost } from "../../../plugins/workerHost";
+import {
+  getWorkerHostSnapshot,
+  pluginWorkerHost,
+  subscribeWorkerHost,
+} from "../../../plugins/workerHost";
 import { useAppStore } from "../../../stores/useAppStore";
 
 interface PluginsSettingsTabProps {
@@ -76,8 +80,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const showToast = useAppStore((s) => s.showToast);
 
   const workerStatsMap = useSyncExternalStore(
-    (cb) => pluginWorkerHost.subscribe(cb),
-    () => pluginWorkerHost.getSnapshot()
+    subscribeWorkerHost,
+    getWorkerHostSnapshot
   );
 
   const zipInputRef = useRef<HTMLInputElement>(null);

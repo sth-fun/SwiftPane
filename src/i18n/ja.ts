@@ -546,5 +546,6 @@ export const ja: Translations = {
     hideLogs: "ログを閉じる",
     clearLogs: "消去",
     noLogs: "実行時ログはまだ記録されていません。",
+    circuitBreakerTripped: "プラグイン「{plugin}」でサーキットブレーカーが作動しました（{error}）",
   },
 };

@@ -406,8 +406,12 @@ export class PluginWorkerHost {
   private nextLogId = 1;
   private listeners = new Set<() => void>();
   private snapshot: Readonly<Record<string, PluginWorkerStats>> = {};
+  private trippedSnapshot: ReadonlySet<string> = new Set();
   private toastHandler: ((message: string, kind?: "info" | "error") => void) | null =
     null;
+  private circuitBreakerHandler:
+    | ((pluginId: string, errorMessage: string) => void)
+    | null = null;
   private workspaceBridge: PluginWorkspaceBridge | null = null;
   private dialogBridge: PluginDialogBridge | null = null;
   private activeDialogPluginId: string | null = null;
@@ -463,6 +467,12 @@ export class PluginWorkerHost {
     handler: ((message: string, kind?: "info" | "error") => void) | null
   ): void {
     this.toastHandler = handler;
+  }
+
+  setCircuitBreakerHandler(
+    handler: ((pluginId: string, errorMessage: string) => void) | null
+  ): void {
+    this.circuitBreakerHandler = handler;
   }
 
   setWorkspaceBridge(bridge: PluginWorkspaceBridge | null): void {
@@ -537,6 +547,10 @@ export class PluginWorkerHost {
     return this.snapshot;
   }
 
+  getTrippedSnapshot(): ReadonlySet<string> {
+    return this.trippedSnapshot;
+  }
+
   getStats(pluginId: string): PluginWorkerStats {
     return (
       this.trackers.get(pluginId)?.stats ?? {
@@ -564,10 +578,20 @@ export class PluginWorkerHost {
 
   private emitChange(): void {
     const next: Record<string, PluginWorkerStats> = {};
+    const nextTripped = new Set<string>();
     for (const [id, tracker] of this.trackers.entries()) {
       next[id] = { ...tracker.stats };
+      if (tracker.stats.status === "tripped") {
+        nextTripped.add(id);
+      }
     }
     this.snapshot = next;
+    const trippedUnchanged =
+      nextTripped.size === this.trippedSnapshot.size &&
+      Array.from(nextTripped).every((id) => this.trippedSnapshot.has(id));
+    if (!trippedUnchanged) {
+      this.trippedSnapshot = nextTripped;
+    }
     for (const listener of this.listeners) {
       listener();
     }
@@ -740,10 +764,14 @@ export class PluginWorkerHost {
         `Circuit breaker tripped after ${CIRCUIT_BREAKER_THRESHOLD} failures`,
         false
       );
-      this.toastHandler?.(
-        `Plugin "${pluginId}" tripped circuit breaker (${errorMessage})`,
-        "error"
-      );
+      if (this.circuitBreakerHandler) {
+        this.circuitBreakerHandler(pluginId, errorMessage);
+      } else {
+        this.toastHandler?.(
+          `Plugin "${pluginId}" tripped circuit breaker (${errorMessage})`,
+          "error"
+        );
+      }
     } else if (!terminateWorker && this.workers.has(pluginId)) {
       tracker.stats.status = "active";
     }
@@ -1232,5 +1260,15 @@ export class PluginWorkerHost {
 }
 
 export const pluginWorkerHost = new PluginWorkerHost();
+
+export const subscribeWorkerHost = (listener: () => void): (() => void) =>
+  pluginWorkerHost.subscribe(listener);
+
+export const getWorkerHostSnapshot = (): Readonly<
+  Record<string, PluginWorkerStats>
+> => pluginWorkerHost.getSnapshot();
+
+export const getTrippedPluginIdsSnapshot = (): ReadonlySet<string> =>
+  pluginWorkerHost.getTrippedSnapshot();
 
 class CancelledWorkerLoadError extends Error {}

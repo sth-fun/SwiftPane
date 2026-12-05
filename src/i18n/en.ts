@@ -545,6 +545,7 @@ export const en = {
     hideLogs: "Hide Logs",
     clearLogs: "Clear",
     noLogs: "No runtime logs recorded yet.",
+    circuitBreakerTripped: "Plugin \"{plugin}\" tripped circuit breaker ({error})",
   },
 } as const;
 

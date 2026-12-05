@@ -13,7 +13,11 @@ import { sanitizeHtml } from "../../lib/sanitizeHtml";
 import { api } from "../../lib/tauri";
 import { getMatchingPluginPreviewer } from "../../plugins/registry";
 import type { PluginPreviewOutput } from "../../plugins/types";
-import { pluginWorkerHost } from "../../plugins/workerHost";
+import {
+  getTrippedPluginIdsSnapshot,
+  pluginWorkerHost,
+  subscribeWorkerHost,
+} from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { FileEntry, PreviewData } from "../../types";
 
@@ -45,17 +49,10 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
-  const workerStats = useSyncExternalStore(
-    (cb) => pluginWorkerHost.subscribe(cb),
-    () => pluginWorkerHost.getSnapshot()
+  const trippedIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
   );
-  const trippedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [id, st] of Object.entries(workerStats)) {
-      if (st.status === "tripped") ids.add(id);
-    }
-    return ids;
-  }, [workerStats]);
 
   const [data, setData] = useState<PreviewData | null>(null);
   const [pluginOutput, setPluginOutput] = useState<PluginPreviewOutput | null>(null);

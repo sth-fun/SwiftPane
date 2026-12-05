@@ -41,7 +41,11 @@ import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/for
 import { sortAndFilterEntries } from "../../lib/fileActions";
 import { getActiveSearchProviders } from "../../plugins/registry";
 import type { PluginSearchResultItem } from "../../plugins/types";
-import { pluginWorkerHost } from "../../plugins/workerHost";
+import {
+  getTrippedPluginIdsSnapshot,
+  pluginWorkerHost,
+  subscribeWorkerHost,
+} from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   VIRTUAL_HOME,
@@ -188,17 +192,10 @@ export const Pane: React.FC<PaneProps> = ({
   const filterInputRef = useRef<HTMLInputElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  const workerStatsMap = useSyncExternalStore(
-    (cb) => pluginWorkerHost.subscribe(cb),
-    () => pluginWorkerHost.getSnapshot()
+  const trippedPluginIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
   );
-  const trippedPluginIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [id, st] of Object.entries(workerStatsMap)) {
-      if (st.status === "tripped") ids.add(id);
-    }
-    return ids;
-  }, [workerStatsMap]);
   const searchProviders = useMemo(
     () => getActiveSearchProviders(pluginsOverview, trippedPluginIds),
     [pluginsOverview, trippedPluginIds]

@@ -1,6 +1,6 @@
 import { formatMessage } from "../i18n";
 import { en, type Translations } from "../i18n/en";
-import { resolveDirectoryProvider, type BreadcrumbSegment } from "./directoryProvider";
+import { extractUriScheme, resolveDirectoryProvider, type BreadcrumbSegment } from "./directoryProvider";
 import { isVirtualPath } from "./folderPrefs";
 import {
   VIRTUAL_HOME,
@@ -174,7 +174,8 @@ export function iconUrl(
     const dot = fileName.lastIndexOf(".");
     const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : "";
     const isUnc = path.startsWith("\\\\");
-    if (isUnc || !UNIQUE_ICON_EXTS.has(ext)) {
+    const isNonLocalUri = extractUriScheme(path) !== null;
+    if (isUnc || isNonLocalUri || !UNIQUE_ICON_EXTS.has(ext)) {
       return `http://swifticon.localhost/icon?ext=${encodeURIComponent(ext)}&size=${size}`;
     }
   }

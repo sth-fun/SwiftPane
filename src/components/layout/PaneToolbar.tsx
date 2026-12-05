@@ -41,7 +41,10 @@ import { api } from "../../lib/tauri";
 import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
 import { collectMatchingToolbarActions } from "../../plugins/registry";
 import { runResolvedPluginAction } from "../../plugins/runAction";
-import { pluginWorkerHost } from "../../plugins/workerHost";
+import {
+  getTrippedPluginIdsSnapshot,
+  subscribeWorkerHost,
+} from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PaneId, ToolbarActionId, ToolbarItem } from "../../types";
 import { PopupMenuContainer } from "../common/PopupMenu";
@@ -150,17 +153,10 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
-  const workerStats = useSyncExternalStore(
-    (cb) => pluginWorkerHost.subscribe(cb),
-    () => pluginWorkerHost.getSnapshot()
+  const trippedIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
   );
-  const trippedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [id, st] of Object.entries(workerStats)) {
-      if (st.status === "tripped") ids.add(id);
-    }
-    return ids;
-  }, [workerStats]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);

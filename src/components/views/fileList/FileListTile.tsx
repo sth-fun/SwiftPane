@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Cloud, HardDrive } from "lucide-react";
 import type { Translations } from "../../../i18n/en";
+import { extractUriScheme } from "../../../lib/directoryProvider";
 import { iconUrl, thumbUrl } from "../../../lib/format";
 import type { FileEntry, ViewMode } from "../../../types";
 import { FolderFluentIcon, KnownFolderFluentIcon } from "../../icons/FluentIcons";
@@ -158,7 +159,7 @@ export const FileListTile = React.memo<FileListTileProps>(
             />
           ) : isUncFolder ? (
             <FolderFluentIcon className={folderIconClass} />
-          ) : !thumbFailed ? (
+          ) : !thumbFailed && extractUriScheme(entry.path) === null ? (
             <img
               src={thumbUrl(
                 entry.path,

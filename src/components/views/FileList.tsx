@@ -19,7 +19,11 @@ import {
   makePluginColumnKey,
   resolvePluginIconUrl,
 } from "../../plugins/registry";
-import { pluginWorkerHost } from "../../plugins/workerHost";
+import {
+  getTrippedPluginIdsSnapshot,
+  pluginWorkerHost,
+  subscribeWorkerHost,
+} from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ColumnKey, FileEntry, PaneId } from "../../types";
 import { FileListColumnMenu, FileListHeader } from "./fileList/FileListHeader";
@@ -123,17 +127,10 @@ export const FileList: React.FC<FileListProps> = ({
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const activeIconPack = useAppStore((s) => s.activeIconPack);
 
-  const workerStats = useSyncExternalStore(
-    (cb) => pluginWorkerHost.subscribe(cb),
-    () => pluginWorkerHost.getSnapshot()
+  const trippedIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
   );
-  const trippedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const [id, st] of Object.entries(workerStats)) {
-      if (st.status === "tripped") ids.add(id);
-    }
-    return ids;
-  }, [workerStats]);
   const allPluginColumns = useMemo(
     () => getActivePluginColumns(pluginsOverview, trippedIds),
     [pluginsOverview, trippedIds]
