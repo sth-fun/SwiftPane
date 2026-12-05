@@ -34,7 +34,8 @@ SwiftPane stores user-specific runtime files separately outside `plugins\`:
 %APPDATA%\SwiftPane\
 ├── plugin-data\
 │   └── com.example.my-plugin\
-│       └── settings.json      # Auto-created when the user clicks Save Settings in Configure (max 64 KB)
+│       ├── settings.json      # Auto-created when the user clicks Save Settings in Configure (max 64 KB)
+│       └── storage.json       # Auto-managed L1 api.storage key/value data (max 2 MB / 512 keys)
 └── plugin-state.json          # Auto-managed enable/disable state
 ```
 
@@ -71,7 +72,7 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 | `description` | `string` | No | Short summary displayed on the plugin card. |
 | `maintainer` | `string` | No | Maintainer name or handle shown next to the plugin ID in Settings (max 120 characters). |
 | `permissions` | `string[]` | No | Declared permissions required by the plugin's capabilities (see [Permissions Reference](#permissions-reference)). |
-| `contributes` | `object` | No | Declarations for `actions`, `themes`, `iconPacks`, `locales`, `settings`, `previewers`, `columns`, and `vfs`. |
+| `contributes` | `object` | No | Declarations for `actions`, `themes`, `iconPacks`, `locales`, `settings`, `previewers`, `columns`, `searchProviders`, and `vfs`. |
 
 > **Path Safety**: Relative paths inside a manifest (`cssFile`, `main`, `executable`) must be UTF-8 relative paths without leading slashes, drive letters, NUL bytes, or `.` / `..` traversal segments.
 
@@ -85,7 +86,9 @@ Every plugin folder must contain a `manifest.json` file at its root (up to 128 p
 | `process:exec` | `command` actions (`L0`) or `api.process.exec` (`L1`) | Manifest load + every execution | Authorizes launching external executables via `PluginBulkhead` & Job Object. |
 | `ui:preview` | `contributes.previewers` (`L1`) | Manifest load | Authorizes custom **Quick Preview (`Space`)** handlers. |
 | `ui:column` | `contributes.columns` (`L1`) | Manifest load | Authorizes visible-row custom file list columns. |
-| `fs:read` | `api.fs.stat` & `api.fs.readText` (`L1`) | Every Worker RPC call | Authorizes bounded read-only file inspection (skips offline cloud placeholders). |
+| `ui:search` | `contributes.searchProviders` (`L1`) | Manifest load | Authorizes custom search providers mounted in the pane filter bar (`kind: "script"`). |
+| `fs:read` | `api.fs.stat`, `readText`, & `readBytes` (`L1`) | Every Worker RPC call | Authorizes bounded read-only file inspection (skips offline cloud placeholders). |
+| `fs:write` | `api.fs.copy`, `move`, & `trash` (`L1`) | Every Worker RPC call | Authorizes copying, moving, or sending files to the Recycle Bin. |
 | `vfs:provider` | `contributes.vfs` (`L2`) | Manifest load + registry | Authorizes registering custom non-reserved URI schemes in `ProviderRegistry`. |
 
 ---
@@ -327,6 +330,9 @@ L1 script plugins execute lazily inside an isolated browser **Web Worker** — c
   - Users can toggle each plugin column's visibility from the header right-click menu or **Settings → Columns**, and drag its right edge in the header to resize and persist its width (`60`–`600 px`).
 - **`contributes.actions`** *(omit `command` to handle in JS)*:
   - Script actions can return `{ message?: string, refresh?: boolean }` to display a toast or refresh file panes.
+- **`contributes.searchProviders`** *(requires `"ui:search"`, `kind: "script"`)*:
+  - Fields: `id`, `label`, optional `placeholder`.
+  - When enabled, adds a provider selector next to each pane's filter box; typing triggers a debounced (`180 ms`) Worker search returning up to 200 `{ name, path, isDir?, subtitle? }` results for direct navigation/selection.
 
 ### Worker Host API (`self.swiftpane`)
 
@@ -350,10 +356,16 @@ swiftpane.register({
       return out;
     },
   },
+  searchProviders: {
+    "quick-index": async (query, cwd) => {
+      swiftpane.api.log("info", `Searching "${query}" in ${cwd}`);
+      return [];
+    },
+  },
   actions: {
     "inspect-summary": async (ctx) => {
-      const cfg = swiftpane.api.settings.getAll();
-      swiftpane.api.ui.showToast(`Selected ${ctx.paths.length} item(s)`, "info");
+      const current = await swiftpane.api.workspace.getCurrentPath();
+      swiftpane.api.ui.showToast(`Selected ${ctx.paths.length} item(s) in ${current}`, "info");
       return { refresh: false };
     },
   },
@@ -363,14 +375,22 @@ swiftpane.register({
 Available namespaces on `swiftpane.api`:
 - `fs.stat(path)` *(requires `"fs:read"`)* — returns `{ path, name, size, isDir, modifiedMs, createdMs }`.
 - `fs.readText(path, { maxBytes })` *(requires `"fs:read"`)* — bounded read up to `512 KB`, returns `{ content, truncated, size }`.
+- `fs.readBytes(path, offset, length)` *(requires `"fs:read"`)* — bounded binary read up to `1 MB` returning `Uint8Array`.
+- `fs.copy(sources, destDir)` / `fs.move(sources, destDir)` / `fs.trash(paths)` *(requires `"fs:write"`)* — copy, move, or move items to Recycle Bin (`trash` never permanently deletes).
 - `process.exec(program, args, { cwd, timeoutMs })` *(requires `"process:exec"`)* — executes via Job Object & `PluginBulkhead` (supports `${config.<key>}`).
-- `ui.showToast(message, kind)` — throttled toast notification.
+- `workspace.getActivePane()`, `getCurrentPath(paneId?)`, `getSelection(paneId?)`, `getViewMode(paneId?)`, `navigate(path, paneId?)`, `openTab(path, paneId?, activate?)`, `refresh(paneId?)` — inspect and drive active tabs/panes.
+- `ui.showToast(message, kind)` — throttled toast notification (`"info"` or `"error"`).
+- `ui.showInput({ title, placeholder, initialValue })` / `ui.showConfirm({ title, message, danger })` — native modal prompts (single active dialog lock + `1.5 s` rate limit per plugin).
+- `storage.get(key)`, `storage.set(key, value)`, `storage.delete(key)` — isolated per-plugin JSON persistence in `%APPDATA%\SwiftPane\plugin-data\<plugin-id>\storage.json` (max `2 MB` / `512` keys).
+- `events.onNavigate(cb)`, `onSelectionChange(cb)`, `onFsChange(cb)`, `onThemeChange(cb)`, `onLocaleChange(cb)` — `80 ms` coalesced host event listeners returning `{ dispose() }`; dispatched only to already-active Workers (never wakes idle plugins).
+- `log(level, message)` — appends `"debug"`, `"info"`, `"warn"`, or `"error"` entries to the per-plugin 100-line ring buffer viewable and clearable via **Logs** in **Settings → Plugins**.
 - `settings.getAll()` — snapshot of effective plugin settings (`default` merged with user overrides).
 
-### Watchdog & Circuit Breaker
+### Watchdog, Logs & Circuit Breaker
 
-- Worker invocations time out after **5 s** (`previewers`/`columns`) or **10 s** (`actions`), immediately terminating hung Workers.
+- Worker invocations time out after **5 s** (`previewers`/`columns`/`searchProviders`) or **10 s** (`actions`), immediately terminating hung Workers.
 - **3 consecutive errors/timeouts within 60 s** trip the plugin circuit breaker (`Tripped` status), disabling further calls until you click **Restart** or **Reload** in **Settings → Plugins**.
+- Script plugin cards in **Settings → Plugins** provide a **Logs** panel showing startup, duration, error/timeout events, and `api.log(...)` messages with **Clear** support.
 
 ---
 
