@@ -7,6 +7,7 @@ import {
   getPreviewEncodingLabel,
   getPreviewFileTypeLabel,
 } from "../../i18n";
+import { getPathCapabilities } from "../../lib/directoryProvider";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
 import { api } from "../../lib/tauri";
@@ -290,18 +291,20 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                void api
-                  .openItem(entry.path)
-                  .catch((err) => showToast(String(err), "error"))
-              }
-              className="h-7 px-2.5 rounded-md text-[12px] flex items-center gap-1 bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>{t.preview.openDefault}</span>
-            </button>
+            {getPathCapabilities(entry.path).openExternal && (
+              <button
+                type="button"
+                onClick={() =>
+                  void api
+                    .openItem(entry.path)
+                    .catch((err) => showToast(String(err), "error"))
+                }
+                className="h-7 px-2.5 rounded-md text-[12px] flex items-center gap-1 bg-[var(--bg-hover)] hover:bg-[var(--bg-active)]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{t.preview.openDefault}</span>
+              </button>
+            )}
 
             <button
               type="button"

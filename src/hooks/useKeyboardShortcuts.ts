@@ -9,6 +9,7 @@ import {
   sortAndFilterEntries,
   transferToOtherPane,
 } from "../lib/fileActions";
+import { getPathCapabilities } from "../lib/directoryProvider";
 import { isVirtualPath } from "../lib/folderPrefs";
 import { getParentPath } from "../lib/format";
 import { getNextPane, isMultiPaneLayout } from "../lib/paneLayout";
@@ -479,6 +480,8 @@ export function useKeyboardShortcuts({
           clearTypeAhead();
           if (target.isDir) {
             void store.navigatePane(pane, target.path, true);
+          } else if (!getPathCapabilities(target.path).openExternal) {
+            store.setPreviewTarget({ paneId: pane, entry: target });
           } else {
             void api
               .openItem(target.path)

@@ -9,6 +9,7 @@ import React, {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Folder, Loader2 } from "lucide-react";
 import { getDictionary } from "../../i18n";
+import { getPathCapabilities } from "../../lib/directoryProvider";
 import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { getParentPath } from "../../lib/format";
 import { openNativeMenuFromEvent } from "../../lib/nativeMenu";
@@ -114,6 +115,7 @@ export const FileList: React.FC<FileListProps> = ({
   const setTabFilter = useAppStore((s) => s.setTabFilter);
   const setSelection = useAppStore((s) => s.setSelection);
   const setContextMenu = useAppStore((s) => s.setContextMenu);
+  const setPreviewTarget = useAppStore((s) => s.setPreviewTarget);
   const setRenamingPath = useAppStore((s) => s.setRenamingPath);
   const setTabViewMode = useAppStore((s) => s.setTabViewMode);
   const refreshPane = useAppStore((s) => s.refreshPane);
@@ -444,11 +446,13 @@ export const FileList: React.FC<FileListProps> = ({
     (entry: FileEntry) => {
       if (entry.isDir) {
         void navigatePane(paneId, entry.path, true);
+      } else if (!getPathCapabilities(entry.path).openExternal) {
+        setPreviewTarget({ paneId, entry });
       } else {
         void api.openItem(entry.path).catch((err) => showToast(String(err), "error"));
       }
     },
-    [navigatePane, paneId, showToast]
+    [navigatePane, paneId, setPreviewTarget, showToast]
   );
 
   const handleMiddleOpenFolder = useCallback(
