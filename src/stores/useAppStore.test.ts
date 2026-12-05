@@ -527,4 +527,18 @@ describe("useAppStore", () => {
     expect(useAppStore.getState().closedTabs.left[0].path).toBe("D:\\Dir20");
     expect(useAppStore.getState().closedTabs.left[19].path).toBe("D:\\Dir1");
   });
+
+  it("preserves non-virtual URI schemes such as archive:// in navigatePane without converting slashes", async () => {
+    const uri = "archive://D:/Work/pack.zip!/src";
+    mockedApi.scanDirectory.mockResolvedValueOnce({
+      path: uri,
+      entries: [],
+      totalCount: 0,
+      totalSize: 0,
+    });
+
+    await useAppStore.getState().navigatePane("left", `${uri}/`, true);
+    expect(mockedApi.scanDirectory).toHaveBeenCalledWith(uri, false);
+    expect(useAppStore.getState().getActiveTab("left").path).toBe(uri);
+  });
 });

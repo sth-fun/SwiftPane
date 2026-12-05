@@ -1,3 +1,4 @@
+import { extractUriScheme } from "../../lib/directoryProvider";
 import {
   isVirtualPath,
   normalizeFolderKey,
@@ -181,7 +182,8 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
     pendingFsRefresh[pane] = null;
     clearPendingFsTimer(pane);
 
-    if (!targetPath.startsWith("swiftpane://")) {
+    const scheme = extractUriScheme(targetPath);
+    if (scheme === null) {
       if (expandEnv && targetPath.includes("%")) {
         try {
           targetPath = await api.resolveEnvPath(targetPath);
@@ -191,6 +193,14 @@ export const createPaneSlice: AppSlice<PaneSlice> = (set, get) => ({
         if (paneScanSeq[pane] !== seq) return;
       }
       targetPath = stripTrailingSlashes(targetPath);
+    } else if (scheme !== "swiftpane") {
+      while (
+        targetPath.endsWith("/") &&
+        !targetPath.endsWith("://") &&
+        !targetPath.endsWith("!/")
+      ) {
+        targetPath = targetPath.slice(0, -1);
+      }
     }
 
     const state = get();
