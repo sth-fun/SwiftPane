@@ -213,13 +213,6 @@ fn enclosed_components(path: &Path) -> Option<Vec<String>> {
     Some(parts)
 }
 
-fn split_extension(name: &str) -> String {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => ext.to_ascii_lowercase(),
-        _ => String::new(),
-    }
-}
-
 fn open_zip_archive(archive_path: &Path) -> Result<ZipArchive<File>, String> {
     if !archive_path.is_file() {
         return Err(format!(
@@ -688,7 +681,7 @@ mod tests {
         assert_eq!(bang_path, PathBuf::from(r"D:\Wow!\100%\arch.zip"));
         assert_eq!(bang_inner, "");
         assert_eq!(
-            format_archive_uri(Path::new(r"D:\Work\100%.zip"), "50%"),
+            format_archive_uri(&PathBuf::from(r"D:\Work\100%.zip"), "50%"),
             "archive://D:/Work/100%25.zip!/50%25"
         );
     }
