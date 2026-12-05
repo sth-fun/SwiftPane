@@ -52,6 +52,8 @@ pub struct PluginCommandSpec {
     pub cwd: Option<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub detached: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub struct PluginActionContribution {
     pub title: String,
     #[serde(default)]
     pub locations: Vec<String>,
+    #[serde(default)]
+    pub group: Option<String>,
     #[serde(default)]
     pub when: Option<PluginWhenClause>,
     #[serde(default)]
@@ -344,6 +348,10 @@ pub fn expand_command_args(template_args: &[String], ctx: &PluginActionContext) 
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(primary_path);
+    let primary_stem = Path::new(primary_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(primary_name);
 
     let mut out = Vec::with_capacity(template_args.len() + ctx.paths.len());
     for arg in template_args {
@@ -358,7 +366,8 @@ pub fn expand_command_args(template_args: &[String], ctx: &PluginActionContext) 
         let expanded = arg
             .replace("${path}", primary_path)
             .replace("${dir}", &ctx.cwd)
-            .replace("${name}", primary_name);
+            .replace("${name}", primary_name)
+            .replace("${stem}", primary_stem);
         out.push(expanded);
     }
     out
@@ -389,12 +398,14 @@ mod tests {
                     id: "open-code".to_string(),
                     title: "Open in VS Code".to_string(),
                     locations: vec!["contextMenu".to_string()],
+                    group: None,
                     when: None,
                     command: Some(PluginCommandSpec {
                         program: "code".to_string(),
                         args: vec!["${path}".to_string()],
                         cwd: None,
                         timeout_ms: Some(5000),
+                        detached: false,
                     }),
                 }],
                 themes: Vec::new(),
@@ -464,6 +475,7 @@ mod tests {
             "${path}".to_string(),
             "--name".to_string(),
             "${name}".to_string(),
+            "${dir}\\${stem}.zip".to_string(),
             "${paths}".to_string(),
         ];
         assert_eq!(
@@ -474,9 +486,20 @@ mod tests {
                 r"D:\Work\my report & notes.txt",
                 "--name",
                 "my report & notes.txt",
+                r"D:\Work\my report & notes.zip",
                 r"D:\Work\my report & notes.txt",
                 r"D:\Work\second.txt",
             ]
+        );
+
+        let folder_ctx = PluginActionContext {
+            cwd: r"D:\Work".to_string(),
+            paths: vec![r"D:\Work\MyFolder".to_string()],
+            is_blank_area: false,
+        };
+        assert_eq!(
+            expand_command_args(&[r"${dir}\${stem}.7z".to_string()], &folder_ctx),
+            vec![r"D:\Work\MyFolder.7z"]
         );
     }
 }

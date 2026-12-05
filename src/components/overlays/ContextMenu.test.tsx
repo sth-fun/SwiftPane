@@ -21,6 +21,12 @@ const mockedApi = vi.hoisted(() => ({
   clipboardPasteVirtualFiles: vi.fn(async () => 0),
   clipboardSetFiles: vi.fn(async () => undefined),
   clipboardCopyText: vi.fn(async () => undefined),
+  executePluginAction: vi.fn(async () => ({
+    exitCode: 0,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+  })),
   scanDirectory: vi.fn<(path: string, showHidden: boolean) => Promise<DirectoryListing>>(
     async (path) => ({
       path,
@@ -269,5 +275,75 @@ describe("ContextMenu", () => {
     openMenu([], true, "D:\\Workspace");
     await user.click(screen.getByRole("menuitem", { name: /^Properties/i }));
     expect(mockedApi.showProperties).toHaveBeenCalledWith(["D:\\Workspace"]);
+  });
+
+  it("renders grouped plugin submenu and dispatches executePluginAction on submenu click", async () => {
+    const user = userEvent.setup();
+    const archive = makeEntry("pkg.zip", "D:\\Work\\pkg.zip", false);
+    archive.extension = "zip";
+
+    useAppStore.setState({
+      pluginsOverview: {
+        safeMode: false,
+        pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
+        plugins: [
+          {
+            id: "com.example.archiver",
+            name: "Archive Tools",
+            version: "1.0.0",
+            description: "",
+            kind: "declarative",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action", "process:exec"],
+            error: null,
+            contributes: {
+              themes: [],
+              actions: [
+                {
+                  id: "extract-auto",
+                  title: "Smart Extract",
+                  locations: ["contextMenu"],
+                  group: "Archive Tools",
+                  when: { selection: "multi", extensions: ["zip"] },
+                  command: { program: "archiver.exe", args: ["bx"], detached: true },
+                },
+                {
+                  id: "compress-zip",
+                  title: "Compress to .zip",
+                  locations: ["contextMenu"],
+                  group: "Archive Tools",
+                  when: { selection: "multi" },
+                  command: { program: "archiver.exe", args: ["c"], detached: true },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    renderMenu([archive], false, "D:\\Work");
+    assertCleanDividers();
+
+    const trigger = screen.getByRole("menuitem", { name: "Archive Tools" });
+    await user.click(trigger);
+
+    const submenu = await screen.findByRole("menu", { name: "Archive Tools" });
+    expect(submenu).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "Smart Extract" }));
+    await vi.waitFor(() => {
+      expect(mockedApi.executePluginAction).toHaveBeenCalledWith(
+        "com.example.archiver",
+        "extract-auto",
+        {
+          cwd: "D:\\Work",
+          paths: ["D:\\Work\\pkg.zip"],
+          isBlankArea: false,
+        }
+      );
+    });
   });
 });

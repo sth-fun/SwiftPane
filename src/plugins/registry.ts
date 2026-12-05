@@ -1,6 +1,7 @@
 import { extractUriScheme } from "../lib/directoryProvider";
 import type {
   ActionMatchInput,
+  PluginContextMenuEntry,
   PluginWhenClause,
   PluginsOverview,
   ResolvedPluginAction,
@@ -83,6 +84,39 @@ export function collectMatchingContextActions(
     }
   }
   return results;
+}
+
+export function groupContextMenuActions(
+  actions: readonly ResolvedPluginAction[]
+): PluginContextMenuEntry[] {
+  const entries: PluginContextMenuEntry[] = [];
+  const groups = new Map<
+    string,
+    { kind: "group"; key: string; label: string; items: ResolvedPluginAction[] }
+  >();
+
+  for (const item of actions) {
+    const groupLabel = item.action.group?.trim();
+    if (!groupLabel) {
+      entries.push({ kind: "action", key: item.key, item });
+      continue;
+    }
+    const groupKey = `${item.pluginId}::${groupLabel.toLowerCase()}`;
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = {
+        kind: "group",
+        key: groupKey,
+        label: groupLabel,
+        items: [],
+      };
+      groups.set(groupKey, group);
+      entries.push(group);
+    }
+    group.items.push(item);
+  }
+
+  return entries;
 }
 
 export function applyPluginThemeCss(css: string | null): void {

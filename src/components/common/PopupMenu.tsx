@@ -4,6 +4,9 @@ interface PopupMenuContainerProps {
   x: number;
   y: number;
   widthClass?: string;
+  ariaLabel?: string;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
   children: React.ReactNode;
 }
 
@@ -11,6 +14,9 @@ export const PopupMenuContainer: React.FC<PopupMenuContainerProps> = ({
   x,
   y,
   widthClass = "w-[238px]",
+  ariaLabel,
+  onMouseEnter,
+  onMouseLeave,
   children,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -32,10 +38,13 @@ export const PopupMenuContainer: React.FC<PopupMenuContainerProps> = ({
     <div
       ref={menuRef}
       role="menu"
+      aria-label={ariaLabel}
       style={{ left: pos.left, top: pos.top }}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       className={`fixed z-50 ${widthClass} max-h-[calc(100vh-16px)] overflow-y-auto p-1 flex flex-col rounded-[9px] bg-[var(--bg-menu)] backdrop-blur-md shadow-[var(--shadow-menu)] select-none`}
     >
       {children}

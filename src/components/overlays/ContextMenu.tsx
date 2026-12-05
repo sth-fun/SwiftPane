@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AppWindow,
+  ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
   Columns2,
@@ -32,7 +33,11 @@ import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { getOpenInOtherTarget } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
-import { collectMatchingContextActions } from "../../plugins/registry";
+import {
+  collectMatchingContextActions,
+  groupContextMenuActions,
+} from "../../plugins/registry";
+import type { ResolvedPluginAction } from "../../plugins/types";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   PopupMenuContainer,
@@ -72,10 +77,39 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const showToast = useAppStore((s) => s.showToast);
 
   const [shiftHeld, setShiftHeld] = useState(false);
+  const [openPluginGroup, setOpenPluginGroup] = useState<{
+    key: string;
+    label: string;
+    x: number;
+    y: number;
+    items: ResolvedPluginAction[];
+  } | null>(null);
+  const submenuCloseTimerRef = useRef<number | null>(null);
+
+  const cancelSubmenuClose = () => {
+    if (submenuCloseTimerRef.current !== null) {
+      window.clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleSubmenuClose = () => {
+    cancelSubmenuClose();
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      submenuCloseTimerRef.current = null;
+      setOpenPluginGroup(null);
+    }, 120);
+  };
 
   useEffect(() => {
-    if (!contextMenu) return;
+    if (!contextMenu) {
+      cancelSubmenuClose();
+      setOpenPluginGroup(null);
+      return;
+    }
     setShiftHeld(false);
+    cancelSubmenuClose();
+    setOpenPluginGroup(null);
     const close = () => setContextMenu(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -91,6 +125,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     window.addEventListener("blur", onBlur);
     window.addEventListener("resize", close);
     return () => {
+      cancelSubmenuClose();
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -125,7 +160,31 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     void fn();
   };
 
+  const runPluginAction = (item: ResolvedPluginAction) =>
+    closeAndRun(() =>
+      api
+        .executePluginAction(item.pluginId, item.action.id, {
+          cwd,
+          paths: targetPaths,
+          isBlankArea,
+        })
+        .then((res) => {
+          if (res.timedOut) {
+            showToast(t.plugins.actionTimedOut, "error");
+          } else if (res.exitCode !== null && res.exitCode !== 0) {
+            const detail = res.stderr.trim() || String(res.exitCode);
+            showToast(
+              formatMessage(t.plugins.actionFailed, { error: detail }),
+              "error"
+            );
+          }
+          return refreshBothPanes();
+        })
+        .catch((err) => showToast(String(err), "error"))
+    );
+
   return (
+    <>
     <PopupMenuContainer x={contextMenu.x} y={contextMenu.y}>
       {!isBlankArea && single && (
         <>
@@ -308,45 +367,75 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       )}
 
       {(() => {
-        const pluginActions = collectMatchingContextActions(pluginsOverview, {
-          isBlankArea,
-          entries,
-          cwd,
-        });
-        if (pluginActions.length === 0) return null;
+        const pluginEntries = groupContextMenuActions(
+          collectMatchingContextActions(pluginsOverview, {
+            isBlankArea,
+            entries,
+            cwd,
+          })
+        );
+        if (pluginEntries.length === 0) return null;
+
+        const openGroupSubmenu = (
+          groupEntry: Extract<(typeof pluginEntries)[number], { kind: "group" }>,
+          el: HTMLElement
+        ) => {
+          cancelSubmenuClose();
+          const rect = el.getBoundingClientRect();
+          const subWidth = 224;
+          const x =
+            rect.right + subWidth + 8 <= window.innerWidth
+              ? rect.right - 2
+              : Math.max(8, rect.left - subWidth + 2);
+          setOpenPluginGroup({
+            key: groupEntry.key,
+            label: groupEntry.label,
+            x,
+            y: rect.top - 4,
+            items: groupEntry.items,
+          });
+        };
+
         return (
           <>
             <PopupMenuDivider />
-            {pluginActions.map((item) => (
-              <PopupMenuItem
-                key={item.key}
-                icon={<Puzzle className="w-3.5 h-3.5" />}
-                label={item.action.title}
-                onClick={() =>
-                  closeAndRun(() =>
-                    api
-                      .executePluginAction(item.pluginId, item.action.id, {
-                        cwd,
-                        paths: targetPaths,
-                        isBlankArea,
-                      })
-                      .then((res) => {
-                        if (res.timedOut) {
-                          showToast(t.plugins.actionTimedOut, "error");
-                        } else if (res.exitCode !== null && res.exitCode !== 0) {
-                          const detail = res.stderr.trim() || String(res.exitCode);
-                          showToast(
-                            formatMessage(t.plugins.actionFailed, { error: detail }),
-                            "error"
-                          );
-                        }
-                        return refreshBothPanes();
-                      })
-                      .catch((err) => showToast(String(err), "error"))
-                  )
-                }
-              />
-            ))}
+            {pluginEntries.map((entry) =>
+              entry.kind === "action" ? (
+                <PopupMenuItem
+                  key={entry.key}
+                  icon={<Puzzle className="w-3.5 h-3.5" />}
+                  label={entry.item.action.title}
+                  onClick={() => runPluginAction(entry.item)}
+                />
+              ) : (
+                <button
+                  key={entry.key}
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={openPluginGroup?.key === entry.key}
+                  onMouseEnter={(e) => openGroupSubmenu(entry, e.currentTarget)}
+                  onMouseLeave={scheduleSubmenuClose}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openGroupSubmenu(entry, e.currentTarget);
+                  }}
+                  className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors text-[var(--text-primary)] ${
+                    openPluginGroup?.key === entry.key
+                      ? "bg-[var(--bg-hover)]"
+                      : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-4 h-4 flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
+                      <Puzzle className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="truncate">{entry.label}</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                </button>
+              )
+            )}
           </>
         );
       })()}
@@ -380,5 +469,26 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         }}
       />
     </PopupMenuContainer>
+
+    {openPluginGroup && (
+      <PopupMenuContainer
+        x={openPluginGroup.x}
+        y={openPluginGroup.y}
+        widthClass="w-[224px]"
+        ariaLabel={openPluginGroup.label}
+        onMouseEnter={cancelSubmenuClose}
+        onMouseLeave={scheduleSubmenuClose}
+      >
+        {openPluginGroup.items.map((item) => (
+          <PopupMenuItem
+            key={item.key}
+            icon={<Puzzle className="w-3.5 h-3.5" />}
+            label={item.action.title}
+            onClick={() => runPluginAction(item)}
+          />
+        ))}
+      </PopupMenuContainer>
+    )}
+    </>
   );
 };

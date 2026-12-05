@@ -79,6 +79,38 @@ fn spawn_bounded_reader<R: Read + Send + 'static>(
     })
 }
 
+pub fn spawn_detached_command(
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<PluginExecResult, String> {
+    let trimmed_program = program.trim();
+    if trimmed_program.is_empty() {
+        return Err("Command program cannot be empty".to_string());
+    }
+    let mut cmd = Command::new(trimmed_program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        if Path::new(dir).is_dir() {
+            cmd.current_dir(dir);
+        }
+    }
+
+    cmd.spawn()
+        .map_err(|e| format!("Failed to start '{}': {}", trimmed_program, e))?;
+
+    Ok(PluginExecResult {
+        exit_code: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        timed_out: false,
+    })
+}
+
 pub fn run_command_in_job(
     program: &str,
     args: &[String],

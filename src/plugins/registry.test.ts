@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { collectMatchingContextActions, matchesPluginWhen } from "./registry";
+import {
+  collectMatchingContextActions,
+  groupContextMenuActions,
+  matchesPluginWhen,
+} from "./registry";
 import type { PluginsOverview } from "./types";
 import type { FileEntry } from "../types";
 
@@ -137,5 +141,68 @@ describe("plugin registry matching", () => {
         { isBlankArea: false, entries: [makeEntry("demo.zip", false)], cwd: "D:\\Work" }
       )
     ).toEqual([]);
+  });
+
+  it("groups context menu actions by plugin group while keeping ungrouped items flat", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
+      plugins: [
+        {
+          id: "com.example.archiver",
+          name: "Archive Tools",
+          version: "1.0.0",
+          description: "",
+          kind: "declarative",
+          source: "user",
+          status: "active",
+          enabled: true,
+          permissions: ["ui:action", "process:exec"],
+          error: null,
+          contributes: {
+            themes: [],
+            actions: [
+              {
+                id: "extract-auto",
+                title: "Smart Extract",
+                locations: ["contextMenu"],
+                group: "Archive Tools",
+                command: { program: "archiver.exe", args: ["bx", "${paths}"], detached: true },
+              },
+              {
+                id: "compress-zip",
+                title: "Compress to .zip",
+                locations: ["contextMenu"],
+                group: "Archive Tools",
+                command: { program: "archiver.exe", args: ["c", "${stem}.zip", "${paths}"], detached: true },
+              },
+              {
+                id: "flat-item",
+                title: "Flat Tool",
+                locations: ["contextMenu"],
+                command: { program: "tool.exe", args: ["${path}"] },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const actions = collectMatchingContextActions(overview, {
+      isBlankArea: false,
+      entries: [makeEntry("demo.zip", false)],
+      cwd: "D:\\Work",
+    });
+    const grouped = groupContextMenuActions(actions);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0].kind).toBe("group");
+    if (grouped[0].kind === "group") {
+      expect(grouped[0].label).toBe("Archive Tools");
+      expect(grouped[0].items.map((i) => i.action.id)).toEqual([
+        "extract-auto",
+        "compress-zip",
+      ]);
+    }
+    expect(grouped[1].kind).toBe("action");
   });
 });

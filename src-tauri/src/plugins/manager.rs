@@ -1,6 +1,6 @@
 use crate::fs_scan::normalize_dir_path;
 use crate::plugins::bulkhead::PluginBulkhead;
-use crate::plugins::job_object::run_command_in_job;
+use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
     expand_command_args, extract_safe_theme_css, validate_manifest, validate_relative_plugin_path,
     PluginActionContext, PluginCommandSpec, PluginContributes, PluginExecResult, PluginKind,
@@ -396,7 +396,6 @@ impl PluginManager {
             })?
         };
 
-        let _permit = self.bulkhead.acquire_exec(EXEC_QUEUE_WAIT)?;
         let expanded_args = expand_command_args(&command_spec.args, ctx);
         let cwd_resolved = command_spec
             .cwd
@@ -410,6 +409,15 @@ impl PluginManager {
             })
             .or_else(|| Some(ctx.cwd.clone()));
 
+        if command_spec.detached {
+            return spawn_detached_command(
+                &command_spec.program,
+                &expanded_args,
+                cwd_resolved.as_deref(),
+            );
+        }
+
+        let _permit = self.bulkhead.acquire_exec(EXEC_QUEUE_WAIT)?;
         run_command_in_job(
             &command_spec.program,
             &expanded_args,
