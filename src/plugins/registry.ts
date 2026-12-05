@@ -9,6 +9,7 @@ import type {
   ResolvedPluginAction,
   ResolvedPluginColumn,
   ResolvedPluginPreviewer,
+  ResolvedPluginSearchProvider,
 } from "./types";
 
 const PLUGIN_THEME_STYLE_ID = "swiftpane-plugin-theme";
@@ -247,6 +248,36 @@ export function applyPluginThemeCss(css: string | null): void {
   style.id = PLUGIN_THEME_STYLE_ID;
   style.textContent = css;
   document.head.appendChild(style);
+}
+
+export function getActiveSearchProviders(
+  overview: PluginsOverview | null,
+  trippedIds?: ReadonlySet<string>
+): ResolvedPluginSearchProvider[] {
+  if (!overview || overview.safeMode) return [];
+  const providers: ResolvedPluginSearchProvider[] = [];
+  for (const plugin of overview.plugins) {
+    if (
+      !plugin.enabled ||
+      plugin.kind !== "script" ||
+      plugin.status === "disabled" ||
+      plugin.status === "error" ||
+      plugin.status === "tripped" ||
+      trippedIds?.has(plugin.id)
+    ) {
+      continue;
+    }
+    for (const provider of plugin.contributes.searchProviders ?? []) {
+      providers.push({
+        key: `${plugin.id}:${provider.id}`,
+        pluginId: plugin.id,
+        pluginName: plugin.name,
+        plugin,
+        provider,
+      });
+    }
+  }
+  return providers;
 }
 
 export function resolvePluginIconUrl(

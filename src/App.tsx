@@ -29,6 +29,11 @@ import { isVirtualPath, normalizeFolderKey } from "./lib/folderPrefs";
 import { getVisiblePanes } from "./lib/paneLayout";
 import { SPLIT_CENTER_RATIO, computeAxisSplitRatio } from "./lib/splitSnap";
 import { api } from "./lib/tauri";
+import type {
+  PluginConfirmDialogRequest,
+  PluginInputDialogRequest,
+} from "./plugins/types";
+import { pluginWorkerHost } from "./plugins/workerHost";
 import { useAppStore } from "./stores/useAppStore";
 import type { PaneId, SettingsTab, UpdateProgress } from "./types";
 
@@ -79,6 +84,10 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [newItemDialog, setNewItemDialog] = useState<"folder" | "file" | null>(null);
   const [permDeletePaths, setPermDeletePaths] = useState<string[] | null>(null);
+  const [pluginInputDialog, setPluginInputDialog] =
+    useState<PluginInputDialogRequest | null>(null);
+  const [pluginConfirmDialog, setPluginConfirmDialog] =
+    useState<PluginConfirmDialogRequest | null>(null);
   const [focusAddressSignal, setFocusAddressSignal] = useState(0);
   const [focusFilterSignal, setFocusFilterSignal] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
@@ -94,6 +103,7 @@ export function App() {
     const apply = () => {
       const dark = theme === "dark" || (theme === "system" && mq.matches);
       document.documentElement.classList.toggle("dark", dark);
+      pluginWorkerHost.broadcastEvent("themeChange", { theme, isDark: dark });
     };
     apply();
     mq.addEventListener("change", apply);
@@ -104,6 +114,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = locale;
     void api.setTrayLabels(t.tray.show, t.tray.quit).catch(() => {});
+    pluginWorkerHost.broadcastEvent("localeChange", { locale });
   }, [locale, t.tray.show, t.tray.quit]);
 
   // Reveal main window immediately after first commit without waiting on throttled hidden rAF ticks
@@ -120,6 +131,97 @@ export function App() {
     void useAppStore.getState().loadPlugins();
     void api.setMinimizeToTray(minimizeToTray).catch(() => {});
     void api.setGlobalShortcut(globalShortcut).catch(() => {});
+  }, []);
+
+  // Wire plugin workspace/dialog bridges and coalesced workspace/fs events
+  useEffect(() => {
+    pluginWorkerHost.setWorkspaceBridge({
+      getSnapshot: (paneId) => {
+        const state = useAppStore.getState();
+        const targetPane = paneId ?? state.activePane;
+        const tab = state.getActiveTab(targetPane);
+        const runtime = state.paneRuntime[targetPane];
+        return {
+          activePane: state.activePane,
+          currentPath: tab.path,
+          selection: [...runtime.selectedPaths],
+          viewMode: tab.viewMode ?? state.defaultViewMode,
+        };
+      },
+      navigate: async (path, paneId) => {
+        const state = useAppStore.getState();
+        await state.navigatePane(paneId ?? state.activePane, path, true);
+      },
+      openTab: async (path, paneId, activate = true) => {
+        const state = useAppStore.getState();
+        await state.openNewTab(paneId ?? state.activePane, path, activate);
+      },
+      refresh: async (paneId) => {
+        const state = useAppStore.getState();
+        await state.refreshPane(paneId ?? state.activePane);
+      },
+    });
+
+    pluginWorkerHost.setDialogBridge({
+      showInput: (opts) =>
+        new Promise<string | null>((resolve) => {
+          setPluginInputDialog({
+            title: opts.title,
+            placeholder: opts.placeholder,
+            initialValue: opts.initialValue,
+            resolve,
+          });
+        }),
+      showConfirm: (opts) =>
+        new Promise<boolean>((resolve) => {
+          setPluginConfirmDialog({
+            title: opts.title,
+            message: opts.message,
+            danger: opts.danger,
+            resolve,
+          });
+        }),
+    });
+
+    const initial = useAppStore.getState();
+    const initTab = initial.getActiveTab(initial.activePane);
+    let prevPath = `${initial.activePane}\0${initTab.path}`;
+    let prevSelection = `${initial.activePane}\0${initial.paneRuntime[initial.activePane].selectedPaths.join("\0")}`;
+    let prevFsRevision = initial.fsRevision;
+
+    const unsubStore = useAppStore.subscribe((state) => {
+      const pid = state.activePane;
+      const tab = state.getActiveTab(pid);
+      const runtime = state.paneRuntime[pid];
+
+      const pathKey = `${pid}\0${tab.path}`;
+      if (pathKey !== prevPath) {
+        prevPath = pathKey;
+        pluginWorkerHost.broadcastEvent("navigate", { paneId: pid, path: tab.path });
+      }
+
+      const selKey = `${pid}\0${runtime.selectedPaths.join("\0")}`;
+      if (selKey !== prevSelection) {
+        prevSelection = selKey;
+        pluginWorkerHost.broadcastEvent("selectionChange", {
+          paneId: pid,
+          paths: [...runtime.selectedPaths],
+        });
+      }
+
+      if (state.fsRevision !== prevFsRevision) {
+        prevFsRevision = state.fsRevision;
+        pluginWorkerHost.broadcastEvent("fsChange", {
+          path: state.lastFsChangedPath,
+        });
+      }
+    });
+
+    return () => {
+      unsubStore();
+      pluginWorkerHost.setWorkspaceBridge(null);
+      pluginWorkerHost.setDialogBridge(null);
+    };
   }, []);
 
   // Delayed silent update check on startup
@@ -223,7 +325,12 @@ export function App() {
   );
 
   useKeyboardShortcuts({
-    modalOpen: settingsTab !== null || newItemDialog !== null || permDeletePaths !== null,
+    modalOpen:
+      settingsTab !== null ||
+      newItemDialog !== null ||
+      permDeletePaths !== null ||
+      pluginInputDialog !== null ||
+      pluginConfirmDialog !== null,
     onFocusAddress,
     onFocusFilter,
     onRefreshPane,
@@ -547,6 +654,44 @@ export function App() {
           void deleteSelectedPaths(targets, true);
         }}
         onClose={() => setPermDeletePaths(null)}
+      />
+
+      <InputDialog
+        open={pluginInputDialog !== null}
+        title={pluginInputDialog?.title ?? ""}
+        placeholder={pluginInputDialog?.placeholder ?? ""}
+        initialValue={pluginInputDialog?.initialValue ?? ""}
+        confirmLabel={t.dialogs.confirm}
+        cancelLabel={t.dialogs.cancel}
+        onConfirm={(val) => {
+          const req = pluginInputDialog;
+          setPluginInputDialog(null);
+          req?.resolve(val);
+        }}
+        onClose={() => {
+          const req = pluginInputDialog;
+          setPluginInputDialog(null);
+          req?.resolve(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pluginConfirmDialog !== null}
+        title={pluginConfirmDialog?.title ?? ""}
+        message={pluginConfirmDialog?.message ?? ""}
+        danger={pluginConfirmDialog?.danger ?? false}
+        confirmLabel={t.dialogs.confirm}
+        cancelLabel={t.dialogs.cancel}
+        onConfirm={() => {
+          const req = pluginConfirmDialog;
+          setPluginConfirmDialog(null);
+          req?.resolve(true);
+        }}
+        onClose={() => {
+          const req = pluginConfirmDialog;
+          setPluginConfirmDialog(null);
+          req?.resolve(false);
+        }}
       />
 
       <DragBadge />

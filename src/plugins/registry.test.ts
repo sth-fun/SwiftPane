@@ -3,6 +3,7 @@ import {
   collectMatchingContextActions,
   collectMatchingToolbarActions,
   getActivePluginColumns,
+  getActiveSearchProviders,
   getMatchingPluginPreviewer,
   groupContextMenuActions,
   matchesPluginWhen,
@@ -340,5 +341,43 @@ describe("plugin registry matching", () => {
     expect(
       resolvePluginIconUrl(null, { name: "main.rs", isDir: false, extension: "rs" })
     ).toBeNull();
+  });
+
+  it("collects search providers from active non-tripped script plugins", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\Plugins",
+      plugins: [
+        {
+          id: "com.example.search",
+          name: "Quick Finder",
+          version: "1.0.0",
+          description: "",
+          maintainer: "",
+          kind: "script",
+          source: "user",
+          status: "idle",
+          enabled: true,
+          permissions: ["ui:search"],
+          settings: {},
+          error: null,
+          contributes: {
+            actions: [],
+            themes: [],
+            settings: [],
+            searchProviders: [
+              { id: "deep", label: "Deep Search", placeholder: "Find..." },
+            ],
+          },
+        },
+      ],
+    };
+
+    expect(getActiveSearchProviders(overview)).toHaveLength(1);
+    expect(getActiveSearchProviders(overview)[0].key).toBe("com.example.search:deep");
+    expect(
+      getActiveSearchProviders(overview, new Set(["com.example.search"]))
+    ).toEqual([]);
+    expect(getActiveSearchProviders({ ...overview, safeMode: true })).toEqual([]);
   });
 });

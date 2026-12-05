@@ -1,4 +1,4 @@
-import type { FileEntry, ProviderCapabilities } from "../types";
+import type { FileEntry, PaneId, ProviderCapabilities, ViewMode } from "../types";
 
 export type PluginKind = "declarative" | "script" | "native-vfs";
 export type PluginSource = "builtin" | "user";
@@ -113,6 +113,12 @@ export interface CommunityLocaleInfo {
   pluginName: string;
 }
 
+export interface PluginSearchProviderContribution {
+  id: string;
+  label: string;
+  placeholder?: string;
+}
+
 export interface PluginContributes {
   actions: PluginActionContribution[];
   themes: PluginThemeContribution[];
@@ -122,6 +128,7 @@ export interface PluginContributes {
   vfs?: PluginVfsContribution[];
   iconPacks?: PluginIconPackContribution[];
   locales?: PluginLocaleContribution[];
+  searchProviders?: PluginSearchProviderContribution[];
 }
 
 export interface PluginRecord {
@@ -247,4 +254,56 @@ export interface ActionMatchInput {
   isBlankArea: boolean;
   entries: FileEntry[];
   cwd: string;
+}
+
+export interface PluginReadBytesResult {
+  bytes: number[];
+  size: number;
+  offset: number;
+  eof: boolean;
+}
+
+export interface PluginSearchResultItem {
+  name: string;
+  path: string;
+  isDir?: boolean;
+  subtitle?: string;
+}
+
+export interface ResolvedPluginSearchProvider {
+  key: string;
+  pluginId: string;
+  pluginName: string;
+  plugin: PluginRecord;
+  provider: PluginSearchProviderContribution;
+}
+
+export type PluginLogLevel = "debug" | "info" | "warn" | "error";
+
+export interface PluginLogEntry {
+  id: number;
+  timestamp: number;
+  level: PluginLogLevel;
+  message: string;
+}
+
+export interface PluginWorkspaceSnapshot {
+  activePane: PaneId;
+  currentPath: string;
+  selection: string[];
+  viewMode: ViewMode;
+}
+
+export interface PluginInputDialogRequest {
+  title: string;
+  placeholder?: string;
+  initialValue?: string;
+  resolve: (value: string | null) => void;
+}
+
+export interface PluginConfirmDialogRequest {
+  title: string;
+  message: string;
+  danger?: boolean;
+  resolve: (confirmed: boolean) => void;
 }

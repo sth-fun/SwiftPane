@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { PluginWorkerHost, type WorkerLike } from "./workerHost";
+import {
+  PluginWorkerHost,
+  buildWorkerBootstrapScript,
+  type WorkerLike,
+} from "./workerHost";
 import type { PluginRecord, PluginsOverview } from "./types";
 import type { FileEntry } from "../types";
 
@@ -169,5 +173,153 @@ describe("PluginWorkerHost", () => {
     };
     host.syncWithOverview(disabledOverview);
     expect(host.getStats(plugin.id).status).toBe("idle");
+  });
+
+  it("exposes L1 workspace/storage/fs/dialog RPCs, broadcasts events only to active workers, caps search results, and records logs", async () => {
+    const fetchScript = vi.fn(async () => "/* l1 */");
+    const fsReadBytes = vi.fn(async () => ({
+      bytes: [1, 2, 3],
+      size: 3,
+      offset: 0,
+      eof: true,
+    }));
+    const fsTrash = vi.fn(async () => {});
+    const storageMap = new Map<string, unknown>();
+    const navigate = vi.fn(async () => {});
+    let nowMs = 5_000;
+    const sentToWorker: unknown[] = [];
+
+    const host = new PluginWorkerHost({
+      fetchScript,
+      fsReadBytes,
+      fsTrash,
+      storageGet: async (_id, key) => storageMap.get(key) ?? null,
+      storageSet: async (_id, key, val) => {
+        storageMap.set(key, val);
+      },
+      storageDelete: async (_id, key) => {
+        storageMap.delete(key);
+      },
+      eventCoalesceMs: 0,
+      now: () => nowMs,
+      createWorker: () => {
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(msg: unknown) {
+            sentToWorker.push(msg);
+            const payload = msg as Record<string, unknown>;
+            if (payload.type === "invoke-search") {
+              queueMicrotask(() => {
+                w.onmessage?.({
+                  data: { type: "plugin-log", level: "info", message: "searching index" },
+                });
+                w.onmessage?.({
+                  data: {
+                    type: "rpc-req",
+                    id: 1,
+                    method: "storage.set",
+                    params: { key: "lastQuery", value: payload.query },
+                  },
+                });
+                w.onmessage?.({
+                  data: {
+                    type: "rpc-req",
+                    id: 2,
+                    method: "workspace.navigate",
+                    params: { path: "D:\\Target" },
+                  },
+                });
+                w.onmessage?.({
+                  data: {
+                    type: "rpc-req",
+                    id: 3,
+                    method: "ui.showConfirm",
+                    params: { title: "Proceed?", message: "Run search" },
+                  },
+                });
+              });
+              setTimeout(() => {
+                const items = Array.from({ length: 230 }, (_, idx) => ({
+                  name: `match-${idx}.txt`,
+                  path: `D:\\Target\\match-${idx}.txt`,
+                }));
+                w.onmessage?.({
+                  data: { type: "call-res", id: payload.id, result: items },
+                });
+              }, 15);
+            }
+          },
+        };
+        return w;
+      },
+    });
+
+    host.setWorkspaceBridge({
+      getSnapshot: () => ({
+        activePane: "left",
+        currentPath: "D:\\Work",
+        selection: ["D:\\Work\\a.txt"],
+        viewMode: "details",
+      }),
+      navigate,
+      openTab: async () => {},
+      refresh: async () => {},
+    });
+
+    const showConfirm = vi.fn(async () => true);
+    host.setDialogBridge({
+      showInput: async () => "ok",
+      showConfirm,
+    });
+
+    const plugin = {
+      ...makeScriptPlugin("com.example.l1"),
+      contributes: {
+        ...makeScriptPlugin("com.example.l1").contributes,
+        searchProviders: [{ id: "idx", label: "Index" }],
+      },
+    };
+
+    // Idle workers are NOT woken by broadcastEvent
+    host.broadcastEvent("navigate", { path: "D:\\Other" });
+    expect(fetchScript).not.toHaveBeenCalled();
+
+    const results = await host.invokeSearch(plugin, "idx", "needle", "D:\\Work");
+    expect(results).toHaveLength(200);
+    expect(storageMap.get("lastQuery")).toBe("needle");
+    expect(navigate).toHaveBeenCalledWith("D:\\Target", undefined);
+    expect(showConfirm).toHaveBeenCalledTimes(1);
+
+    // Rate-limit blocks immediate follow-up dialog until 1500ms elapses
+    const rpcMessages = sentToWorker.filter(
+      (m) => (m as Record<string, unknown>).type === "rpc-res"
+    );
+    expect(rpcMessages.some((m) => (m as Record<string, unknown>).id === 3)).toBe(true);
+
+    nowMs += 100;
+    host.broadcastEvent("themeChange", { theme: "dark", isDark: true });
+    expect(
+      sentToWorker.some(
+        (m) =>
+          (m as Record<string, unknown>).type === "event" &&
+          (m as Record<string, unknown>).eventName === "themeChange"
+      )
+    ).toBe(true);
+
+    const logs = host.getLogs(plugin.id);
+    expect(logs.some((l) => l.message === "Worker started")).toBe(true);
+    expect(logs.some((l) => l.message === "searching index")).toBe(true);
+    host.clearLogs(plugin.id);
+    expect(host.getLogs(plugin.id)).toEqual([]);
+
+    const script = buildWorkerBootstrapScript("", {});
+    expect(script).toContain("workspace:");
+    expect(script).toContain("storage:");
+    expect(script).toContain("events:");
+    expect(script).toContain("readBytes:");
+    expect(script).toContain("showInput:");
+    expect(script).toContain("searchProviders");
   });
 });

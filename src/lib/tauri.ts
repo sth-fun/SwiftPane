@@ -3,6 +3,7 @@ import type {
   PluginActionContext,
   PluginExecResult,
   PluginFileStat,
+  PluginReadBytesResult,
   PluginReadTextResult,
   PluginSettingValue,
   PluginsOverview,
@@ -89,6 +90,20 @@ export const api = {
     invoke<ResolvedIconPackData>("get_plugin_icon_pack", { pluginId, packId }),
   getPluginLocaleJson: (pluginId: string, code: string) =>
     invoke<Record<string, unknown>>("get_plugin_locale_json", { pluginId, code }),
+  pluginFsReadBytes: (pluginId: string, path: string, offset?: number, length?: number) =>
+    invoke<PluginReadBytesResult>("plugin_fs_read_bytes", { pluginId, path, offset, length }),
+  pluginFsCopy: (pluginId: string, sources: string[], destDir: string) =>
+    invoke<void>("plugin_fs_copy", { pluginId, sources, destDir }),
+  pluginFsMove: (pluginId: string, sources: string[], destDir: string) =>
+    invoke<void>("plugin_fs_move", { pluginId, sources, destDir }),
+  pluginFsTrash: (pluginId: string, paths: string[]) =>
+    invoke<void>("plugin_fs_trash", { pluginId, paths }),
+  pluginStorageGet: (pluginId: string, key: string) =>
+    invoke<unknown>("plugin_storage_get", { pluginId, key }),
+  pluginStorageSet: (pluginId: string, key: string, value: unknown) =>
+    invoke<void>("plugin_storage_set", { pluginId, key, value }),
+  pluginStorageDelete: (pluginId: string, key: string) =>
+    invoke<void>("plugin_storage_delete", { pluginId, key }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

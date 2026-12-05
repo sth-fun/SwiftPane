@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -7,6 +16,7 @@ import {
   ArrowUpDown,
   Check,
   ChevronRight,
+  File as FileIcon,
   FolderPlus,
   Grid3x3,
   LayoutGrid,
@@ -27,6 +37,9 @@ import {
 import { api } from "../../lib/tauri";
 import { formatBytes, getBreadcrumbSegments, getParentPath } from "../../lib/format";
 import { sortAndFilterEntries } from "../../lib/fileActions";
+import { getActiveSearchProviders } from "../../plugins/registry";
+import type { PluginSearchResultItem } from "../../plugins/types";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import {
   VIRTUAL_HOME,
@@ -124,6 +137,7 @@ export const Pane: React.FC<PaneProps> = ({
   const knownFolders = useAppStore((s) => s.knownFolders);
   const rememberFolderSort = useAppStore((s) => s.rememberFolderSort);
   const folderPrefs = useAppStore((s) => s.folderPrefs);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const tabs = useAppStore((s) => s.tabs[paneId]);
   const activeTabId = useAppStore((s) => s.activeTabId[paneId]);
   const runtime = useAppStore((s) => s.paneRuntime[paneId]);
@@ -170,6 +184,128 @@ export const Pane: React.FC<PaneProps> = ({
   const lastFocusFilterSignalRef = useRef(focusFilterSignal);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+
+  const workerStatsMap = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
+  const trippedPluginIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, st] of Object.entries(workerStatsMap)) {
+      if (st.status === "tripped") ids.add(id);
+    }
+    return ids;
+  }, [workerStatsMap]);
+  const searchProviders = useMemo(
+    () => getActiveSearchProviders(pluginsOverview, trippedPluginIds),
+    [pluginsOverview, trippedPluginIds]
+  );
+
+  const [selectedSearchKey, setSelectedSearchKey] = useState<string>("local");
+  const [pluginQuery, setPluginQuery] = useState("");
+  const [pluginSearchResults, setPluginSearchResults] = useState<
+    PluginSearchResultItem[]
+  >([]);
+  const [pluginSearching, setPluginSearching] = useState(false);
+  const [pluginSearchError, setPluginSearchError] = useState<string | null>(null);
+  const [pluginSearchOpen, setPluginSearchOpen] = useState(false);
+
+  const activeSearchProvider = useMemo(
+    () => searchProviders.find((p) => p.key === selectedSearchKey) ?? null,
+    [searchProviders, selectedSearchKey]
+  );
+
+  useEffect(() => {
+    if (selectedSearchKey !== "local" && !activeSearchProvider) {
+      setSelectedSearchKey("local");
+      setPluginQuery("");
+      setPluginSearchResults([]);
+      setPluginSearchError(null);
+      setPluginSearchOpen(false);
+    }
+  }, [selectedSearchKey, activeSearchProvider]);
+
+  useEffect(() => {
+    if (!activeSearchProvider) {
+      setPluginSearching(false);
+      return;
+    }
+    const q = pluginQuery.trim();
+    if (!q) {
+      setPluginSearchResults([]);
+      setPluginSearching(false);
+      setPluginSearchError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setPluginSearching(true);
+    setPluginSearchError(null);
+    setPluginSearchOpen(true);
+
+    const timer = window.setTimeout(() => {
+      void pluginWorkerHost
+        .invokeSearch(
+          activeSearchProvider.plugin,
+          activeSearchProvider.provider.id,
+          q,
+          currentTab.path,
+          controller.signal
+        )
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setPluginSearchResults(items);
+            setPluginSearching(false);
+          }
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setPluginSearchResults([]);
+            setPluginSearchError(err instanceof Error ? err.message : String(err));
+            setPluginSearching(false);
+          }
+        });
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeSearchProvider, pluginQuery, currentTab.path]);
+
+  useEffect(() => {
+    if (!pluginSearchOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setPluginSearchOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [pluginSearchOpen]);
+
+  const handleOpenSearchResult = useCallback(
+    async (item: PluginSearchResultItem) => {
+      setPluginSearchOpen(false);
+      setActivePane(paneId);
+      if (item.isDir) {
+        await navigatePane(paneId, item.path, true);
+        return;
+      }
+      const parent = getParentPath(item.path);
+      if (parent && parent !== currentTab.path) {
+        await navigatePane(paneId, parent, true);
+      }
+      useAppStore
+        .getState()
+        .setSelection(paneId, [item.path], item.path, item.path);
+    },
+    [currentTab.path, navigatePane, paneId, setActivePane]
+  );
 
   useEffect(() => {
     return () => {
@@ -503,32 +639,137 @@ export const Pane: React.FC<PaneProps> = ({
               </button>
             )}
 
-            <div className="relative w-[150px] shrink-0">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={filterInputRef}
-                type="text"
-                value={currentTab.filter}
-                onChange={(e) => setTabFilter(paneId, e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && currentTab.filter) {
-                    e.stopPropagation();
-                    setTabFilter(paneId, "");
-                  }
-                }}
-                placeholder={t.toolbar.filterPlaceholder}
-                className="w-full h-[28px] pl-7 pr-6 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
-              {currentTab.filter && (
-                <button
-                  type="button"
-                  title={t.toolbar.clearFilter}
-                  onClick={() => setTabFilter(paneId, "")}
-                  className="w-4 h-4 rounded flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            <div
+              ref={searchContainerRef}
+              className={`relative shrink-0 flex items-center gap-1 ${
+                searchProviders.length > 0 ? "w-[235px]" : "w-[150px]"
+              }`}
+            >
+              {searchProviders.length > 0 && (
+                <select
+                  aria-label={t.toolbar.localFilter}
+                  value={activeSearchProvider ? activeSearchProvider.key : "local"}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    setSelectedSearchKey(nextKey);
+                    setPluginSearchResults([]);
+                    setPluginSearchError(null);
+                    if (nextKey === "local") {
+                      setPluginQuery("");
+                      setPluginSearchOpen(false);
+                    }
+                  }}
+                  className="h-[28px] max-w-[92px] px-1.5 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)] shrink-0 truncate"
                 >
-                  <X className="w-3 h-3" />
-                </button>
+                  <option value="local">{t.toolbar.localFilter}</option>
+                  {searchProviders.map((sp) => (
+                    <option key={sp.key} value={sp.key}>
+                      {sp.provider.label}
+                    </option>
+                  ))}
+                </select>
               )}
+
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={filterInputRef}
+                  type="text"
+                  value={activeSearchProvider ? pluginQuery : currentTab.filter}
+                  onFocus={() => {
+                    if (activeSearchProvider && pluginQuery.trim()) {
+                      setPluginSearchOpen(true);
+                    }
+                  }}
+                  onChange={(e) => {
+                    if (activeSearchProvider) {
+                      setPluginQuery(e.target.value);
+                    } else {
+                      setTabFilter(paneId, e.target.value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      if (activeSearchProvider && (pluginQuery || pluginSearchOpen)) {
+                        e.stopPropagation();
+                        setPluginQuery("");
+                        setPluginSearchResults([]);
+                        setPluginSearchOpen(false);
+                      } else if (currentTab.filter) {
+                        e.stopPropagation();
+                        setTabFilter(paneId, "");
+                      }
+                    }
+                  }}
+                  placeholder={
+                    activeSearchProvider?.provider.placeholder ||
+                    t.toolbar.filterPlaceholder
+                  }
+                  className="w-full h-[28px] pl-7 pr-6 rounded-md bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                {(activeSearchProvider ? pluginQuery : currentTab.filter) && (
+                  <button
+                    type="button"
+                    title={t.toolbar.clearFilter}
+                    onClick={() => {
+                      if (activeSearchProvider) {
+                        setPluginQuery("");
+                        setPluginSearchResults([]);
+                        setPluginSearchError(null);
+                        setPluginSearchOpen(false);
+                      } else {
+                        setTabFilter(paneId, "");
+                      }
+                    }}
+                    className="w-4 h-4 rounded flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {activeSearchProvider &&
+                pluginSearchOpen &&
+                pluginQuery.trim().length > 0 && (
+                  <div className="absolute right-0 top-[32px] w-[320px] max-h-[280px] overflow-y-auto z-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-menu)] shadow-[var(--shadow-menu)] p-1 space-y-0.5">
+                    {pluginSearching ? (
+                      <div className="px-2.5 py-2 text-[12px] text-[var(--text-muted)]">
+                        {t.toolbar.pluginSearching}
+                      </div>
+                    ) : pluginSearchError ? (
+                      <div className="px-2.5 py-2 text-[12px] text-[var(--danger)] break-words">
+                        {pluginSearchError}
+                      </div>
+                    ) : pluginSearchResults.length === 0 ? (
+                      <div className="px-2.5 py-2 text-[12px] text-[var(--text-muted)]">
+                        {t.toolbar.pluginSearchNoResults}
+                      </div>
+                    ) : (
+                      pluginSearchResults.map((item) => (
+                        <button
+                          key={item.path}
+                          type="button"
+                          onClick={() => void handleOpenSearchResult(item)}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-left flex items-center gap-2 transition-colors"
+                        >
+                          {item.isDir ? (
+                            <FolderFluentIcon className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <FileIcon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12px] text-[var(--text-primary)] truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-muted)] truncate font-mono">
+                              {item.subtitle || item.path}
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
             </div>
           </>
         )}

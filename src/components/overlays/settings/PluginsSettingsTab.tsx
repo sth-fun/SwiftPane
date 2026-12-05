@@ -12,6 +12,7 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
+  ScrollText,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -84,6 +85,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [expandedConfigId, setExpandedConfigId] = useState<string | null>(null);
+  const [expandedLogsId, setExpandedLogsId] = useState<string | null>(null);
   const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   const [removeDataOnUninstall, setRemoveDataOnUninstall] = useState(false);
   const [uninstallBusy, setUninstallBusy] = useState(false);
@@ -349,6 +351,11 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
             const vfsEntries = plugin.contributes.vfs ?? [];
             const iconPacks = plugin.contributes.iconPacks ?? [];
             const locales = plugin.contributes.locales ?? [];
+            const searchProviders = plugin.contributes.searchProviders ?? [];
+            const pluginLogs =
+              plugin.kind === "script" ? pluginWorkerHost.getLogs(plugin.id) : [];
+            const isLogsOpen =
+              plugin.kind === "script" && expandedLogsId === plugin.id;
             const workerStats =
               plugin.kind === "script" ? workerStatsMap[plugin.id] : undefined;
             const effectiveStatus: PluginRuntimeStatus =
@@ -425,6 +432,28 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>{t.plugins.restartWorker}</span>
+                      </button>
+                    )}
+
+                    {plugin.kind === "script" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedLogsId((prev) =>
+                            prev === plugin.id ? null : plugin.id
+                          )
+                        }
+                        className={`h-7 px-2.5 rounded-md border text-[11.5px] flex items-center gap-1.5 transition-colors ${
+                          isLogsOpen
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <ScrollText className="w-3 h-3" />
+                        <span>
+                          {isLogsOpen ? t.plugins.hideLogs : t.plugins.viewLogs}
+                          {pluginLogs.length > 0 ? ` (${pluginLogs.length})` : ""}
+                        </span>
                       </button>
                     )}
 
@@ -506,6 +535,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                   columns.length > 0 ||
                   vfsEntries.length > 0 ||
                   locales.length > 0 ||
+                  searchProviders.length > 0 ||
                   (workerStats &&
                     (workerStats.lastDurationMs !== null ||
                       workerStats.errorCount > 0))) && (
@@ -535,6 +565,13 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono">
                         {formatMessage(t.plugins.localesLabel, {
                           locales: locales.map((l) => l.code).join(", "),
+                        })}
+                      </span>
+                    )}
+                    {searchProviders.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                        {formatMessage(t.plugins.searchProvidersCount, {
+                          count: String(searchProviders.length),
                         })}
                       </span>
                     )}
@@ -783,6 +820,61 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         {t.plugins.uninstall}
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {isLogsOpen && (
+                  <div className="mt-2 pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                        {t.plugins.viewLogs} ({pluginLogs.length})
+                      </span>
+                      {pluginLogs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => pluginWorkerHost.clearLogs(plugin.id)}
+                          className="h-6 px-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[11px] text-[var(--text-secondary)]"
+                        >
+                          {t.plugins.clearLogs}
+                        </button>
+                      )}
+                    </div>
+                    {pluginLogs.length === 0 ? (
+                      <div className="text-[11.5px] text-[var(--text-muted)] py-2">
+                        {t.plugins.noLogs}
+                      </div>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 space-y-1 font-mono text-[11px]">
+                        {pluginLogs.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex items-start gap-2 leading-snug"
+                          >
+                            <span className="text-[var(--text-muted)] shrink-0 tabular-nums">
+                              {new Date(entry.timestamp).toLocaleTimeString([], {
+                                hour12: false,
+                              })}
+                            </span>
+                            <span
+                              className={`uppercase shrink-0 font-semibold ${
+                                entry.level === "error"
+                                  ? "text-[var(--danger)]"
+                                  : entry.level === "warn"
+                                  ? "text-amber-500"
+                                  : entry.level === "debug"
+                                  ? "text-[var(--text-muted)]"
+                                  : "text-[var(--accent)]"
+                              }`}
+                            >
+                              {entry.level}
+                            </span>
+                            <span className="text-[var(--text-primary)] break-all">
+                              {entry.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 

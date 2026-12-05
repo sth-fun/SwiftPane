@@ -66,6 +66,9 @@ export const en = {
     newFile: "New File",
     filterPlaceholder: "Filter files... (Ctrl+F)",
     clearFilter: "Clear filter",
+    localFilter: "Filter",
+    pluginSearching: "Searching...",
+    pluginSearchNoResults: "No matching results",
     newTab: "New Tab (Ctrl+T)",
     closeTab: "Close Tab (Ctrl+W)",
   },
@@ -536,6 +539,11 @@ export const en = {
     applyIconPack: "Apply Icons: {label}",
     clearIconPack: "Clear Icons: {label}",
     localesLabel: "Locales: {locales}",
+    searchProvidersCount: "{count} Search(es)",
+    viewLogs: "Logs",
+    hideLogs: "Hide Logs",
+    clearLogs: "Clear",
+    noLogs: "No runtime logs recorded yet.",
   },
 } as const;
 

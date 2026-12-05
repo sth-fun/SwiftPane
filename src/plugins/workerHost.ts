@@ -1,24 +1,62 @@
 import { api } from "../lib/tauri";
-import type { FileEntry } from "../types";
+import type { FileEntry, PaneId } from "../types";
 import type {
   PluginActionContext,
   PluginActionResult,
   PluginExecResult,
   PluginFileStat,
+  PluginLogEntry,
+  PluginLogLevel,
   PluginPreviewOutput,
+  PluginReadBytesResult,
   PluginReadTextResult,
   PluginRecord,
+  PluginSearchResultItem,
   PluginSettingValue,
   PluginWorkerStats,
+  PluginWorkspaceSnapshot,
   PluginsOverview,
 } from "./types";
 
 const ACTION_TIMEOUT_MS = 10_000;
 const PREVIEW_TIMEOUT_MS = 5_000;
 const COLUMN_TIMEOUT_MS = 5_000;
+const SEARCH_TIMEOUT_MS = 5_000;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
 const CIRCUIT_BREAKER_WINDOW_MS = 60_000;
 const TOAST_THROTTLE_MS = 800;
+const DIALOG_COOLDOWN_MS = 1_500;
+const EVENT_COALESCE_MS = 80;
+const MAX_LOGS_PER_PLUGIN = 100;
+const MAX_SEARCH_RESULTS = 200;
+const EMPTY_LOGS: readonly PluginLogEntry[] = [];
+
+export type PluginEventName =
+  | "navigate"
+  | "selectionChange"
+  | "fsChange"
+  | "themeChange"
+  | "localeChange";
+
+export interface PluginWorkspaceBridge {
+  getSnapshot: (paneId?: PaneId) => PluginWorkspaceSnapshot;
+  navigate: (path: string, paneId?: PaneId) => Promise<void>;
+  openTab: (path: string, paneId?: PaneId, activate?: boolean) => Promise<void>;
+  refresh: (paneId?: PaneId) => Promise<void>;
+}
+
+export interface PluginDialogBridge {
+  showInput: (options: {
+    title: string;
+    placeholder?: string;
+    initialValue?: string;
+  }) => Promise<string | null>;
+  showConfirm: (options: {
+    title: string;
+    message: string;
+    danger?: boolean;
+  }) => Promise<boolean>;
+}
 
 export interface WorkerLike {
   postMessage: (message: unknown) => void;
@@ -36,6 +74,18 @@ export interface PluginWorkerHostDeps {
     path: string,
     maxBytes?: number
   ) => Promise<PluginReadTextResult>;
+  fsReadBytes?: (
+    pluginId: string,
+    path: string,
+    offset?: number,
+    length?: number
+  ) => Promise<PluginReadBytesResult>;
+  fsCopy?: (pluginId: string, sources: string[], destDir: string) => Promise<void>;
+  fsMove?: (pluginId: string, sources: string[], destDir: string) => Promise<void>;
+  fsTrash?: (pluginId: string, paths: string[]) => Promise<void>;
+  storageGet?: (pluginId: string, key: string) => Promise<unknown>;
+  storageSet?: (pluginId: string, key: string, value: unknown) => Promise<void>;
+  storageDelete?: (pluginId: string, key: string) => Promise<void>;
   execCommand?: (
     pluginId: string,
     program: string,
@@ -46,6 +96,8 @@ export interface PluginWorkerHostDeps {
   actionTimeoutMs?: number;
   previewTimeoutMs?: number;
   columnTimeoutMs?: number;
+  searchTimeoutMs?: number;
+  eventCoalesceMs?: number;
   now?: () => number;
 }
 
@@ -67,6 +119,7 @@ interface PluginStateTracker {
   stats: PluginWorkerStats;
   failureTimestamps: number[];
   lastToastAt: number;
+  lastDialogAt: number;
   settingsSig: string;
 }
 
@@ -78,7 +131,19 @@ export function buildWorkerBootstrapScript(
   return `"use strict";
 const __pendingHost = new Map();
 let __hostSeq = 1;
-const __handlers = { actions: Object.create(null), previewers: Object.create(null), columns: Object.create(null) };
+const __handlers = {
+  actions: Object.create(null),
+  previewers: Object.create(null),
+  columns: Object.create(null),
+  searchProviders: Object.create(null),
+};
+const __eventListeners = {
+  navigate: new Set(),
+  selectionChange: new Set(),
+  fsChange: new Set(),
+  themeChange: new Set(),
+  localeChange: new Set(),
+};
 let __settings = ${serializedSettings};
 
 function __rpcToHost(method, params) {
@@ -89,17 +154,55 @@ function __rpcToHost(method, params) {
   });
 }
 
+function __addEventListener(eventName, cb) {
+  if (typeof cb !== "function") {
+    throw new TypeError("Event listener must be a function");
+  }
+  const set = __eventListeners[eventName];
+  if (!set) {
+    throw new Error("Unsupported event: " + eventName);
+  }
+  set.add(cb);
+  return Object.freeze({
+    dispose: () => {
+      set.delete(cb);
+    },
+  });
+}
+
 self.swiftpane = Object.freeze({
   register(def) {
     if (!def || typeof def !== "object") return;
     if (def.actions && typeof def.actions === "object") Object.assign(__handlers.actions, def.actions);
     if (def.previewers && typeof def.previewers === "object") Object.assign(__handlers.previewers, def.previewers);
     if (def.columns && typeof def.columns === "object") Object.assign(__handlers.columns, def.columns);
+    if (def.searchProviders && typeof def.searchProviders === "object") {
+      Object.assign(__handlers.searchProviders, def.searchProviders);
+    }
   },
   api: Object.freeze({
     fs: Object.freeze({
       stat: (path) => __rpcToHost("fs.stat", { path }),
       readText: (path, opts) => __rpcToHost("fs.readText", { path, maxBytes: opts && opts.maxBytes }),
+      readBytes: (path, optsOrOffset, maybeLength) => {
+        const isObj = optsOrOffset !== null && typeof optsOrOffset === "object";
+        const offset = isObj ? optsOrOffset.offset : optsOrOffset;
+        const length = isObj ? optsOrOffset.length : maybeLength;
+        return __rpcToHost("fs.readBytes", { path, offset, length }).then(
+          (res) => new Uint8Array(res && Array.isArray(res.bytes) ? res.bytes : [])
+        );
+      },
+      copy: (sources, destDir) => __rpcToHost("fs.copy", {
+        sources: Array.isArray(sources) ? sources : [],
+        destDir,
+      }),
+      move: (sources, destDir) => __rpcToHost("fs.move", {
+        sources: Array.isArray(sources) ? sources : [],
+        destDir,
+      }),
+      trash: (paths) => __rpcToHost("fs.trash", {
+        paths: Array.isArray(paths) ? paths : [],
+      }),
     }),
     process: Object.freeze({
       exec: (program, args, opts) => __rpcToHost("process.exec", {
@@ -111,7 +214,38 @@ self.swiftpane = Object.freeze({
     }),
     ui: Object.freeze({
       showToast: (message, kind) => __rpcToHost("ui.showToast", { message, kind }),
+      showInput: (opts) => __rpcToHost("ui.showInput", opts && typeof opts === "object" ? opts : { title: String(opts ?? "") }),
+      showConfirm: (opts) => __rpcToHost("ui.showConfirm", opts && typeof opts === "object" ? opts : { message: String(opts ?? "") }),
     }),
+    workspace: Object.freeze({
+      getActivePane: () => __rpcToHost("workspace.getActivePane", {}),
+      getCurrentPath: (paneId) => __rpcToHost("workspace.getCurrentPath", { paneId }),
+      getSelection: (paneId) => __rpcToHost("workspace.getSelection", { paneId }),
+      getViewMode: (paneId) => __rpcToHost("workspace.getViewMode", { paneId }),
+      navigate: (path, paneId) => __rpcToHost("workspace.navigate", { path, paneId }),
+      openTab: (path, paneId, activate) => __rpcToHost("workspace.openTab", { path, paneId, activate }),
+      refresh: (paneId) => __rpcToHost("workspace.refresh", { paneId }),
+    }),
+    storage: Object.freeze({
+      get: (key) => __rpcToHost("storage.get", { key }),
+      set: (key, value) => __rpcToHost("storage.set", { key, value }),
+      delete: (key) => __rpcToHost("storage.delete", { key }),
+    }),
+    events: Object.freeze({
+      onNavigate: (cb) => __addEventListener("navigate", cb),
+      onSelectionChange: (cb) => __addEventListener("selectionChange", cb),
+      onFsChange: (cb) => __addEventListener("fsChange", cb),
+      onThemeChange: (cb) => __addEventListener("themeChange", cb),
+      onLocaleChange: (cb) => __addEventListener("localeChange", cb),
+    }),
+    log: (level, message) => {
+      const normalized = message === undefined ? { level: "info", text: level } : { level, text: message };
+      self.postMessage({
+        type: "plugin-log",
+        level: normalized.level,
+        message: normalized.text === undefined ? "" : String(normalized.text),
+      });
+    },
     settings: Object.freeze({
       getAll: () => JSON.parse(JSON.stringify(__settings)),
     }),
@@ -133,6 +267,22 @@ self.addEventListener("message", async (ev) => {
     __settings = msg.settings || {};
     return;
   }
+  if (msg.type === "event") {
+    const listeners = __eventListeners[msg.eventName];
+    if (!listeners || listeners.size === 0) return;
+    for (const fn of Array.from(listeners)) {
+      try {
+        await fn(msg.payload);
+      } catch (err) {
+        self.postMessage({
+          type: "plugin-log",
+          level: "error",
+          message: "Event listener error (" + msg.eventName + "): " + (err && err.message ? err.message : String(err)),
+        });
+      }
+    }
+    return;
+  }
   if (msg.type === "invoke-action") {
     try {
       const fn = __handlers.actions[msg.actionId];
@@ -150,6 +300,28 @@ self.addEventListener("message", async (ev) => {
       if (typeof fn !== "function") throw new Error("Previewer handler '" + msg.previewerId + "' is not registered");
       const result = await fn(msg.entry);
       self.postMessage({ type: "call-res", id: msg.id, result: result ?? null });
+    } catch (err) {
+      self.postMessage({ type: "call-err", id: msg.id, error: err && err.message ? err.message : String(err) });
+    }
+    return;
+  }
+  if (msg.type === "invoke-search") {
+    try {
+      const fn = __handlers.searchProviders[msg.providerId];
+      if (typeof fn !== "function") throw new Error("Search provider '" + msg.providerId + "' is not registered");
+      const raw = await fn(String(msg.query ?? ""), String(msg.cwd ?? ""));
+      const items = Array.isArray(raw)
+        ? raw
+            .filter((item) => item && typeof item === "object" && typeof item.path === "string" && item.path.trim())
+            .slice(0, ${MAX_SEARCH_RESULTS})
+            .map((item) => ({
+              name: typeof item.name === "string" && item.name.trim() ? item.name : String(item.path),
+              path: String(item.path),
+              isDir: Boolean(item.isDir),
+              subtitle: typeof item.subtitle === "string" ? item.subtitle : undefined,
+            }))
+        : [];
+      self.postMessage({ type: "call-res", id: msg.id, result: items });
     } catch (err) {
       self.postMessage({ type: "call-err", id: msg.id, error: err && err.message ? err.message : String(err) });
     }
@@ -228,10 +400,19 @@ export class PluginWorkerHost {
   private workers = new Map<string, WorkerEntry>();
   private loadingPromises = new Map<string, Promise<WorkerEntry>>();
   private trackers = new Map<string, PluginStateTracker>();
+  private logs = new Map<string, PluginLogEntry[]>();
+  private nextLogId = 1;
   private listeners = new Set<() => void>();
   private snapshot: Readonly<Record<string, PluginWorkerStats>> = {};
   private toastHandler: ((message: string, kind?: "info" | "error") => void) | null =
     null;
+  private workspaceBridge: PluginWorkspaceBridge | null = null;
+  private dialogBridge: PluginDialogBridge | null = null;
+  private activeDialogPluginId: string | null = null;
+  private pendingEvents = new Map<
+    PluginEventName,
+    { timer: ReturnType<typeof setTimeout>; payload: unknown }
+  >();
 
   constructor(deps: PluginWorkerHostDeps = {}) {
     this.deps = {
@@ -241,6 +422,28 @@ export class PluginWorkerHost {
       fsReadText:
         deps.fsReadText ??
         ((pluginId, path, maxBytes) => api.pluginFsReadText(pluginId, path, maxBytes)),
+      fsReadBytes:
+        deps.fsReadBytes ??
+        ((pluginId, path, offset, length) =>
+          api.pluginFsReadBytes(pluginId, path, offset, length)),
+      fsCopy:
+        deps.fsCopy ??
+        ((pluginId, sources, destDir) => api.pluginFsCopy(pluginId, sources, destDir)),
+      fsMove:
+        deps.fsMove ??
+        ((pluginId, sources, destDir) => api.pluginFsMove(pluginId, sources, destDir)),
+      fsTrash:
+        deps.fsTrash ??
+        ((pluginId, paths) => api.pluginFsTrash(pluginId, paths)),
+      storageGet:
+        deps.storageGet ??
+        ((pluginId, key) => api.pluginStorageGet(pluginId, key)),
+      storageSet:
+        deps.storageSet ??
+        ((pluginId, key, value) => api.pluginStorageSet(pluginId, key, value)),
+      storageDelete:
+        deps.storageDelete ??
+        ((pluginId, key) => api.pluginStorageDelete(pluginId, key)),
       execCommand:
         deps.execCommand ??
         ((pluginId, program, args, cwd, timeoutMs) =>
@@ -248,6 +451,8 @@ export class PluginWorkerHost {
       actionTimeoutMs: deps.actionTimeoutMs ?? ACTION_TIMEOUT_MS,
       previewTimeoutMs: deps.previewTimeoutMs ?? PREVIEW_TIMEOUT_MS,
       columnTimeoutMs: deps.columnTimeoutMs ?? COLUMN_TIMEOUT_MS,
+      searchTimeoutMs: deps.searchTimeoutMs ?? SEARCH_TIMEOUT_MS,
+      eventCoalesceMs: deps.eventCoalesceMs ?? EVENT_COALESCE_MS,
       now: deps.now ?? (() => Date.now()),
     };
   }
@@ -256,6 +461,67 @@ export class PluginWorkerHost {
     handler: ((message: string, kind?: "info" | "error") => void) | null
   ): void {
     this.toastHandler = handler;
+  }
+
+  setWorkspaceBridge(bridge: PluginWorkspaceBridge | null): void {
+    this.workspaceBridge = bridge;
+  }
+
+  setDialogBridge(bridge: PluginDialogBridge | null): void {
+    this.dialogBridge = bridge;
+  }
+
+  getLogs(pluginId: string): readonly PluginLogEntry[] {
+    return this.logs.get(pluginId) ?? EMPTY_LOGS;
+  }
+
+  clearLogs(pluginId: string): void {
+    if (!this.logs.has(pluginId)) return;
+    this.logs.delete(pluginId);
+    this.emitChange();
+  }
+
+  private appendLog(
+    pluginId: string,
+    level: PluginLogLevel,
+    message: string,
+    emit = true
+  ): void {
+    const cleanMsg = message.trim().slice(0, 2000);
+    if (!cleanMsg) return;
+    const entry: PluginLogEntry = {
+      id: this.nextLogId++,
+      timestamp: this.deps.now(),
+      level,
+      message: cleanMsg,
+    };
+    const existing = this.logs.get(pluginId) ?? [];
+    const next = [...existing, entry].slice(-MAX_LOGS_PER_PLUGIN);
+    this.logs.set(pluginId, next);
+    if (emit) {
+      this.emitChange();
+    }
+  }
+
+  broadcastEvent(eventName: PluginEventName, payload: unknown): void {
+    if (this.workers.size === 0) return;
+    const prev = this.pendingEvents.get(eventName);
+    if (prev) {
+      clearTimeout(prev.timer);
+    }
+    const dispatch = () => {
+      this.pendingEvents.delete(eventName);
+      if (this.workers.size === 0) return;
+      for (const entry of this.workers.values()) {
+        entry.worker.postMessage({ type: "event", eventName, payload });
+      }
+    };
+    if (this.deps.eventCoalesceMs <= 0) {
+      dispatch();
+      return;
+    }
+    const timer = setTimeout(dispatch, this.deps.eventCoalesceMs);
+    this.pendingEvents.set(eventName, { timer, payload });
   }
 
   subscribe(listener: () => void): () => void {
@@ -317,6 +583,7 @@ export class PluginWorkerHost {
         },
         failureTimestamps: [],
         lastToastAt: 0,
+        lastDialogAt: 0,
         settingsSig: "",
       };
       this.trackers.set(pluginId, tracker);
@@ -388,10 +655,15 @@ export class PluginWorkerHost {
       };
       tracker.failureTimestamps = [];
     }
+    this.appendLog(pluginId, "info", "Worker reset", false);
     this.emitChange();
   }
 
   reloadAll(): void {
+    for (const pending of this.pendingEvents.values()) {
+      clearTimeout(pending.timer);
+    }
+    this.pendingEvents.clear();
     for (const id of Array.from(this.workers.keys())) {
       this.terminateWorkerOnly(id, false);
     }
@@ -420,10 +692,12 @@ export class PluginWorkerHost {
 
   private recordSuccess(pluginId: string, durationMs: number): void {
     const tracker = this.ensureTracker(pluginId);
+    const rounded = Math.max(0, Math.round(durationMs));
     tracker.stats.status = "active";
-    tracker.stats.lastDurationMs = Math.max(0, Math.round(durationMs));
+    tracker.stats.lastDurationMs = rounded;
     tracker.stats.lastError = null;
     tracker.failureTimestamps = [];
+    this.appendLog(pluginId, "info", `Call succeeded (${rounded} ms)`, false);
     this.emitChange();
   }
 
@@ -435,6 +709,7 @@ export class PluginWorkerHost {
       .concat(now);
     tracker.stats.errorCount += 1;
     tracker.stats.lastError = errorMessage;
+    this.appendLog(pluginId, "error", errorMessage, false);
 
     if (terminateWorker) {
       this.terminateWorkerOnly(pluginId, false);
@@ -443,6 +718,12 @@ export class PluginWorkerHost {
     if (tracker.failureTimestamps.length >= CIRCUIT_BREAKER_THRESHOLD) {
       tracker.stats.status = "tripped";
       this.terminateWorkerOnly(pluginId, true);
+      this.appendLog(
+        pluginId,
+        "error",
+        `Circuit breaker tripped after ${CIRCUIT_BREAKER_THRESHOLD} failures`,
+        false
+      );
       this.toastHandler?.(
         `Plugin "${pluginId}" tripped circuit breaker (${errorMessage})`,
         "error"
@@ -498,6 +779,7 @@ export class PluginWorkerHost {
       };
 
       this.workers.set(plugin.id, entry);
+      this.appendLog(plugin.id, "info", "Worker started", false);
       this.emitChange();
       return entry;
     })().catch((err) => {
@@ -540,6 +822,19 @@ export class PluginWorkerHost {
       return;
     }
 
+    if (msg.type === "plugin-log") {
+      const rawLevel = String(msg.level ?? "info").toLowerCase();
+      const level: PluginLogLevel =
+        rawLevel === "debug" ||
+        rawLevel === "warn" ||
+        rawLevel === "error" ||
+        rawLevel === "info"
+          ? rawLevel
+          : "info";
+      this.appendLog(pluginId, level, String(msg.message ?? ""));
+      return;
+    }
+
     if (msg.type === "rpc-req") {
       const id = Number(msg.id);
       const method = String(msg.method ?? "");
@@ -575,6 +870,165 @@ export class PluginWorkerHost {
         const maxBytes =
           typeof params.maxBytes === "number" ? params.maxBytes : undefined;
         return this.deps.fsReadText(plugin.id, path, maxBytes);
+      }
+      case "fs.readBytes": {
+        const path = String(params.path ?? "");
+        const offset =
+          typeof params.offset === "number" ? params.offset : undefined;
+        const length =
+          typeof params.length === "number" ? params.length : undefined;
+        return this.deps.fsReadBytes(plugin.id, path, offset, length);
+      }
+      case "fs.copy": {
+        const sources = Array.isArray(params.sources)
+          ? params.sources.map((s) => String(s))
+          : [];
+        const destDir = String(params.destDir ?? "");
+        return this.deps.fsCopy(plugin.id, sources, destDir);
+      }
+      case "fs.move": {
+        const sources = Array.isArray(params.sources)
+          ? params.sources.map((s) => String(s))
+          : [];
+        const destDir = String(params.destDir ?? "");
+        return this.deps.fsMove(plugin.id, sources, destDir);
+      }
+      case "fs.trash": {
+        const paths = Array.isArray(params.paths)
+          ? params.paths.map((p) => String(p))
+          : [];
+        return this.deps.fsTrash(plugin.id, paths);
+      }
+      case "storage.get": {
+        const key = String(params.key ?? "");
+        return this.deps.storageGet(plugin.id, key);
+      }
+      case "storage.set": {
+        const key = String(params.key ?? "");
+        return this.deps.storageSet(plugin.id, key, params.value ?? null);
+      }
+      case "storage.delete": {
+        const key = String(params.key ?? "");
+        return this.deps.storageDelete(plugin.id, key);
+      }
+      case "workspace.getActivePane": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        return this.workspaceBridge.getSnapshot().activePane;
+      }
+      case "workspace.getCurrentPath": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        return this.workspaceBridge.getSnapshot(paneId).currentPath;
+      }
+      case "workspace.getSelection": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        return this.workspaceBridge.getSnapshot(paneId).selection;
+      }
+      case "workspace.getViewMode": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        return this.workspaceBridge.getSnapshot(paneId).viewMode;
+      }
+      case "workspace.navigate": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const path = String(params.path ?? "");
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        await this.workspaceBridge.navigate(path, paneId);
+        return null;
+      }
+      case "workspace.openTab": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const path = String(params.path ?? "");
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        const activate =
+          typeof params.activate === "boolean" ? params.activate : true;
+        await this.workspaceBridge.openTab(path, paneId, activate);
+        return null;
+      }
+      case "workspace.refresh": {
+        if (!this.workspaceBridge) {
+          throw new Error("Workspace bridge is not ready");
+        }
+        const paneId =
+          typeof params.paneId === "string" ? (params.paneId as PaneId) : undefined;
+        await this.workspaceBridge.refresh(paneId);
+        return null;
+      }
+      case "ui.showInput": {
+        if (!this.dialogBridge) {
+          throw new Error("Dialog bridge is not ready");
+        }
+        const tracker = this.ensureTracker(plugin.id);
+        const now = this.deps.now();
+        if (this.activeDialogPluginId !== null) {
+          throw new Error("Another plugin dialog is already active");
+        }
+        if (now - tracker.lastDialogAt < DIALOG_COOLDOWN_MS) {
+          throw new Error("Plugin dialog rate limit exceeded");
+        }
+        this.activeDialogPluginId = plugin.id;
+        try {
+          return await this.dialogBridge.showInput({
+            title: String(params.title ?? plugin.name).slice(0, 120),
+            placeholder:
+              typeof params.placeholder === "string"
+                ? params.placeholder.slice(0, 160)
+                : undefined,
+            initialValue:
+              typeof params.initialValue === "string"
+                ? params.initialValue.slice(0, 500)
+                : undefined,
+          });
+        } finally {
+          tracker.lastDialogAt = this.deps.now();
+          if (this.activeDialogPluginId === plugin.id) {
+            this.activeDialogPluginId = null;
+          }
+        }
+      }
+      case "ui.showConfirm": {
+        if (!this.dialogBridge) {
+          throw new Error("Dialog bridge is not ready");
+        }
+        const tracker = this.ensureTracker(plugin.id);
+        const now = this.deps.now();
+        if (this.activeDialogPluginId !== null) {
+          throw new Error("Another plugin dialog is already active");
+        }
+        if (now - tracker.lastDialogAt < DIALOG_COOLDOWN_MS) {
+          throw new Error("Plugin dialog rate limit exceeded");
+        }
+        this.activeDialogPluginId = plugin.id;
+        try {
+          return await this.dialogBridge.showConfirm({
+            title: String(params.title ?? plugin.name).slice(0, 120),
+            message: String(params.message ?? "").slice(0, 500),
+            danger: typeof params.danger === "boolean" ? params.danger : false,
+          });
+        } finally {
+          tracker.lastDialogAt = this.deps.now();
+          if (this.activeDialogPluginId === plugin.id) {
+            this.activeDialogPluginId = null;
+          }
+        }
       }
       case "process.exec": {
         const program = String(params.program ?? "");
@@ -716,6 +1170,33 @@ export class PluginWorkerHost {
       signal
     );
     return res ?? {};
+  }
+
+  async invokeSearch(
+    plugin: PluginRecord,
+    providerId: string,
+    query: string,
+    cwd: string,
+    signal?: AbortSignal
+  ): Promise<PluginSearchResultItem[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const res = await this.callWorker<PluginSearchResultItem[] | null>(
+      plugin,
+      { type: "invoke-search", providerId, query: trimmed, cwd },
+      this.deps.searchTimeoutMs,
+      signal
+    );
+    if (!Array.isArray(res)) return [];
+    return res
+      .filter(
+        (item): item is PluginSearchResultItem =>
+          Boolean(item) &&
+          typeof item.path === "string" &&
+          item.path.trim().length > 0 &&
+          typeof item.name === "string"
+      )
+      .slice(0, MAX_SEARCH_RESULTS);
   }
 }
 
