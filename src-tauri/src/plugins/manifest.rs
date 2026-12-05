@@ -663,27 +663,52 @@ fn contains_inline_event_attr(lower_bytes: &[u8]) -> bool {
 
 pub fn sanitize_svg_to_data_url(raw_svg: &str) -> Result<String, String> {
     let mut trimmed = raw_svg.trim().trim_start_matches('\u{feff}').trim();
-    if trimmed.starts_with("<?xml") {
-        let Some(end) = trimmed.find("?>") else {
-            return Err("Malformed XML declaration in SVG icon".to_string());
-        };
-        trimmed = trimmed[end + 2..].trim();
+    loop {
+        if trimmed.starts_with("<?xml") {
+            let Some(end) = trimmed.find("?>") else {
+                return Err("Malformed XML declaration in SVG icon".to_string());
+            };
+            trimmed = trimmed[end + 2..].trim();
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            let Some(end) = trimmed.find("-->") else {
+                return Err("Unclosed XML comment in SVG icon".to_string());
+            };
+            trimmed = trimmed[end + 3..].trim();
+            continue;
+        }
+        break;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("<svg") || !lower.contains("</svg>") {
+    if !lower.starts_with("<svg") || !lower.ends_with("</svg>") {
         return Err("Icon asset is not a valid <svg> document".to_string());
     }
     const FORBIDDEN_PATTERNS: &[&str] = &[
         "<!doctype",
         "<!entity",
         "<script",
+        ":script",
         "<foreignobject",
+        ":foreignobject",
         "<iframe",
+        ":iframe",
         "<object",
+        ":object",
         "<embed",
+        ":embed",
+        "<style",
+        ":style",
+        "<animate",
+        ":animate",
+        "<set",
+        ":set",
         "javascript:",
         "vbscript:",
         "data:text/html",
+        "&#",
+        "http://",
+        "https://",
     ];
     for pattern in FORBIDDEN_PATTERNS {
         if lower.contains(pattern) {
@@ -899,27 +924,28 @@ fn stringify_setting_value(val: &Value) -> String {
     }
 }
 
-pub fn expand_config_placeholders(input: &str, settings: &HashMap<String, Value>) -> String {
-    const PREFIX: &str = "${config.";
+fn expand_single_pass<F>(input: &str, mut resolve_token: F) -> String
+where
+    F: FnMut(&str) -> Option<String>,
+{
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
 
-    while let Some(rel_start) = input[cursor..].find(PREFIX) {
+    while let Some(rel_start) = input[cursor..].find("${") {
         let start = cursor + rel_start;
         out.push_str(&input[cursor..start]);
 
-        let key_start = start + PREFIX.len();
-        let Some(rel_end) = input[key_start..].find('}') else {
+        let token_start = start + 2;
+        let Some(rel_end) = input[token_start..].find('}') else {
             out.push_str(&input[start..]);
             return out;
         };
-        let end = key_start + rel_end;
-        let key = &input[key_start..end];
+        let end = token_start + rel_end;
+        let token = &input[token_start..end];
         let raw_token = &input[start..=end];
         let after = &input[end + 1..];
 
-        if let Some(val) = settings.get(key) {
-            let mut text = stringify_setting_value(val);
+        if let Some(mut text) = resolve_token(token) {
             if after.starts_with(['\\', '/']) {
                 text = text.trim_end_matches(['\\', '/']).to_string();
             }
@@ -932,6 +958,29 @@ pub fn expand_config_placeholders(input: &str, settings: &HashMap<String, Value>
 
     out.push_str(&input[cursor..]);
     out
+}
+
+pub fn expand_config_placeholders(input: &str, settings: &HashMap<String, Value>) -> String {
+    expand_single_pass(input, |token| {
+        let key = token.strip_prefix("config.")?;
+        settings.get(key).map(stringify_setting_value)
+    })
+}
+
+pub fn expand_cwd_placeholder(
+    cwd_template: &str,
+    ctx: &PluginActionContext,
+    settings: &HashMap<String, Value>,
+) -> String {
+    expand_single_pass(cwd_template, |token| {
+        if let Some(key) = token.strip_prefix("config.") {
+            return settings.get(key).map(stringify_setting_value);
+        }
+        if token == "dir" {
+            return Some(ctx.cwd.clone());
+        }
+        None
+    })
 }
 
 pub fn expand_command_args(
@@ -964,12 +1013,18 @@ pub fn expand_command_args(
             }
             continue;
         }
-        let with_config = expand_config_placeholders(arg, settings);
-        let expanded = with_config
-            .replace("${path}", primary_path)
-            .replace("${dir}", &ctx.cwd)
-            .replace("${name}", primary_name)
-            .replace("${stem}", primary_stem);
+        let expanded = expand_single_pass(arg, |token| {
+            if let Some(key) = token.strip_prefix("config.") {
+                return settings.get(key).map(stringify_setting_value);
+            }
+            match token {
+                "path" => Some(primary_path.to_string()),
+                "dir" => Some(ctx.cwd.clone()),
+                "name" => Some(primary_name.to_string()),
+                "stem" => Some(primary_stem.to_string()),
+                _ => None,
+            }
+        });
         out.push(expanded);
     }
     out
@@ -1266,9 +1321,38 @@ mod tests {
         assert!(data_url.starts_with("data:image/svg+xml;charset=utf-8,"));
 
         assert!(sanitize_svg_to_data_url(r#"<svg><script>alert(1)</script></svg>"#).is_err());
+        assert!(
+            sanitize_svg_to_data_url(r#"<svg><svg:script>alert(1)</svg:script></svg>"#).is_err()
+        );
+        assert!(sanitize_svg_to_data_url(r#"<svg><animate attributeName="href"/></svg>"#).is_err());
         assert!(sanitize_svg_to_data_url(r#"<svg onload="alert(1)"></svg>"#).is_err());
         assert!(sanitize_svg_to_data_url(r#"<svg><foreignObject/></svg>"#).is_err());
         assert!(sanitize_svg_to_data_url(r#"<!DOCTYPE svg><svg></svg>"#).is_err());
+        assert!(sanitize_svg_to_data_url(r#"<svg></svg><script>alert(1)</script>"#).is_err());
+        assert!(sanitize_svg_to_data_url(
+            r#"<?xml version="1.0"?><!-- comment --><svg viewBox="0 0 16 16"></svg>"#
+        )
+        .is_ok());
+
+        // Single-pass placeholder expansion must not re-expand literal tokens inside filenames or settings
+        let mut settings = HashMap::new();
+        settings.insert("outDir".to_string(), json!("${dir}\\injected"));
+        let ctx = PluginActionContext {
+            cwd: r"D:\Work".to_string(),
+            paths: vec![r"D:\Work\file-${name}.txt".to_string()],
+            is_blank_area: false,
+        };
+        let args = expand_command_args(
+            &["${config.outDir}\\item".to_string(), "${path}".to_string()],
+            &ctx,
+            &settings,
+        );
+        assert_eq!(args[0], "${dir}\\injected\\item");
+        assert_eq!(args[1], r"D:\Work\file-${name}.txt");
+        assert_eq!(
+            super::expand_cwd_placeholder("${dir}\\sub", &ctx, &settings),
+            r"D:\Work\sub"
+        );
 
         let mut l0_assets = sample_manifest();
         l0_assets.contributes.actions.clear();

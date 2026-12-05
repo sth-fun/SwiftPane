@@ -3,12 +3,12 @@ use crate::models::ProviderCapabilities;
 use crate::plugins::bulkhead::PluginBulkhead;
 use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
-    expand_command_args, expand_config_placeholders, extract_safe_theme_css,
-    resolve_effective_settings, sanitize_svg_to_data_url, validate_and_merge_settings,
-    validate_manifest, validate_relative_plugin_path, IconPackMapFile, PluginActionContext,
-    PluginCommandSpec, PluginContributes, PluginExecResult, PluginFileStat, PluginKind,
-    PluginManifest, PluginReadBytesResult, PluginReadTextResult, PluginRecord, PluginRuntimeStatus,
-    PluginSource, PluginsOverview, ResolvedIconPackData,
+    expand_command_args, expand_config_placeholders, expand_cwd_placeholder,
+    extract_safe_theme_css, resolve_effective_settings, sanitize_svg_to_data_url,
+    validate_and_merge_settings, validate_manifest, validate_relative_plugin_path, IconPackMapFile,
+    PluginActionContext, PluginCommandSpec, PluginContributes, PluginExecResult, PluginFileStat,
+    PluginKind, PluginManifest, PluginReadBytesResult, PluginReadTextResult, PluginRecord,
+    PluginRuntimeStatus, PluginSource, PluginsOverview, ResolvedIconPackData,
 };
 use crate::plugins::vfs_rpc::JsonRpcVfsProvider;
 use crate::vfs::registry::ProviderRegistry;
@@ -144,6 +144,35 @@ fn resolve_confined_plugin_path(plugin_root: &Path, rel: &str) -> Result<PathBuf
         ));
     }
     Ok(canon_target)
+}
+
+fn validate_locale_value(val: &Value, depth: usize, code: &str) -> Result<(), String> {
+    if depth > 8 {
+        return Err(format!(
+            "Locale '{}' JSON exceeds maximum nesting depth",
+            code
+        ));
+    }
+    let Some(map) = val.as_object() else {
+        return Err(format!("Locale file for '{}' must be a JSON object", code));
+    };
+    for (k, v) in map {
+        let key = k.trim();
+        if key.is_empty() || matches!(key, "__proto__" | "constructor" | "prototype") {
+            return Err(format!("Locale '{}' contains forbidden key '{}'", code, k));
+        }
+        match v {
+            Value::String(_) => {}
+            Value::Object(_) => validate_locale_value(v, depth + 1, code)?,
+            _ => {
+                return Err(format!(
+                    "Locale '{}' key '{}' must map to a string or object",
+                    code, k
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Result<String, String> {
@@ -709,14 +738,7 @@ impl PluginManager {
         let cwd_resolved = command_spec
             .cwd
             .as_deref()
-            .map(|c| {
-                let with_config = expand_config_placeholders(c, &settings);
-                if with_config == "${dir}" {
-                    ctx.cwd.clone()
-                } else {
-                    with_config
-                }
-            })
+            .map(|c| expand_cwd_placeholder(c, ctx, &settings))
             .or_else(|| Some(ctx.cwd.clone()));
 
         if command_spec.detached {
@@ -1324,9 +1346,7 @@ impl PluginManager {
         let raw = read_bounded_utf8(&locale_path, MAX_LOCALE_BYTES)?;
         let parsed: Value = serde_json::from_str(&raw)
             .map_err(|e| format!("Invalid locale JSON '{}': {}", code, e))?;
-        if !parsed.is_object() {
-            return Err(format!("Locale file for '{}' must be a JSON object", code));
-        }
+        validate_locale_value(&parsed, 0, code)?;
         Ok(parsed)
     }
 
@@ -2059,5 +2079,27 @@ mod tests {
         assert!(super::resolve_confined_plugin_path(&root, "assets/missing.css").is_err());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_locale_value_rejects_prototype_keys_and_non_string_leaves() {
+        assert!(super::validate_locale_value(
+            &serde_json::json!({ "sidebar": { "home": "Home" } }),
+            0,
+            "ko"
+        )
+        .is_ok());
+        assert!(super::validate_locale_value(
+            &serde_json::json!({ "__proto__": { "polluted": "1" } }),
+            0,
+            "ko"
+        )
+        .is_err());
+        assert!(super::validate_locale_value(
+            &serde_json::json!({ "sidebar": { "count": 42 } }),
+            0,
+            "ko"
+        )
+        .is_err());
     }
 }
