@@ -114,4 +114,43 @@ describe("resolveResizeCommit", () => {
     const narrowed = resolveResizeCommit(cols, widths, "name", 300, 620, 900);
     expect(narrowed.name).toBe(300);
   });
+
+  it("includes plugin column widths and active plugin resize in layout tracks", () => {
+    const cols: ColumnKey[] = ["name", "size"];
+    const widths = { ...DEFAULT_COLUMN_WIDTHS, name: 260, size: 96 };
+    const pluginCols = [
+      {
+        fullKey: "plugin:com.example.meta:words",
+        pluginId: "com.example.meta",
+        pluginName: "Meta",
+        column: { id: "words", label: "Words", defaultWidth: 100, align: "right" as const },
+      },
+    ];
+
+    const idle = computeFileListColumnLayout(
+      cols,
+      widths,
+      null,
+      pluginCols,
+      { "plugin:com.example.meta:words": 140 },
+      null
+    );
+    expect(idle.gridTemplate).toBe("minmax(260px, 1fr) 96px 140px");
+    expect(idle.containerMinWidth).toBe(260 + 96 + 140 + 20);
+
+    const active = computeFileListColumnLayout(
+      cols,
+      widths,
+      null,
+      pluginCols,
+      { "plugin:com.example.meta:words": 140 },
+      {
+        fullKey: "plugin:com.example.meta:words",
+        width: 210,
+        lockNameWidth: 500,
+      }
+    );
+    expect(active.gridTemplate).toBe("500px 96px 210px");
+    expect(active.containerMinWidth).toBe(500 + 96 + 210 + 20);
+  });
 });

@@ -17,6 +17,12 @@ export interface ActiveResizeState {
   lockNameWidth: number;
 }
 
+export interface ActivePluginResizeState {
+  fullKey: string;
+  width: number;
+  lockNameWidth: number;
+}
+
 export interface FileListColumnLayout {
   gridTemplate: string;
   containerMinWidth: number;
@@ -33,32 +39,47 @@ export function computeFileListColumnLayout(
   visibleColumns: ColumnKey[],
   columnWidths: Record<ColumnKey, number>,
   activeResize: ActiveResizeState | null,
-  pluginColumns: readonly ResolvedPluginColumn[] = []
+  pluginColumns: readonly ResolvedPluginColumn[] = [],
+  pluginColumnWidths: Record<string, number> = {},
+  activePluginResize: ActivePluginResizeState | null = null
 ): FileListColumnLayout {
   const widthFor = (col: ColumnKey): number =>
     columnWidths[col] ?? COLUMN_MAP[col].defaultWidth;
+
+  const isAnyResizing = activeResize !== null || activePluginResize !== null;
 
   const effectiveColWidth = (col: ColumnKey): number => {
     if (activeResize) {
       if (col === activeResize.col) return activeResize.width;
       if (col === "name") return activeResize.lockNameWidth;
+    } else if (activePluginResize && col === "name") {
+      return activePluginResize.lockNameWidth;
     }
     return col === "name" ? Math.max(160, widthFor("name")) : widthFor(col);
   };
 
-  const builtinTracks = activeResize
+  const builtinTracks = isAnyResizing
     ? visibleColumns.map((col) => `${effectiveColWidth(col)}px`)
     : visibleColumns.map((col) => {
         const colW = effectiveColWidth(col);
         return col === "name" ? `minmax(${colW}px, 1fr)` : `${colW}px`;
       });
 
-  const pluginTracks = pluginColumns.map((pCol) => `${pCol.column.defaultWidth}px`);
+  const effectivePluginWidth = (pCol: ResolvedPluginColumn): number => {
+    if (activePluginResize && activePluginResize.fullKey === pCol.fullKey) {
+      return activePluginResize.width;
+    }
+    return pluginColumnWidths[pCol.fullKey] ?? pCol.column.defaultWidth;
+  };
+
+  const pluginTracks = pluginColumns.map(
+    (pCol) => `${effectivePluginWidth(pCol)}px`
+  );
   const gridTemplate = [...builtinTracks, ...pluginTracks].join(" ");
 
   const containerMinWidth =
     visibleColumns.reduce((sum, col) => sum + effectiveColWidth(col), 0) +
-    pluginColumns.reduce((sum, pCol) => sum + pCol.column.defaultWidth, 0) +
+    pluginColumns.reduce((sum, pCol) => sum + effectivePluginWidth(pCol), 0) +
     20;
 
   return { gridTemplate, containerMinWidth };
@@ -112,6 +133,7 @@ interface UseFileListColumnsOptions {
   visibleColumns: ColumnKey[];
   pluginColumns?: readonly ResolvedPluginColumn[];
   columnWidths: Record<ColumnKey, number>;
+  pluginColumnWidths?: Record<string, number>;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
   locale?: LocaleCode;
@@ -121,6 +143,7 @@ interface UseFileListColumnsOptions {
   scrollParentRef: React.RefObject<HTMLDivElement | null>;
   setColumnWidth: (col: ColumnKey, width: number) => void;
   setColumnWidths: (widths: Record<ColumnKey, number>) => void;
+  setPluginColumnWidth?: (fullKey: string, width: number) => void;
   reorderColumn: (fromIdx: number, toIdx: number) => void;
 }
 
@@ -128,6 +151,7 @@ export function useFileListColumns({
   visibleColumns,
   pluginColumns = [],
   columnWidths,
+  pluginColumnWidths = {},
   dateFormat,
   sizeFormat,
   locale = "en",
@@ -137,6 +161,7 @@ export function useFileListColumns({
   scrollParentRef,
   setColumnWidth,
   setColumnWidths,
+  setPluginColumnWidth,
   reorderColumn,
 }: UseFileListColumnsOptions) {
   const resizeCleanupRef = useRef<(() => void) | null>(null);
@@ -163,6 +188,8 @@ export function useFileListColumns({
   };
 
   const [activeResize, setActiveResize] = useState<ActiveResizeState | null>(null);
+  const [activePluginResize, setActivePluginResize] =
+    useState<ActivePluginResizeState | null>(null);
   const [dragCol, setDragCol] = useState<DragColumnState | null>(null);
 
   useEffect(() => {
@@ -263,6 +290,83 @@ export function useFileListColumns({
     window.addEventListener("mouseup", onFinish);
     window.addEventListener("blur", onFinish);
   }, [headerRowRef, scrollParentRef, setColumnWidths]);
+
+  const startPluginResize = useCallback(
+    (
+      fullKey: string,
+      defaultWidth: number,
+      startX: number,
+      cellEl: HTMLElement | null
+    ) => {
+      resizeCleanupRef.current?.();
+      const { columnWidths: widths } = latestRef.current;
+      const initW = cellEl
+        ? Math.floor(cellEl.getBoundingClientRect().width)
+        : pluginColumnWidths[fullKey] ?? defaultWidth;
+      const nameCellEl =
+        headerRowRef.current?.querySelector<HTMLElement>('[data-col="name"]') ??
+        null;
+      const lockNameWidth = nameCellEl
+        ? Math.floor(nameCellEl.getBoundingClientRect().width)
+        : Math.max(160, widths.name ?? COLUMN_MAP.name.defaultWidth);
+
+      const minW = 60;
+      const maxW = 600;
+      let latestWidth = Math.max(minW, Math.min(maxW, initW));
+      let didMove = false;
+      let rafId: number | null = null;
+
+      setActivePluginResize({ fullKey, width: latestWidth, lockNameWidth });
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (ev: MouseEvent) => {
+        didMove = true;
+        latestWidth = Math.max(
+          minW,
+          Math.min(maxW, Math.round(initW + (ev.clientX - startX)))
+        );
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setActivePluginResize((prev) =>
+              prev ? { ...prev, width: latestWidth } : prev
+            );
+          });
+        }
+      };
+
+      const cleanup = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onFinish);
+        window.removeEventListener("blur", onFinish);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        if (resizeCleanupRef.current === cleanup) {
+          resizeCleanupRef.current = null;
+        }
+        setActivePluginResize(null);
+      };
+
+      const onFinish = () => {
+        cleanup();
+        if (!didMove) return;
+        setPluginColumnWidth?.(fullKey, latestWidth);
+      };
+
+      resizeCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onFinish);
+      window.addEventListener("blur", onFinish);
+    },
+    [headerRowRef, pluginColumnWidths, setPluginColumnWidth]
+  );
 
   const startColumnReorder = useCallback((
     col: ColumnKey,
@@ -398,16 +502,20 @@ export function useFileListColumns({
     visibleColumns,
     columnWidths,
     activeResize,
-    pluginColumns
+    pluginColumns,
+    pluginColumnWidths,
+    activePluginResize
   );
 
   return {
     activeResize,
+    activePluginResize,
     dragCol,
     gridTemplate,
     containerMinWidth,
     suppressNextSortClickRef,
     startResize,
+    startPluginResize,
     startColumnReorder,
     autoFitColumn,
     autoFitAllColumns,

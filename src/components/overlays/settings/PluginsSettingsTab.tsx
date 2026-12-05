@@ -1,4 +1,9 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertTriangle,
   FolderOpen,
@@ -7,6 +12,8 @@ import {
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
@@ -57,6 +64,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const reloadPlugins = useAppStore((s) => s.reloadPlugins);
   const setPluginEnabled = useAppStore((s) => s.setPluginEnabled);
   const savePluginSettings = useAppStore((s) => s.savePluginSettings);
+  const installPluginZip = useAppStore((s) => s.installPluginZip);
+  const uninstallPlugin = useAppStore((s) => s.uninstallPlugin);
   const activePane = useAppStore((s) => s.activePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const showToast = useAppStore((s) => s.showToast);
@@ -66,10 +75,15 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     () => pluginWorkerHost.getSnapshot()
   );
 
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const [reloading, setReloading] = useState(false);
+  const [importingZip, setImportingZip] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [expandedConfigId, setExpandedConfigId] = useState<string | null>(null);
+  const [uninstallingId, setUninstallingId] = useState<string | null>(null);
+  const [removeDataOnUninstall, setRemoveDataOnUninstall] = useState(false);
+  const [uninstallBusy, setUninstallBusy] = useState(false);
   const [drafts, setDrafts] = useState<
     Record<string, Record<string, PluginSettingValue>>
   >({});
@@ -177,6 +191,46 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     }
   };
 
+  const handleZipChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 32 * 1024 * 1024) {
+      showToast(t.plugins.importTooLarge, "error");
+      return;
+    }
+    setImportingZip(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const ok = await installPluginZip(Array.from(new Uint8Array(buf)));
+      if (ok) {
+        showToast(t.plugins.importSuccess);
+      }
+    } finally {
+      setImportingZip(false);
+    }
+  };
+
+  const handleConfirmUninstall = async (pluginId: string) => {
+    setUninstallBusy(true);
+    try {
+      const ok = await uninstallPlugin(pluginId, removeDataOnUninstall);
+      if (ok) {
+        if (activeThemeKey?.startsWith(`${pluginId}:`)) {
+          applyPluginThemeCss(null);
+          setActiveThemeKey(null);
+        }
+        if (expandedConfigId === pluginId) {
+          setExpandedConfigId(null);
+        }
+        setUninstallingId(null);
+        showToast(t.plugins.uninstallSuccess);
+      }
+    } finally {
+      setUninstallBusy(false);
+    }
+  };
+
   const statusLabel = (status: PluginRuntimeStatus): string => {
     switch (status) {
       case "active":
@@ -232,6 +286,24 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
             : ""}
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <input
+            ref={zipInputRef}
+            type="file"
+            accept=".zip"
+            onChange={(e) => void handleZipChange(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={importingZip}
+            onClick={() => zipInputRef.current?.click()}
+            className="h-8 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-hover)] disabled:opacity-50 text-[12.5px] text-[var(--text-primary)] flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>
+              {importingZip ? t.plugins.importingZip : t.plugins.importZip}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => void handleOpenPluginsDir()}
@@ -365,6 +437,23 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         <span>
                           {isConfigOpen ? t.plugins.hideConfig : t.plugins.configure}
                         </span>
+                      </button>
+                    )}
+
+                    {plugin.source === "user" && (
+                      <button
+                        type="button"
+                        aria-label={`${t.plugins.uninstall} ${plugin.name}`}
+                        title={t.plugins.uninstall}
+                        onClick={() => {
+                          setUninstallingId((prev) =>
+                            prev === plugin.id ? null : plugin.id
+                          );
+                          setRemoveDataOnUninstall(false);
+                        }}
+                        className="h-7 w-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--danger)] hover:border-[var(--danger)]/40 flex items-center justify-center transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
 
@@ -611,6 +700,47 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         className="h-7 px-3 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12px] font-medium text-white"
                       >
                         {t.plugins.saveSettings}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {uninstallingId === plugin.id && (
+                  <div className="mt-2 pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-medium text-[var(--danger)]">
+                        {formatMessage(t.plugins.uninstallConfirm, {
+                          name: plugin.name,
+                        })}
+                      </span>
+                      <label className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={removeDataOnUninstall}
+                          onChange={(e) =>
+                            setRemoveDataOnUninstall(e.target.checked)
+                          }
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{t.plugins.uninstallRemoveData}</span>
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={uninstallBusy}
+                        onClick={() => setUninstallingId(null)}
+                        className="h-7 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                      >
+                        {t.dialogs.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uninstallBusy}
+                        onClick={() => void handleConfirmUninstall(plugin.id)}
+                        className="h-7 px-2.5 rounded-md bg-[var(--danger)] text-white hover:opacity-90 disabled:opacity-50 font-medium"
+                      >
+                        {t.plugins.uninstall}
                       </button>
                     </div>
                   </div>

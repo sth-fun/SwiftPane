@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useMemo, useSyncExternalStore } from "react";
 import { ArrowDown, ArrowUp, Lock, Plus, RotateCcw, X } from "lucide-react";
 import { getDictionary } from "../../../i18n";
 import { ALL_COLUMNS, COLUMN_MAP } from "../../../lib/columns";
+import { getActivePluginColumns } from "../../../plugins/registry";
+import { pluginWorkerHost } from "../../../plugins/workerHost";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { DateFormatMode, SizeFormatMode } from "../../../types";
 
@@ -18,7 +20,27 @@ export const ColumnsSettingsTab: React.FC = () => {
   const setDateFormat = useAppStore((s) => s.setDateFormat);
   const sizeFormat = useAppStore((s) => s.sizeFormat);
   const setSizeFormat = useAppStore((s) => s.setSizeFormat);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
+  const hiddenPluginColumns = useAppStore((s) => s.hiddenPluginColumns);
+  const pluginColumnWidths = useAppStore((s) => s.pluginColumnWidths);
+  const togglePluginColumn = useAppStore((s) => s.togglePluginColumn);
   const showToast = useAppStore((s) => s.showToast);
+
+  const workerStats = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
+  const trippedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, st] of Object.entries(workerStats)) {
+      if (st.status === "tripped") ids.add(id);
+    }
+    return ids;
+  }, [workerStats]);
+  const activePluginColumns = useMemo(
+    () => getActivePluginColumns(pluginsOverview, trippedIds),
+    [pluginsOverview, trippedIds]
+  );
 
   const availableColumns = ALL_COLUMNS.filter(
     (col) => !visibleColumns.includes(col.id)
@@ -182,6 +204,45 @@ export const ColumnsSettingsTab: React.FC = () => {
           </div>
         )}
       </div>
+
+      {activePluginColumns.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            {t.columns.pluginColumnsTitle} ({activePluginColumns.length})
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)]">
+            {activePluginColumns.map((pCol) => {
+              const checked = !hiddenPluginColumns.includes(pCol.fullKey);
+              const width =
+                pluginColumnWidths[pCol.fullKey] ?? pCol.column.defaultWidth;
+              return (
+                <label
+                  key={pCol.fullKey}
+                  className="flex items-center justify-between px-3 py-2 text-[12.5px] cursor-pointer hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePluginColumn(pCol.fullKey)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span className="text-[var(--text-primary)] truncate">
+                      {pCol.column.label}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] truncate">
+                      ({pCol.pluginName})
+                    </span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] mono-font text-[10.5px] text-[var(--text-muted)] tabular-nums shrink-0">
+                    {width}px
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

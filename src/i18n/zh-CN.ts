@@ -112,6 +112,7 @@ export const zhCN: Translations = {
     syncCloud: "仅云端",
     syncAvailable: "在此设备上可用",
     syncPinned: "始终保留在此设备上",
+    pluginColumnsTitle: "插件自定义列",
   },
   status: {
     items: "项",
@@ -525,5 +526,13 @@ export const zhCN: Translations = {
     vfsSchemesLabel: "协议：{schemes}",
     previewersCount: "{count} 个预览器",
     columnsCount: "{count} 个自定义列",
+    importZip: "导入 .zip",
+    importingZip: "安装中...",
+    importSuccess: "已从 ZIP 安装插件",
+    importTooLarge: "插件 ZIP 压缩包超过 32 MB 限制",
+    uninstall: "卸载",
+    uninstallConfirm: "确认卸载 {name}？",
+    uninstallRemoveData: "同时删除已保存的插件配置",
+    uninstallSuccess: "插件已卸载",
   },
 };

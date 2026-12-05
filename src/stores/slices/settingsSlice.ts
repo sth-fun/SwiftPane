@@ -40,6 +40,8 @@ export type SettingsSlice = Pick<
   | "availableTerminals"
   | "visibleColumns"
   | "columnWidths"
+  | "hiddenPluginColumns"
+  | "pluginColumnWidths"
   | "dateFormat"
   | "sizeFormat"
   | "rememberFolderSort"
@@ -77,6 +79,8 @@ export type SettingsSlice = Pick<
   | "setColumnWidths"
   | "resetColumnWidths"
   | "resetColumns"
+  | "togglePluginColumn"
+  | "setPluginColumnWidth"
   | "setDateFormat"
   | "setSizeFormat"
   | "setRememberFolderSort"
@@ -106,6 +110,8 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   availableTerminals: FALLBACK_TERMINALS,
   visibleColumns: DEFAULT_VISIBLE_COLUMNS,
   columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
+  hiddenPluginColumns: [],
+  pluginColumnWidths: {},
   dateFormat: "standard",
   sizeFormat: "auto",
   rememberFolderSort: true,
@@ -243,11 +249,32 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   setColumnWidths: (widths) =>
     set({ columnWidths: mergeColumnWidths(widths) }),
   resetColumnWidths: () =>
-    set({ columnWidths: { ...DEFAULT_COLUMN_WIDTHS } }),
+    set({ columnWidths: { ...DEFAULT_COLUMN_WIDTHS }, pluginColumnWidths: {} }),
   resetColumns: () =>
     set({
       visibleColumns: [...DEFAULT_VISIBLE_COLUMNS],
       columnWidths: { ...DEFAULT_COLUMN_WIDTHS },
+      hiddenPluginColumns: [],
+      pluginColumnWidths: {},
+    }),
+  togglePluginColumn: (fullKey) =>
+    set((s) => {
+      const exists = s.hiddenPluginColumns.includes(fullKey);
+      return {
+        hiddenPluginColumns: exists
+          ? s.hiddenPluginColumns.filter((k) => k !== fullKey)
+          : [...s.hiddenPluginColumns, fullKey],
+      };
+    }),
+  setPluginColumnWidth: (fullKey, width) =>
+    set((s) => {
+      const clamped = Math.max(60, Math.min(600, Math.round(width)));
+      return {
+        pluginColumnWidths: {
+          ...s.pluginColumnWidths,
+          [fullKey]: clamped,
+        },
+      };
     }),
   setDateFormat: (dateFormat) => set({ dateFormat }),
   setSizeFormat: (sizeFormat) => set({ sizeFormat }),

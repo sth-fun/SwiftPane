@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   collectMatchingContextActions,
+  collectMatchingToolbarActions,
   getActivePluginColumns,
   getMatchingPluginPreviewer,
   groupContextMenuActions,
@@ -280,5 +281,36 @@ describe("plugin registry matching", () => {
       cwd: "D:\\Work",
     });
     expect(scriptActions.map((a) => a.action.id)).toEqual(["analyze"]);
+
+    const toolbarOverview: PluginsOverview = {
+      ...overview,
+      plugins: [
+        {
+          ...overview.plugins[0],
+          contributes: {
+            ...overview.plugins[0].contributes,
+            actions: [
+              {
+                id: "ctx-only",
+                title: "Context Only",
+                locations: [],
+              },
+              {
+                id: "tb-action",
+                title: "Toolbar Action",
+                locations: ["contextMenu", "toolbar"],
+                when: { selection: "singleFile" },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const tbActions = collectMatchingToolbarActions(toolbarOverview, {
+      isBlankArea: false,
+      entries: [csvEntry],
+      cwd: "D:\\Work",
+    });
+    expect(tbActions.map((a) => a.action.id)).toEqual(["tb-action"]);
   });
 });

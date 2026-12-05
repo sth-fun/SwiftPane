@@ -23,12 +23,19 @@ interface FileListHeaderProps {
   sortDirection: SortDirection;
   gridTemplate: string;
   activeResizeCol: ColumnKey | null;
+  activePluginResizeKey?: string | null;
   dragCol: DragColumnState | null;
   suppressNextSortClickRef: React.MutableRefObject<boolean>;
   t: Translations;
   onSort: (paneId: PaneId, col: SortField) => void;
   onAutoFitColumn: (col: ColumnKey) => void;
   onStartResize: (col: ColumnKey, startX: number, cellEl: HTMLElement | null) => void;
+  onStartPluginResize?: (
+    fullKey: string,
+    defaultWidth: number,
+    startX: number,
+    cellEl: HTMLElement | null
+  ) => void;
   onStartColumnReorder: (col: ColumnKey, fromIdx: number, startX: number) => void;
   onColumnContextMenu: (e: React.MouseEvent, col: ColumnKey) => void;
 }
@@ -42,12 +49,14 @@ export const FileListHeader: React.FC<FileListHeaderProps> = React.memo(({
   sortDirection,
   gridTemplate,
   activeResizeCol,
+  activePluginResizeKey = null,
   dragCol,
   suppressNextSortClickRef,
   t,
   onSort,
   onAutoFitColumn,
   onStartResize,
+  onStartPluginResize,
   onStartColumnReorder,
   onColumnContextMenu,
 }) => {
@@ -147,11 +156,37 @@ export const FileListHeader: React.FC<FileListHeaderProps> = React.memo(({
         <div
           key={pCol.fullKey}
           title={`${pCol.pluginName}: ${pCol.column.label}`}
-          className={`flex items-center h-full pr-2 min-w-0 truncate ${
+          onContextMenu={(e) => onColumnContextMenu(e, visibleColumns[0] ?? "name")}
+          className={`relative flex items-center h-full pr-2 min-w-0 group ${
             pCol.column.align === "right" ? "justify-end pr-1" : "justify-start"
           }`}
         >
           <span className="truncate">{pCol.column.label}</span>
+          {onStartPluginResize && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onStartPluginResize(
+                  pCol.fullKey,
+                  pCol.column.defaultWidth,
+                  e.clientX,
+                  e.currentTarget.parentElement
+                );
+              }}
+              className="group/resizer absolute right-0 top-0 bottom-0 w-2.5 cursor-col-resize flex items-center justify-end pr-[1px] z-10"
+            >
+              <span
+                className={`w-[3px] h-4 rounded-full transition-colors ${
+                  activePluginResizeKey === pCol.fullKey
+                    ? "bg-[var(--accent)]"
+                    : "bg-transparent group-hover/resizer:bg-[var(--accent)]/65"
+                }`}
+              />
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -164,11 +199,14 @@ interface FileListColumnMenuProps {
   targetCol: ColumnKey;
   cwd: string;
   visibleColumns: ColumnKey[];
+  allPluginColumns?: ResolvedPluginColumn[];
+  hiddenPluginColumns?: string[];
   rememberFolderSort: boolean;
   sortField: SortField;
   sortDirection: SortDirection;
   t: Translations;
   onToggleColumn: (col: ColumnKey) => void;
+  onTogglePluginColumn?: (fullKey: string) => void;
   onAutoFitColumn: (col: ColumnKey) => void;
   onAutoFitAllColumns: () => void;
   onResetColumnWidths: () => void;
@@ -185,11 +223,14 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
   targetCol,
   cwd,
   visibleColumns,
+  allPluginColumns = [],
+  hiddenPluginColumns = [],
   rememberFolderSort,
   sortField,
   sortDirection,
   t,
   onToggleColumn,
+  onTogglePluginColumn,
   onAutoFitColumn,
   onAutoFitAllColumns,
   onResetColumnWidths,
@@ -223,6 +264,30 @@ export const FileListColumnMenu: React.FC<FileListColumnMenuProps> = ({
           </button>
         );
       })}
+      {allPluginColumns.length > 0 && onTogglePluginColumn && (
+        <>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          {allPluginColumns.map((pCol) => {
+            const checked = !hiddenPluginColumns.includes(pCol.fullKey);
+            return (
+              <button
+                key={pCol.fullKey}
+                type="button"
+                onClick={() => onTogglePluginColumn(pCol.fullKey)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] text-left"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  readOnly
+                  className="accent-[var(--accent)] pointer-events-none"
+                />
+                <span className="truncate">{pCol.column.label}</span>
+              </button>
+            );
+          })}
+        </>
+      )}
       <div className="my-1 border-t border-[var(--border-subtle)]" />
       <button
         type="button"

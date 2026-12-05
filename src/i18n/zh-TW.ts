@@ -112,6 +112,7 @@ export const zhTW: Translations = {
     syncCloud: "僅限雲端",
     syncAvailable: "可在此裝置使用",
     syncPinned: "永遠保留在此裝置上",
+    pluginColumnsTitle: "外掛自訂欄位",
   },
   status: {
     items: "個項目",
@@ -525,5 +526,13 @@ export const zhTW: Translations = {
     vfsSchemesLabel: "通訊協定：{schemes}",
     previewersCount: "{count} 個預覽器",
     columnsCount: "{count} 個自訂欄位",
+    importZip: "匯入 .zip",
+    importingZip: "安裝中...",
+    importSuccess: "已從 ZIP 安裝外掛程式",
+    importTooLarge: "外掛 ZIP 壓縮檔超過 32 MB 上限",
+    uninstall: "解除安裝",
+    uninstallConfirm: "確定要解除安裝 {name} 嗎？",
+    uninstallRemoveData: "同時刪除已儲存的外掛設定",
+    uninstallSuccess: "已解除安裝外掛程式",
   },
 };

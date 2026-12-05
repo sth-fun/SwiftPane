@@ -58,9 +58,11 @@ export function matchesPluginWhen(
   return true;
 }
 
-export function collectMatchingContextActions(
+function collectMatchingActionsForLocation(
   overview: PluginsOverview | null,
   ctx: ActionMatchInput,
+  location: "contextMenu" | "toolbar",
+  defaultWhenOmitted: boolean,
   trippedIds?: ReadonlySet<string>
 ): ResolvedPluginAction[] {
   if (!overview || overview.safeMode) return [];
@@ -77,10 +79,11 @@ export function collectMatchingContextActions(
       continue;
     }
     for (const action of plugin.contributes.actions) {
-      if (
-        action.locations.length > 0 &&
-        !action.locations.includes("contextMenu")
-      ) {
+      const matchesLocation =
+        action.locations.length === 0
+          ? defaultWhenOmitted
+          : action.locations.includes(location);
+      if (!matchesLocation) {
         continue;
       }
       if (plugin.kind === "declarative" && !action.command) continue;
@@ -94,6 +97,34 @@ export function collectMatchingContextActions(
     }
   }
   return results;
+}
+
+export function collectMatchingContextActions(
+  overview: PluginsOverview | null,
+  ctx: ActionMatchInput,
+  trippedIds?: ReadonlySet<string>
+): ResolvedPluginAction[] {
+  return collectMatchingActionsForLocation(
+    overview,
+    ctx,
+    "contextMenu",
+    true,
+    trippedIds
+  );
+}
+
+export function collectMatchingToolbarActions(
+  overview: PluginsOverview | null,
+  ctx: ActionMatchInput,
+  trippedIds?: ReadonlySet<string>
+): ResolvedPluginAction[] {
+  return collectMatchingActionsForLocation(
+    overview,
+    ctx,
+    "toolbar",
+    false,
+    trippedIds
+  );
 }
 
 export function makePluginColumnKey(pluginId: string, colId: string): string {

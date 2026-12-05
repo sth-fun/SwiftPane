@@ -29,6 +29,8 @@ export type OverlaySlice = Pick<
   | "reloadPlugins"
   | "setPluginEnabled"
   | "savePluginSettings"
+  | "installPluginZip"
+  | "uninstallPlugin"
 >;
 
 export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
@@ -98,6 +100,31 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   savePluginSettings: async (pluginId, settings) => {
     try {
       const pluginsOverview = await api.savePluginSettings(pluginId, settings);
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
+      set({ pluginsOverview });
+      return true;
+    } catch (err) {
+      get().showToast(String(err), "error");
+      return false;
+    }
+  },
+  installPluginZip: async (bytes) => {
+    pluginWorkerHost.setToastHandler((msg, kind) => get().showToast(msg, kind));
+    try {
+      const pluginsOverview = await api.installPluginZip(bytes);
+      pluginWorkerHost.reloadAll();
+      pluginWorkerHost.syncWithOverview(pluginsOverview);
+      set({ pluginsOverview });
+      return true;
+    } catch (err) {
+      get().showToast(String(err), "error");
+      return false;
+    }
+  },
+  uninstallPlugin: async (pluginId, removeData) => {
+    try {
+      const pluginsOverview = await api.uninstallPlugin(pluginId, removeData);
+      pluginWorkerHost.resetPlugin(pluginId);
       pluginWorkerHost.syncWithOverview(pluginsOverview);
       set({ pluginsOverview });
       return true;

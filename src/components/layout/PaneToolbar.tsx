@@ -1,4 +1,11 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ArrowRightLeft,
   ClipboardCopy,
@@ -12,6 +19,7 @@ import {
   Info,
   MoreHorizontal,
   MoveRight,
+  Puzzle,
   Scissors,
   SlidersHorizontal,
   Terminal,
@@ -30,6 +38,9 @@ import { isVirtualPath } from "../../lib/folderPrefs";
 import { getTransferTargetPane } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import { TOOLBAR_ACTION_MAP, type ToolbarActionMeta } from "../../lib/toolbarActions";
+import { collectMatchingToolbarActions } from "../../plugins/registry";
+import { runResolvedPluginAction } from "../../plugins/runAction";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PaneId, ToolbarActionId, ToolbarItem } from "../../types";
 import { PopupMenuContainer } from "../common/PopupMenu";
@@ -135,7 +146,20 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
   const setToolbarEnabled = useAppStore((s) => s.setToolbarEnabled);
   const defaultTerminal = useAppStore((s) => s.defaultTerminal);
   const availableTerminals = useAppStore((s) => s.availableTerminals);
+  const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
+
+  const workerStats = useSyncExternalStore(
+    (cb) => pluginWorkerHost.subscribe(cb),
+    () => pluginWorkerHost.getSnapshot()
+  );
+  const trippedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, st] of Object.entries(workerStats)) {
+      if (st.status === "tripped") ids.add(id);
+    }
+    return ids;
+  }, [workerStats]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
@@ -238,11 +262,31 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
     return Math.max(76, Math.ceil(label.length * 7.5 + 36));
   };
 
+  const pluginToolbarActions = useMemo(
+    () =>
+      collectMatchingToolbarActions(
+        pluginsOverview,
+        {
+          isBlankArea: selectedEntries.length === 0,
+          entries: selectedEntries,
+          cwd,
+        },
+        trippedIds
+      ),
+    [pluginsOverview, selectedEntries, cwd, trippedIds]
+  );
+
+  const pluginReserveWidth = useMemo(() => {
+    if (pluginToolbarActions.length === 0) return 0;
+    const perItem = toolbarDisplayMode === "icons" ? 30 : 96;
+    return 12 + pluginToolbarActions.length * perItem;
+  }, [pluginToolbarActions.length, toolbarDisplayMode]);
+
   const { visibleItems, overflowItems } = useMemo(() => {
     if (safeItems.length === 0 || containerWidth <= 0) {
       return { visibleItems: safeItems, overflowItems: [] as ToolbarItem[] };
     }
-    const available = Math.max(0, containerWidth - 16);
+    const available = Math.max(0, containerWidth - 16 - pluginReserveWidth);
     const total = safeItems.reduce((sum, item) => sum + estimateItemWidth(item), 0);
     if (total <= available) {
       return { visibleItems: safeItems, overflowItems: [] as ToolbarItem[] };
@@ -267,7 +311,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
       visibleItems: cleanedOverflow.length === 0 ? safeItems : rawVisible,
       overflowItems: cleanedOverflow,
     };
-  }, [safeItems, containerWidth, toolbarDisplayMode, t]);
+  }, [safeItems, containerWidth, toolbarDisplayMode, t, pluginReserveWidth]);
 
   const executeAction = async (id: ToolbarActionId, shiftKey = false) => {
     setActivePane(paneId);
@@ -429,6 +473,48 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
               </button>
             );
           })}
+          {pluginToolbarActions.length > 0 && (
+            <>
+              <div className="w-[1px] h-3.5 bg-[var(--border-strong)] mx-1 shrink-0" />
+              {pluginToolbarActions.map((item) => {
+                const targetPaths =
+                  runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
+                const pluginRecord = pluginsOverview?.plugins.find(
+                  (p) => p.id === item.pluginId
+                );
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    title={`${item.pluginName}: ${item.action.title}`}
+                    onClick={() => {
+                      setActivePane(paneId);
+                      setOverflowPos(null);
+                      void runResolvedPluginAction(
+                        item,
+                        pluginRecord,
+                        {
+                          cwd,
+                          paths: targetPaths,
+                          isBlankArea: selectedEntries.length === 0,
+                        },
+                        t,
+                        showToast
+                      );
+                    }}
+                    className={`h-[24px] rounded-[5px] flex items-center justify-center gap-1.5 text-[11.5px] whitespace-nowrap shrink-0 transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
+                      toolbarDisplayMode === "icons-labels" ? "px-2" : "w-[28px]"
+                    }`}
+                  >
+                    <Puzzle className="w-3.5 h-3.5 shrink-0" />
+                    {toolbarDisplayMode === "icons-labels" && (
+                      <span>{item.action.title}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </>
+          )}
         </div>
       )}
 
@@ -489,6 +575,48 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
               </button>
             );
           })}
+          {pluginToolbarActions.length > 0 && (
+            <>
+              <div className="w-[1px] h-3.5 bg-[var(--border-strong)] mx-1 shrink-0" />
+              {pluginToolbarActions.map((item) => {
+                const targetPaths =
+                  runtime.selectedPaths.length > 0 ? runtime.selectedPaths : [cwd];
+                const pluginRecord = pluginsOverview?.plugins.find(
+                  (p) => p.id === item.pluginId
+                );
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    title={`${item.pluginName}: ${item.action.title}`}
+                    onClick={() => {
+                      setActivePane(paneId);
+                      setOverflowPos(null);
+                      void runResolvedPluginAction(
+                        item,
+                        pluginRecord,
+                        {
+                          cwd,
+                          paths: targetPaths,
+                          isBlankArea: selectedEntries.length === 0,
+                        },
+                        t,
+                        showToast
+                      );
+                    }}
+                    className={`h-[24px] rounded-[5px] flex items-center justify-center gap-1.5 text-[11.5px] whitespace-nowrap shrink-0 transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
+                      toolbarDisplayMode === "icons-labels" ? "px-2" : "w-[28px]"
+                    }`}
+                  >
+                    <Puzzle className="w-3.5 h-3.5 shrink-0" />
+                    {toolbarDisplayMode === "icons-labels" && (
+                      <span>{item.action.title}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </>
+          )}
         </div>
       )}
 

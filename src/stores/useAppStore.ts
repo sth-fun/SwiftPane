@@ -274,6 +274,22 @@ export function mergePersistedState(
       currentState.toolbarDisplayMode
     ),
     toolbarItems,
+    hiddenPluginColumns: Array.isArray(persisted.hiddenPluginColumns)
+      ? persisted.hiddenPluginColumns.filter(
+          (k): k is string => typeof k === "string" && k.startsWith("plugin:")
+        )
+      : currentState.hiddenPluginColumns,
+    pluginColumnWidths:
+      persisted.pluginColumnWidths && typeof persisted.pluginColumnWidths === "object"
+        ? Object.fromEntries(
+            Object.entries(persisted.pluginColumnWidths)
+              .filter(
+                ([k, v]) =>
+                  k.startsWith("plugin:") && typeof v === "number" && Number.isFinite(v)
+              )
+              .map(([k, v]) => [k, Math.max(60, Math.min(600, Math.round(v as number)))])
+          )
+        : currentState.pluginColumnWidths,
     tabs,
     activeTabId,
   };
@@ -308,6 +324,8 @@ export const useAppStore = create<AppState>()(
         defaultTerminal: state.defaultTerminal,
         visibleColumns: state.visibleColumns,
         columnWidths: state.columnWidths,
+        hiddenPluginColumns: state.hiddenPluginColumns,
+        pluginColumnWidths: state.pluginColumnWidths,
         dateFormat: state.dateFormat,
         sizeFormat: state.sizeFormat,
         rememberFolderSort: state.rememberFolderSort,

@@ -38,6 +38,7 @@ import {
   groupContextMenuActions,
 } from "../../plugins/registry";
 import type { ResolvedPluginAction } from "../../plugins/types";
+import { runResolvedPluginAction } from "../../plugins/runAction";
 import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import {
@@ -170,38 +171,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     const pluginRecord = pluginsOverview?.plugins.find(
       (p) => p.id === item.pluginId
     );
-    if (!item.action.command && pluginRecord?.kind === "script") {
-      return closeAndRun(() =>
-        pluginWorkerHost
-          .invokeAction(pluginRecord, item.action.id, actionCtx)
-          .then((res) => {
-            if (res?.message) {
-              showToast(res.message);
-            }
-            if (res?.refresh) {
-              return refreshBothPanes();
-            }
-            return undefined;
-          })
-          .catch((err) => showToast(String(err), "error"))
-      );
-    }
     return closeAndRun(() =>
-      api
-        .executePluginAction(item.pluginId, item.action.id, actionCtx)
-        .then((res) => {
-          if (res.timedOut) {
-            showToast(t.plugins.actionTimedOut, "error");
-          } else if (res.exitCode !== null && res.exitCode !== 0) {
-            const detail = res.stderr.trim() || String(res.exitCode);
-            showToast(
-              formatMessage(t.plugins.actionFailed, { error: detail }),
-              "error"
-            );
-          }
-          return refreshBothPanes();
-        })
-        .catch((err) => showToast(String(err), "error"))
+      runResolvedPluginAction(item, pluginRecord, actionCtx, t, showToast)
     );
   };
 

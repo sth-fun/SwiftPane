@@ -70,6 +70,8 @@ export interface AppState {
   defaultTerminal: string;
   visibleColumns: ColumnKey[];
   columnWidths: Record<ColumnKey, number>;
+  hiddenPluginColumns: string[];
+  pluginColumnWidths: Record<string, number>;
   dateFormat: DateFormatMode;
   sizeFormat: SizeFormatMode;
   rememberFolderSort: boolean;
@@ -140,6 +142,8 @@ export interface AppState {
   setColumnWidths: (widths: Record<ColumnKey, number>) => void;
   resetColumnWidths: () => void;
   resetColumns: () => void;
+  togglePluginColumn: (fullKey: string) => void;
+  setPluginColumnWidth: (fullKey: string, width: number) => void;
   setDateFormat: (mode: DateFormatMode) => void;
   setSizeFormat: (mode: SizeFormatMode) => void;
   setRememberFolderSort: (enabled: boolean) => void;
@@ -205,6 +209,8 @@ export interface AppState {
     pluginId: string,
     settings: Record<string, PluginSettingValue>
   ) => Promise<boolean>;
+  installPluginZip: (bytes: number[]) => Promise<boolean>;
+  uninstallPlugin: (pluginId: string, removeData: boolean) => Promise<boolean>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;

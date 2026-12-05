@@ -80,6 +80,10 @@ export const api = {
       cwd,
       timeoutMs,
     }),
+  installPluginZip: (bytes: number[]) =>
+    invoke<PluginsOverview>("install_plugin_zip", { bytes }),
+  uninstallPlugin: (pluginId: string, removeData: boolean) =>
+    invoke<PluginsOverview>("uninstall_plugin", { pluginId, removeData }),
 
   copyItems: (sources: string[], destDir: string) =>
     invoke<void>("copy_items", { sources, destDir }),

@@ -112,6 +112,7 @@ export const ja: Translations = {
     syncCloud: "オンラインのみ",
     syncAvailable: "このデバイスで利用可能",
     syncPinned: "常にこのデバイス上に保持",
+    pluginColumnsTitle: "プラグイン列",
   },
   status: {
     items: "個の項目",
@@ -525,5 +526,13 @@ export const ja: Translations = {
     vfsSchemesLabel: "スキーム: {schemes}",
     previewersCount: "プレビュー {count} 件",
     columnsCount: "列 {count} 件",
+    importZip: ".zip をインポート",
+    importingZip: "インストール中...",
+    importSuccess: "ZIP からプラグインをインストールしました",
+    importTooLarge: "プラグイン ZIP が 32 MB の上限を超えています",
+    uninstall: "アンインストール",
+    uninstallConfirm: "{name} をアンインストールしますか？",
+    uninstallRemoveData: "保存済み設定も削除する",
+    uninstallSuccess: "プラグインをアンインストールしました",
   },
 };

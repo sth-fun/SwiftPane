@@ -60,10 +60,14 @@ export const FileList: React.FC<FileListProps> = ({
   const doubleClickBlankToGoUp = useAppStore((s) => s.doubleClickBlankToGoUp);
   const visibleColumns = useAppStore((s) => s.visibleColumns);
   const columnWidths = useAppStore((s) => s.columnWidths);
+  const hiddenPluginColumns = useAppStore((s) => s.hiddenPluginColumns);
+  const pluginColumnWidths = useAppStore((s) => s.pluginColumnWidths);
   const dateFormat = useAppStore((s) => s.dateFormat);
   const sizeFormat = useAppStore((s) => s.sizeFormat);
   const setColumnWidth = useAppStore((s) => s.setColumnWidth);
   const setColumnWidths = useAppStore((s) => s.setColumnWidths);
+  const setPluginColumnWidth = useAppStore((s) => s.setPluginColumnWidth);
+  const togglePluginColumn = useAppStore((s) => s.togglePluginColumn);
   const resetColumnWidths = useAppStore((s) => s.resetColumnWidths);
   const reorderColumn = useAppStore((s) => s.reorderColumn);
   const toggleColumn = useAppStore((s) => s.toggleColumn);
@@ -123,9 +127,14 @@ export const FileList: React.FC<FileListProps> = ({
     }
     return ids;
   }, [workerStats]);
-  const pluginColumns = useMemo(
+  const allPluginColumns = useMemo(
     () => getActivePluginColumns(pluginsOverview, trippedIds),
     [pluginsOverview, trippedIds]
+  );
+  const pluginColumns = useMemo(
+    () =>
+      allPluginColumns.filter((c) => !hiddenPluginColumns.includes(c.fullKey)),
+    [allPluginColumns, hiddenPluginColumns]
   );
 
   const pluginCellCacheRef = useRef<Map<string, string>>(new Map());
@@ -269,11 +278,13 @@ export const FileList: React.FC<FileListProps> = ({
 
   const {
     activeResize,
+    activePluginResize,
     dragCol,
     gridTemplate,
     containerMinWidth,
     suppressNextSortClickRef,
     startResize,
+    startPluginResize,
     startColumnReorder,
     autoFitColumn,
     autoFitAllColumns,
@@ -281,6 +292,7 @@ export const FileList: React.FC<FileListProps> = ({
     visibleColumns,
     pluginColumns,
     columnWidths,
+    pluginColumnWidths,
     dateFormat,
     sizeFormat,
     locale,
@@ -290,6 +302,7 @@ export const FileList: React.FC<FileListProps> = ({
     scrollParentRef,
     setColumnWidth,
     setColumnWidths,
+    setPluginColumnWidth,
     reorderColumn,
   });
 
@@ -729,12 +742,14 @@ export const FileList: React.FC<FileListProps> = ({
               sortDirection={currentTab.sortDirection}
               gridTemplate={gridTemplate}
               activeResizeCol={activeResize?.col ?? null}
+              activePluginResizeKey={activePluginResize?.fullKey ?? null}
               dragCol={dragCol}
               suppressNextSortClickRef={suppressNextSortClickRef}
               t={t}
               onSort={setTabSort}
               onAutoFitColumn={autoFitColumn}
               onStartResize={startResize}
+              onStartPluginResize={startPluginResize}
               onStartColumnReorder={startColumnReorder}
               onColumnContextMenu={handleColumnContextMenu}
             />
@@ -931,11 +946,14 @@ export const FileList: React.FC<FileListProps> = ({
           targetCol={colMenu.targetCol}
           cwd={cwd}
           visibleColumns={visibleColumns}
+          allPluginColumns={allPluginColumns}
+          hiddenPluginColumns={hiddenPluginColumns}
           rememberFolderSort={rememberFolderSort}
           sortField={currentTab.sortField}
           sortDirection={currentTab.sortDirection}
           t={t}
           onToggleColumn={toggleColumn}
+          onTogglePluginColumn={togglePluginColumn}
           onAutoFitColumn={autoFitColumn}
           onAutoFitAllColumns={autoFitAllColumns}
           onResetColumnWidths={resetColumnWidths}

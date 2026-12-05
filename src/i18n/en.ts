@@ -110,6 +110,7 @@ export const en = {
     syncCloud: "Cloud Only",
     syncAvailable: "On Device",
     syncPinned: "Always Local",
+    pluginColumnsTitle: "Plugin Columns",
   },
   status: {
     items: "items",
@@ -524,6 +525,14 @@ export const en = {
     vfsSchemesLabel: "Schemes: {schemes}",
     previewersCount: "{count} Previewer(s)",
     columnsCount: "{count} Column(s)",
+    importZip: "Import .zip",
+    importingZip: "Installing...",
+    importSuccess: "Plugin installed from ZIP",
+    importTooLarge: "Plugin ZIP exceeds 32 MB limit",
+    uninstall: "Uninstall",
+    uninstallConfirm: "Uninstall {name}?",
+    uninstallRemoveData: "Also delete saved settings",
+    uninstallSuccess: "Plugin uninstalled",
   },
 } as const;
 
