@@ -1,11 +1,14 @@
 import {
+  SUPPORTED_LOCALES,
   clearCommunityLocales,
+  detectSystemLocale,
   getCommunityLocales,
   registerCommunityLocale,
 } from "../../i18n";
 import { syncBackendDirectoryProviders } from "../../lib/directoryProvider";
 import { normalizeFolderKey } from "../../lib/folderPrefs";
 import { api } from "../../lib/tauri";
+import { applyPluginThemeCss } from "../../plugins/registry";
 import type { PluginsOverview } from "../../plugins/types";
 import { pluginWorkerHost } from "../../plugins/workerHost";
 import type { AppSlice, AppState } from "../types";
@@ -41,6 +44,7 @@ export type OverlaySlice = Pick<
   | "installPluginZip"
   | "uninstallPlugin"
   | "applyIconPack"
+  | "applyPluginTheme"
 >;
 
 export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
@@ -55,6 +59,7 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
   lastFsChangedPath: null,
   pluginsOverview: null,
   activeIconPack: null,
+  activePluginThemeKey: null,
   communityLocales: [],
 
   setPreviewTarget: (previewTarget) => set({ previewTarget }),
@@ -149,6 +154,10 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       if (get().activeIconPackKey?.startsWith(`${pluginId}:`)) {
         get().setActiveIconPackKey(null);
       }
+      if (get().activePluginThemeKey?.startsWith(`${pluginId}:`)) {
+        applyPluginThemeCss(null);
+        set({ activePluginThemeKey: null });
+      }
       set({ pluginsOverview });
       await syncDeclarativeAssets(pluginsOverview, get, set);
       void api.listProviders?.()?.then(syncBackendDirectoryProviders).catch(() => {});
@@ -176,6 +185,24 @@ export const createOverlaySlice: AppSlice<OverlaySlice> = (set, get) => ({
       get().showToast(String(err), "error");
     }
   },
+  applyPluginTheme: async (key) => {
+    if (!key) {
+      applyPluginThemeCss(null);
+      set({ activePluginThemeKey: null });
+      return;
+    }
+    const sep = key.indexOf(":");
+    if (sep <= 0) return;
+    const pluginId = key.slice(0, sep);
+    const themeId = key.slice(sep + 1);
+    try {
+      const css = await api.getPluginThemeCss(pluginId, themeId);
+      applyPluginThemeCss(css);
+      set({ activePluginThemeKey: key });
+    } catch (err) {
+      get().showToast(String(err), "error");
+    }
+  },
 });
 
 async function syncDeclarativeAssets(
@@ -185,7 +212,15 @@ async function syncDeclarativeAssets(
 ): Promise<void> {
   clearCommunityLocales();
   if (!overview || overview.safeMode) {
-    set({ communityLocales: [], activeIconPack: null });
+    applyPluginThemeCss(null);
+    const curLocale = get().locale;
+    const isBuiltinLocale = (SUPPORTED_LOCALES as readonly string[]).includes(curLocale);
+    set({
+      communityLocales: [],
+      activeIconPack: null,
+      activePluginThemeKey: null,
+      ...(isBuiltinLocale ? {} : { locale: detectSystemLocale() }),
+    });
     return;
   }
 
@@ -204,15 +239,40 @@ async function syncDeclarativeAssets(
     }
   }
   const loadedLocales = getCommunityLocales();
+  const curLocale = get().locale;
   const preferredCommunity = get().communityLocaleKey;
   if (
     preferredCommunity &&
     loadedLocales.some((loc) => loc.code === preferredCommunity) &&
-    get().locale !== preferredCommunity
+    curLocale !== preferredCommunity
   ) {
     set({ communityLocales: loadedLocales, locale: preferredCommunity });
+  } else if (
+    !(SUPPORTED_LOCALES as readonly string[]).includes(curLocale) &&
+    !loadedLocales.some((loc) => loc.code === curLocale)
+  ) {
+    set({
+      communityLocales: loadedLocales,
+      locale: detectSystemLocale(),
+      communityLocaleKey: null,
+    });
   } else {
     set({ communityLocales: loadedLocales });
+  }
+
+  const activeThemeKey = get().activePluginThemeKey;
+  if (activeThemeKey) {
+    const tSep = activeThemeKey.indexOf(":");
+    const tPluginId = tSep > 0 ? activeThemeKey.slice(0, tSep) : "";
+    const tThemeId = tSep > 0 ? activeThemeKey.slice(tSep + 1) : "";
+    const themeOwner = overview.plugins.find(
+      (p) => p.id === tPluginId && p.enabled && p.status !== "error"
+    );
+    const hasTheme = themeOwner?.contributes.themes.some((th) => th.id === tThemeId);
+    if (!themeOwner || !hasTheme) {
+      applyPluginThemeCss(null);
+      set({ activePluginThemeKey: null });
+    }
   }
 
   const activeKey = get().activeIconPackKey;

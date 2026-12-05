@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
-import { applyPluginThemeCss } from "../../../plugins/registry";
 import type {
   PluginKind,
   PluginRecord,
@@ -70,6 +69,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const uninstallPlugin = useAppStore((s) => s.uninstallPlugin);
   const activeIconPackKey = useAppStore((s) => s.activeIconPackKey);
   const applyIconPack = useAppStore((s) => s.applyIconPack);
+  const activePluginThemeKey = useAppStore((s) => s.activePluginThemeKey);
+  const applyPluginTheme = useAppStore((s) => s.applyPluginTheme);
   const activePane = useAppStore((s) => s.activePane);
   const navigatePane = useAppStore((s) => s.navigatePane);
   const showToast = useAppStore((s) => s.showToast);
@@ -92,7 +93,6 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
   const [drafts, setDrafts] = useState<
     Record<string, Record<string, PluginSettingValue>>
   >({});
-  const [activeThemeKey, setActiveThemeKey] = useState<string | null>(null);
 
   useEffect(() => {
     void loadPlugins();
@@ -111,10 +111,6 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     setTogglingId(pluginId);
     try {
       await setPluginEnabled(pluginId, nextEnabled);
-      if (!nextEnabled && activeThemeKey?.startsWith(`${pluginId}:`)) {
-        applyPluginThemeCss(null);
-        setActiveThemeKey(null);
-      }
     } finally {
       setTogglingId(null);
     }
@@ -132,18 +128,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
 
   const handleToggleTheme = async (pluginId: string, themeId: string) => {
     const key = `${pluginId}:${themeId}`;
-    if (activeThemeKey === key) {
-      applyPluginThemeCss(null);
-      setActiveThemeKey(null);
-      return;
-    }
-    try {
-      const css = await api.getPluginThemeCss(pluginId, themeId);
-      applyPluginThemeCss(css);
-      setActiveThemeKey(key);
-    } catch (err) {
-      showToast(String(err), "error");
-    }
+    await applyPluginTheme(activePluginThemeKey === key ? null : key);
   };
 
   const toggleConfigPanel = (plugin: PluginRecord) => {
@@ -221,10 +206,6 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
     try {
       const ok = await uninstallPlugin(pluginId, removeDataOnUninstall);
       if (ok) {
-        if (activeThemeKey?.startsWith(`${pluginId}:`)) {
-          applyPluginThemeCss(null);
-          setActiveThemeKey(null);
-        }
         if (expandedConfigId === pluginId) {
           setExpandedConfigId(null);
         }
@@ -600,7 +581,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {plugin.contributes.themes.map((theme) => {
                         const key = `${plugin.id}:${theme.id}`;
-                        const active = activeThemeKey === key;
+                        const active = activePluginThemeKey === key;
                         return (
                           <button
                             key={theme.id}

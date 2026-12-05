@@ -121,6 +121,7 @@ export interface AppState {
   updateError: string | null;
   pluginsOverview: PluginsOverview | null;
   activeIconPack: ResolvedIconPackData | null;
+  activePluginThemeKey: string | null;
   communityLocales: CommunityLocaleInfo[];
 
   // Actions
@@ -222,6 +223,7 @@ export interface AppState {
   installPluginZip: (bytes: number[]) => Promise<boolean>;
   uninstallPlugin: (pluginId: string, removeData: boolean) => Promise<boolean>;
   applyIconPack: (key: string | null) => Promise<void>;
+  applyPluginTheme: (key: string | null) => Promise<void>;
 }
 
 export type AppSlice<T> = StateCreator<AppState, [], [], T>;
