@@ -40,18 +40,18 @@ SwiftPane stores user-specific runtime files separately outside `plugins\`:
 
 Separating the plugin package from runtime data guarantees that upgrading or overwriting `%APPDATA%\SwiftPane\plugins\<plugin-id>\` with a new version preserves all of the user's saved settings and enable state.
 
-### Installation & Troubleshooting
+### Installation, Upgrading & Uninstalling
 
-1. Open **Settings → Plugins** and click **Open Plugins Folder** (this opens `%APPDATA%\SwiftPane\plugins\`).
-2. Extract or copy your plugin folder (containing `manifest.json`) into that directory.
-3. Click **Reload** in **Settings → Plugins**.
-4. To troubleshoot plugins at startup, launch SwiftPane in Safe Mode:
+- **One-click ZIP Install**: Open **Settings → Plugins** and click **Import .zip** to install or upgrade a `.zip` plugin package (containing `manifest.json` at its root or inside one top-level folder; max 32 MB compressed / 50 MB extracted, Zip-Slip protected). Upgrading replaces the plugin folder cleanly while preserving all user settings in `%APPDATA%\SwiftPane\plugin-data\`.
+- **Manual Install**: Click **Open Plugins Folder**, copy your plugin folder into `%APPDATA%\SwiftPane\plugins\`, and click **Reload**.
+- **Uninstall**: Click the trash icon on any user plugin card to remove its folder cleanly, with an option to also delete or retain its saved settings in `plugin-data\`.
+- **Safe Mode**: To troubleshoot plugins at startup, launch SwiftPane in Safe Mode:
 
 ```powershell
 SwiftPane.exe --safe-mode
 ```
 
-In Safe Mode, all plugin actions and themes are temporarily disabled regardless of persisted enable state.
+In Safe Mode, all plugin actions, themes, workers, and VFS providers are temporarily disabled regardless of persisted enable state.
 
 ---
 
@@ -100,7 +100,7 @@ Each entry in `contributes.actions` adds a menu item (or submenu item) when the 
 | :--- | :--- | :--- |
 | `id` | `string` | Unique action ID within the plugin (e.g. `"compress-zip"`). |
 | `title` | `string` | Label shown in the context menu. |
-| `locations` | `string[]` | Supported: `["contextMenu"]` (defaults to context menu if omitted). |
+| `locations` | `string[]` | Supported: `"contextMenu"` (default when omitted) and `"toolbar"` (mounts matching action buttons onto each pane's top action toolbar). |
 | `group` | `string` | Optional submenu group name. Actions sharing the same `group` within a plugin are automatically nested under a `<group> ▸` submenu. |
 | `when` | `object` | Optional visibility predicate (see below). |
 | `command` | `object` | Executable specification (`program`, `args`, `cwd`, `timeoutMs`, `detached`). |
@@ -285,6 +285,7 @@ L1 script plugins execute lazily inside an isolated browser **Web Worker** — c
 - **`contributes.columns`** *(requires `"ui:column"`)*:
   - Fields: `id`, `label`, optional `defaultWidth` (`60`–`400`, default `120`), optional `align` (`"left"` | `"right"`).
   - SwiftPane only invokes column resolvers for **currently visible virtualized rows** (debounced, batched up to 30 items, cached by `path + modifiedMs`) — never blocking directory scans.
+  - Users can toggle each plugin column's visibility from the header right-click menu or **Settings → Columns**, and drag its right edge in the header to resize and persist its width (`60`–`600 px`).
 - **`contributes.actions`** *(omit `command` to handle in JS)*:
   - Script actions can return `{ message?: string, refresh?: boolean }` to display a toast or refresh file panes.
 
