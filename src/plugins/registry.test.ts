@@ -453,4 +453,86 @@ describe("plugin registry matching", () => {
     expect(actionsZh[0].action.title).toBe("在 VS Code 中打开");
     expect(actionsZh[0].action.group).toBe("在 VS Code 中打开");
   });
+
+  it("collects and localizes script dynamic submenus for context menu while skipping toolbar", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\Plugins",
+      plugins: [
+        {
+          id: "com.example.dyn",
+          name: "Dynamic Submenu Plugin",
+          version: "1.0.0",
+          description: "",
+          maintainer: "Example",
+          kind: "script",
+          source: "user",
+          status: "idle",
+          enabled: true,
+          permissions: ["ui:action"],
+          settings: {},
+          i18n: {
+            en: { loading: "Loading items..." },
+            "zh-cn": { loading: "正在加载..." },
+          },
+          error: null,
+          contributes: {
+            themes: [],
+            settings: [],
+            actions: [
+              {
+                id: "with-loading",
+                title: "Branches",
+                locations: ["contextMenu", "toolbar"],
+                submenu: {
+                  dynamic: true,
+                  loadingLabel: "%loading%",
+                  timeoutMs: 1200,
+                },
+              },
+              {
+                id: "no-loading",
+                title: "Fast Menu",
+                locations: ["contextMenu"],
+                submenu: {
+                  dynamic: true,
+                  loadingLabel: "   ",
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const toolbar = collectMatchingToolbarActions(overview, {
+      isBlankArea: true,
+      entries: [],
+      cwd: "D:\\Work",
+    });
+    expect(toolbar).toHaveLength(0);
+
+    const matched = collectMatchingContextActions(
+      overview,
+      { isBlankArea: true, entries: [], cwd: "D:\\Work" },
+      undefined,
+      "zh-CN"
+    );
+    const entries = groupContextMenuActions(matched);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      kind: "dynamic-submenu",
+      key: "com.example.dyn:with-loading",
+      label: "Branches",
+      loadingLabel: "正在加载...",
+      timeoutMs: 1200,
+    });
+    expect(entries[1]).toMatchObject({
+      kind: "dynamic-submenu",
+      key: "com.example.dyn:no-loading",
+      label: "Fast Menu",
+      loadingLabel: null,
+      timeoutMs: null,
+    });
+  });
 });

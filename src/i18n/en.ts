@@ -200,6 +200,9 @@ export const en = {
     showMoreOptions: "Show more options (System)",
     shiftRightClick: "Shift+RClick",
     quickPreview: "Quick Preview",
+    submenuEmpty: "No actions available",
+    submenuTimeout: "Menu timed out",
+    submenuError: "Failed to load menu",
   },
   preview: {
     loading: "Loading preview...",

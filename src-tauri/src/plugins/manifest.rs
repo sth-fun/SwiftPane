@@ -63,6 +63,17 @@ pub struct PluginCommandSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PluginActionSubmenuSpec {
+    #[serde(default)]
+    pub dynamic: bool,
+    #[serde(default)]
+    pub loading_label: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginActionContribution {
     pub id: String,
     pub title: String,
@@ -70,6 +81,8 @@ pub struct PluginActionContribution {
     pub locations: Vec<String>,
     #[serde(default)]
     pub group: Option<String>,
+    #[serde(default)]
+    pub submenu: Option<PluginActionSubmenuSpec>,
     #[serde(default)]
     pub when: Option<PluginWhenClause>,
     #[serde(default)]
@@ -446,6 +459,40 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), String> {
     for action in &manifest.contributes.actions {
         if action.id.trim().is_empty() || action.title.trim().is_empty() {
             return Err("Action contribution id and title cannot be empty".to_string());
+        }
+        if let Some(submenu) = &action.submenu {
+            if submenu.dynamic {
+                if manifest.kind != PluginKind::Script {
+                    return Err(format!(
+                        "Action '{}' dynamic submenu requires a script plugin",
+                        action.id
+                    ));
+                }
+                if action.command.is_some() {
+                    return Err(format!(
+                        "Action '{}' cannot combine 'command' with a dynamic submenu",
+                        action.id
+                    ));
+                }
+                if action
+                    .group
+                    .as_deref()
+                    .is_some_and(|g| !g.trim().is_empty())
+                {
+                    return Err(format!(
+                        "Action '{}' cannot combine 'group' with a dynamic submenu",
+                        action.id
+                    ));
+                }
+                if let Some(ms) = submenu.timeout_ms {
+                    if !(200..=10_000).contains(&ms) {
+                        return Err(format!(
+                            "Action '{}' submenu timeoutMs must be between 200 and 10000",
+                            action.id
+                        ));
+                    }
+                }
+            }
         }
         if let Some(cmd) = &action.command {
             if cmd.program.trim().is_empty() {
@@ -1081,11 +1128,11 @@ mod tests {
         expand_command_args, expand_config_placeholders, extract_safe_theme_css,
         resolve_effective_settings, sanitize_svg_to_data_url, validate_and_merge_settings,
         validate_locale_code, validate_manifest, validate_plugin_id, validate_relative_plugin_path,
-        PluginActionContext, PluginActionContribution, PluginColumnContribution, PluginCommandSpec,
-        PluginContributes, PluginIconPackContribution, PluginKind, PluginLocaleContribution,
-        PluginManifest, PluginPreviewerContribution, PluginSearchProviderContribution,
-        PluginSettingField, PluginSettingOption, PluginSettingType, PluginVfsContribution,
-        PLUGIN_API_VERSION,
+        PluginActionContext, PluginActionContribution, PluginActionSubmenuSpec,
+        PluginColumnContribution, PluginCommandSpec, PluginContributes, PluginIconPackContribution,
+        PluginKind, PluginLocaleContribution, PluginManifest, PluginPreviewerContribution,
+        PluginSearchProviderContribution, PluginSettingField, PluginSettingOption,
+        PluginSettingType, PluginVfsContribution, PLUGIN_API_VERSION,
     };
     use crate::models::ProviderCapabilities;
     use serde_json::{json, Value};
@@ -1110,6 +1157,7 @@ mod tests {
                     title: "Open in VS Code".to_string(),
                     locations: vec!["contextMenu".to_string()],
                     group: None,
+                    submenu: None,
                     when: None,
                     command: Some(PluginCommandSpec {
                         program: "code".to_string(),
@@ -1437,5 +1485,76 @@ mod tests {
 
         search_manifest.permissions = vec!["ui:search".to_string()];
         assert!(validate_manifest(&search_manifest).is_ok());
+    }
+
+    #[test]
+    fn validates_dynamic_submenu_manifest_rules() {
+        let mut script_manifest = sample_manifest();
+        script_manifest.kind = PluginKind::Script;
+        script_manifest.main = Some("index.js".to_string());
+        script_manifest.permissions = vec!["ui:action".to_string()];
+        script_manifest.contributes.actions = vec![PluginActionContribution {
+            id: "dyn-menu".to_string(),
+            title: "Workspaces".to_string(),
+            locations: vec!["contextMenu".to_string()],
+            group: None,
+            submenu: Some(PluginActionSubmenuSpec {
+                dynamic: true,
+                loading_label: Some("%menu.loading%".to_string()),
+                timeout_ms: Some(1500),
+            }),
+            when: None,
+            command: None,
+        }];
+        assert!(validate_manifest(&script_manifest).is_ok());
+
+        // Optional loadingLabel and timeoutMs can both be omitted
+        let mut no_loading = script_manifest.clone();
+        no_loading.contributes.actions[0].submenu = Some(PluginActionSubmenuSpec {
+            dynamic: true,
+            loading_label: None,
+            timeout_ms: None,
+        });
+        assert!(validate_manifest(&no_loading).is_ok());
+
+        // Declarative plugins cannot use dynamic submenus
+        let mut decl = script_manifest.clone();
+        decl.kind = PluginKind::Declarative;
+        decl.main = None;
+        assert!(validate_manifest(&decl).is_err());
+
+        // Cannot combine dynamic submenu with command
+        let mut with_cmd = script_manifest.clone();
+        with_cmd.permissions.push("process:exec".to_string());
+        with_cmd.contributes.actions[0].command = Some(PluginCommandSpec {
+            program: "cmd".to_string(),
+            args: Vec::new(),
+            cwd: None,
+            timeout_ms: None,
+            detached: false,
+        });
+        assert!(validate_manifest(&with_cmd).is_err());
+
+        // Cannot combine dynamic submenu with static group
+        let mut with_group = script_manifest.clone();
+        with_group.contributes.actions[0].group = Some("Tools".to_string());
+        assert!(validate_manifest(&with_group).is_err());
+
+        // timeoutMs must stay within 200..=10000
+        let mut too_low = script_manifest.clone();
+        too_low.contributes.actions[0]
+            .submenu
+            .as_mut()
+            .unwrap()
+            .timeout_ms = Some(199);
+        assert!(validate_manifest(&too_low).is_err());
+
+        let mut too_high = script_manifest;
+        too_high.contributes.actions[0]
+            .submenu
+            .as_mut()
+            .unwrap()
+            .timeout_ms = Some(10_001);
+        assert!(validate_manifest(&too_high).is_err());
     }
 }

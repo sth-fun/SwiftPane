@@ -107,8 +107,9 @@ Each entry in `contributes.actions` adds a menu item (or submenu item) when the 
 | :--- | :--- | :--- |
 | `id` | `string` | Unique action ID within the plugin (e.g. `"compress-zip"`). |
 | `title` | `string` | Label shown in the context menu. |
-| `locations` | `string[]` | Supported: `"contextMenu"` (default when omitted) and `"toolbar"` (mounts matching action buttons onto each pane's top action toolbar). |
-| `group` | `string` | Optional submenu group name. Actions sharing the same `group` within a plugin are automatically nested under a `<group> ▸` submenu. |
+| `locations` | `string[]` | Supported: `"contextMenu"` (default when omitted) and `"toolbar"` (mounts matching action buttons onto each pane's top action toolbar; omitted for dynamic submenus). |
+| `group` | `string` | Optional static submenu group name. Actions sharing the same `group` within a plugin are automatically nested under an instant `<group> ▸` submenu with zero loading state (e.g., archive tools). |
+| `submenu` | `object` | Optional dynamic level-2 submenu config (`script` plugins only, cannot combine with `group` or `command`): `{ dynamic: true, loadingLabel?: string, timeoutMs?: number }`. Omit `loadingLabel` (or leave empty) to skip any loading placeholder when items resolve without slow external loading; `timeoutMs` defaults to `2500` (`200`–`10000`). |
 | `when` | `object` | Optional visibility predicate (see below). |
 | `command` | `object` | Executable specification (`program`, `args`, `cwd`, `timeoutMs`, `detached`). |
 
@@ -230,7 +231,7 @@ com.example.my-plugin\
     └── zh-CN.json     # Region-specific dictionary
 ```
 
-- **Placeholders in `manifest.json`**: Use `"%key%"` in user-facing string fields (`name`, `description`, `actions[].title` / `group`, `settings[].title` / `description` / `placeholder` / `options[].label`, `columns[].label`, `previewers[].title`, `searchProviders[].label` / `placeholder`, `themes[].label`, `iconPacks[].label`).
+- **Placeholders in `manifest.json`**: Use `"%key%"` in user-facing string fields (`name`, `description`, `actions[].title` / `group` / `submenu.loadingLabel`, `settings[].title` / `description` / `placeholder` / `options[].label`, `columns[].label`, `previewers[].title`, `searchProviders[].label` / `placeholder`, `themes[].label`, `iconPacks[].label`).
 - **Dictionary Format & Limits**: Each `i18n/<locale>.json` (named with a valid BCP-47 tag, up to `16` files / `64 KB` per file / `512` keys) must be a flat JSON object mapping keys to strings. Invalid files, nested objects, non-string values, and forbidden keys (`__proto__`, `constructor`, `prototype`) are ignored safely.
 - **Fallback Order**: Exact locale (`zh-CN`) → primary language prefix (`zh`) → `en` → raw manifest string (`%key%`).
 
@@ -354,6 +355,7 @@ Script plugins execute lazily inside an isolated browser **Web Worker** — comp
   - Users can toggle each plugin column's visibility from the header right-click menu or **Settings → Columns**, and drag its right edge in the header to resize and persist its width (`60`–`600 px`).
 - **`contributes.actions`** *(omit `command` to handle in JS)*:
   - Script actions can return `{ message?: string, refresh?: boolean }` to display a toast or refresh file panes.
+  - Actions with `submenu: { dynamic: true, loadingLabel?, timeoutMs? }` open the level-1 menu in `0 ms`, invoke `submenus[actionId](ctx)` when hovered/clicked (receiving `cwd`, `paths`, `isBlankArea`, returning `{ id, title, disabled?, danger?, shortcut?, payload? }` or `{ divider: true }` items up to `50`), and invoke `actions[actionId](ctx)` with `{ ...ctx, submenuItemId, payload }` when clicked. Set `loadingLabel` (supports `%key%`) for async sources, or omit it to wait silently without showing a loading placeholder.
 - **`contributes.searchProviders`** *(requires `"ui:search"`, `kind: "script"`)*:
   - Fields: `id`, `label`, optional `placeholder`.
   - When enabled, adds a provider selector next to each pane's filter box; typing triggers a debounced (`180 ms`) Worker search returning up to 200 `{ name, path, isDir?, subtitle? }` results for direct navigation/selection.
@@ -393,6 +395,13 @@ swiftpane.register({
       return { refresh: false };
     },
   },
+  submenus: {
+    "open-workspace": async (ctx) => [
+      { id: "ws-main", title: "Main Branch", payload: { branch: "main", cwd: ctx.cwd } },
+      { divider: true },
+      { id: "ws-new", title: "New Workspace..." },
+    ],
+  },
 });
 ```
 
@@ -413,7 +422,7 @@ Available namespaces on `swiftpane.api`:
 
 ### Watchdog, Logs & Circuit Breaker
 
-- Worker invocations time out after **5 s** (`previewers`/`columns`/`searchProviders`) or **10 s** (`actions`), immediately terminating hung Workers.
+- Worker invocations time out after **2.5 s** default (**200 ms**–**10 s** configurable) for dynamic `submenus`, **5 s** (`previewers`/`columns`/`searchProviders`), or **10 s** (`actions`), immediately terminating hung Workers. Hovering away or closing the context menu aborts an in-flight dynamic submenu request without tripping the circuit breaker.
 - **3 consecutive errors/timeouts within 60 s** trip the plugin circuit breaker (`Tripped` status), disabling further calls until you click **Restart** or **Reload** in **Settings → Plugins**.
 - Script plugin cards in **Settings → Plugins** provide a **Logs** panel showing startup, duration, error/timeout events, and `api.log(...)` messages with **Clear** support.
 

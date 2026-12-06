@@ -423,4 +423,111 @@ describe("PluginWorkerHost", () => {
     expect(api.i18n.t("greet", { name: "SwiftPane" })).toBe("Hello SwiftPane");
     expect(api.i18n.t("missing.key")).toBe("missing.key");
   });
+
+  it("invokes dynamic submenus with item/divider normalization, custom timeout, and abort support", async () => {
+    const script = buildWorkerBootstrapScript("", {}, {}, "en");
+    const fakeSelf: Record<string, unknown> = {
+      listeners: new Map<string, (ev: { data: unknown }) => Promise<void> | void>(),
+      addEventListener(
+        type: string,
+        fn: (ev: { data: unknown }) => Promise<void> | void
+      ) {
+        (
+          this.listeners as Map<string, (ev: { data: unknown }) => Promise<void> | void>
+        ).set(type, fn);
+      },
+      postMessage: vi.fn(),
+    };
+    const fn = new Function("self", script);
+    fn(fakeSelf);
+
+    (
+      fakeSelf.swiftpane as {
+        register: (def: unknown) => void;
+      }
+    ).register({
+      submenus: {
+        branches: async () => [
+          { id: "main", title: "Main", shortcut: "M", payload: { ref: "main" } },
+          { divider: true },
+          { id: "", title: "Invalid empty id" },
+          { id: "feat", title: "Feature", danger: true, disabled: true },
+        ],
+      },
+    });
+
+    const msgHandler = (
+      fakeSelf.listeners as Map<string, (ev: { data: unknown }) => Promise<void> | void>
+    ).get("message");
+    await msgHandler?.({
+      data: {
+        type: "invoke-submenu",
+        id: 77,
+        actionId: "branches",
+        context: { cwd: "D:\\Work", paths: [], isBlankArea: true },
+      },
+    });
+
+    expect(fakeSelf.postMessage).toHaveBeenCalledWith({
+      type: "call-res",
+      id: 77,
+      result: [
+        {
+          kind: "item",
+          id: "main",
+          title: "Main",
+          disabled: false,
+          danger: false,
+          shortcut: "M",
+          payload: { ref: "main" },
+        },
+        { kind: "divider" },
+        {
+          kind: "item",
+          id: "feat",
+          title: "Feature",
+          disabled: true,
+          danger: true,
+          shortcut: undefined,
+          payload: undefined,
+        },
+      ],
+    });
+
+    // Timeout and AbortSignal checks on PluginWorkerHost
+    const host = new PluginWorkerHost({
+      submenuTimeoutMs: 50,
+      fetchScript: async () => "/* submenu */",
+      createWorker: () => ({
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage: vi.fn(), // never responds
+      }),
+    });
+    const plugin = makeScriptPlugin("com.example.submenu");
+
+    const controller = new AbortController();
+    const abortedCall = host.invokeSubmenu(
+      plugin,
+      "slow",
+      { cwd: "D:\\Work", paths: [], isBlankArea: true },
+      300,
+      controller.signal
+    );
+    await vi.waitFor(() => expect(host.getStats(plugin.id).status).toBe("idle"));
+    controller.abort();
+    await expect(abortedCall).rejects.toThrow(/aborted/i);
+    expect(host.getStats(plugin.id).errorCount).toBe(0);
+
+    await expect(
+      host.invokeSubmenu(
+        plugin,
+        "slow",
+        { cwd: "D:\\Work", paths: [], isBlankArea: true },
+        200
+      )
+    ).rejects.toThrow(/timed out/i);
+    expect(host.getStats(plugin.id).errorCount).toBe(1);
+  });
 });

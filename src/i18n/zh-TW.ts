@@ -202,6 +202,9 @@ export const zhTW: Translations = {
     showMoreOptions: "顯示其他選項（系統選單）",
     shiftRightClick: "Shift+右鍵",
     quickPreview: "快速預覽",
+    submenuEmpty: "無可用操作",
+    submenuTimeout: "選單載入逾時",
+    submenuError: "選單載入失敗",
   },
   preview: {
     loading: "正在載入預覽...",

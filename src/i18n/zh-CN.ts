@@ -202,6 +202,9 @@ export const zhCN: Translations = {
     showMoreOptions: "显示更多选项（系统菜单）",
     shiftRightClick: "Shift+右键",
     quickPreview: "快速预览",
+    submenuEmpty: "无可用操作",
+    submenuTimeout: "菜单加载超时",
+    submenuError: "菜单加载失败",
   },
   preview: {
     loading: "正在加载预览...",

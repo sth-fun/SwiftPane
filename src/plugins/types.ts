@@ -23,11 +23,18 @@ export interface PluginCommandSpec {
   detached?: boolean;
 }
 
+export interface PluginActionSubmenuSpec {
+  dynamic: boolean;
+  loadingLabel?: string | null;
+  timeoutMs?: number | null;
+}
+
 export interface PluginActionContribution {
   id: string;
   title: string;
   locations: string[];
   group?: string | null;
+  submenu?: PluginActionSubmenuSpec | null;
   when?: PluginWhenClause | null;
   command?: PluginCommandSpec | null;
 }
@@ -158,6 +165,8 @@ export interface PluginActionContext {
   cwd: string;
   paths: string[];
   isBlankArea: boolean;
+  submenuItemId?: string;
+  payload?: unknown;
 }
 
 export interface PluginExecResult {
@@ -238,6 +247,20 @@ export interface ResolvedPluginAction {
   action: PluginActionContribution;
 }
 
+export type PluginDynamicSubmenuItem =
+  | {
+      kind: "divider";
+    }
+  | {
+      kind: "item";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      danger?: boolean;
+      shortcut?: string;
+      payload?: unknown;
+    };
+
 export type PluginContextMenuEntry =
   | {
       kind: "action";
@@ -249,6 +272,14 @@ export type PluginContextMenuEntry =
       key: string;
       label: string;
       items: ResolvedPluginAction[];
+    }
+  | {
+      kind: "dynamic-submenu";
+      key: string;
+      label: string;
+      item: ResolvedPluginAction;
+      loadingLabel: string | null;
+      timeoutMs: number | null;
     };
 
 export interface ActionMatchInput {

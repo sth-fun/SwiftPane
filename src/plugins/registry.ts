@@ -162,6 +162,11 @@ function collectMatchingActionsForLocation(
       if (!matchesLocation) {
         continue;
       }
+      if (action.submenu?.dynamic) {
+        if (location === "toolbar" || plugin.kind !== "script") {
+          continue;
+        }
+      }
       if (plugin.kind === "declarative" && !action.command) continue;
       if (!matchesPluginWhen(action.when, ctx)) continue;
       results.push({
@@ -174,6 +179,18 @@ function collectMatchingActionsForLocation(
           group: action.group
             ? resolvePluginText(plugin, action.group, locale)
             : action.group,
+          submenu: action.submenu
+            ? {
+                ...action.submenu,
+                loadingLabel: action.submenu.loadingLabel
+                  ? resolvePluginText(
+                      plugin,
+                      action.submenu.loadingLabel,
+                      locale
+                    )
+                  : action.submenu.loadingLabel,
+              }
+            : action.submenu,
         },
       });
     }
@@ -304,6 +321,18 @@ export function groupContextMenuActions(
   >();
 
   for (const item of actions) {
+    if (item.action.submenu?.dynamic) {
+      const loadingLabel = item.action.submenu.loadingLabel?.trim() || null;
+      entries.push({
+        kind: "dynamic-submenu",
+        key: item.key,
+        label: item.action.title,
+        item,
+        loadingLabel,
+        timeoutMs: item.action.submenu.timeoutMs ?? null,
+      });
+      continue;
+    }
     const groupLabel = item.action.group?.trim();
     if (!groupLabel) {
       entries.push({ kind: "action", key: item.key, item });

@@ -43,6 +43,7 @@ vi.mock("../../lib/tauri", () => ({
 }));
 
 import { useAppStore } from "../../stores/useAppStore";
+import { pluginWorkerHost } from "../../plugins/workerHost";
 import { ContextMenu } from "./ContextMenu";
 
 const INITIAL_STATE = useAppStore.getState();
@@ -466,5 +467,167 @@ describe("ContextMenu", () => {
     expect(screen.queryByRole("menuitem", { name: "Hidden Action" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^OpenEnter$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Delete/i })).not.toBeInTheDocument();
+  });
+
+  it("renders dynamic submenu with optional loading placeholder vs no loading placeholder, plus static group & timeout", async () => {
+    const user = userEvent.setup();
+    const file = makeEntry("note.txt", "D:\\Work\\note.txt", false);
+
+    let resolveWithLoading!: (items: Array<{ kind: "item"; id: string; title: string; payload?: unknown } | { kind: "divider" }>) => void;
+    let resolveNoLoading!: (items: Array<{ kind: "item"; id: string; title: string }>) => void;
+    let rejectTimeout!: (err: Error) => void;
+
+    const invokeSubmenuSpy = vi
+      .spyOn(pluginWorkerHost, "invokeSubmenu")
+      .mockImplementation((_plugin, actionId) => {
+        if (actionId === "dyn-loading") {
+          return new Promise((resolve) => {
+            resolveWithLoading = resolve;
+          });
+        }
+        if (actionId === "dyn-silent") {
+          return new Promise((resolve) => {
+            resolveNoLoading = resolve;
+          });
+        }
+        return new Promise((_resolve, reject) => {
+          rejectTimeout = reject;
+        });
+      });
+
+    const invokeActionSpy = vi
+      .spyOn(pluginWorkerHost, "invokeAction")
+      .mockResolvedValue({ message: "OK", refresh: false });
+
+    useAppStore.setState({
+      contextMenuItems: ["plugin:com.example.sub", "plugin:com.example.bandizip"],
+      pluginsOverview: {
+        safeMode: false,
+        pluginsDir: "C:\\Plugins",
+        plugins: [
+          {
+            id: "com.example.sub",
+            name: "Dynamic Submenu Demo",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "script",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "dyn-loading",
+                  title: "Branches",
+                  locations: ["contextMenu"],
+                  submenu: { dynamic: true, loadingLabel: "Loading branches...", timeoutMs: 1200 },
+                },
+                {
+                  id: "dyn-silent",
+                  title: "Quick Switch",
+                  locations: ["contextMenu"],
+                  submenu: { dynamic: true },
+                },
+                {
+                  id: "dyn-timeout",
+                  title: "Remote Shares",
+                  locations: ["contextMenu"],
+                  submenu: { dynamic: true, loadingLabel: "Connecting..." },
+                },
+              ],
+            },
+          },
+          {
+            id: "com.example.bandizip",
+            name: "Bandizip",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "declarative",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action", "process:exec"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "extract-here",
+                  title: "Extract Here",
+                  locations: ["contextMenu"],
+                  group: "Bandizip",
+                  command: { program: "bz.exe", args: ["x", "${path}"] },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    renderMenu([file], false, "D:\\Work");
+
+    // Level-1 menu opens immediately with zero invokeSubmenu calls
+    expect(invokeSubmenuSpy).not.toHaveBeenCalled();
+
+    // 1) Dynamic submenu WITH loadingLabel shows placeholder immediately, then items
+    await user.hover(screen.getByRole("menuitem", { name: "Branches" }));
+    expect(screen.getByRole("menuitem", { name: "Loading branches..." })).toBeDisabled();
+
+    await act(async () => {
+      resolveWithLoading([
+        { kind: "item", id: "main", title: "main", payload: { ref: "main" } },
+        { kind: "divider" },
+        { kind: "item", id: "dev", title: "dev", payload: { ref: "dev" } },
+      ]);
+    });
+
+    const devItem = screen.getByRole("menuitem", { name: "dev" });
+    expect(devItem).toBeInTheDocument();
+
+    // 2) Hovering static group ("Bandizip") opens immediately without invokeSubmenu
+    await user.hover(screen.getByRole("menuitem", { name: "Bandizip" }));
+    expect(screen.getByRole("menuitem", { name: "Extract Here" })).toBeInTheDocument();
+    expect(invokeSubmenuSpy).toHaveBeenCalledTimes(1);
+
+    // 3) Dynamic submenu WITHOUT loadingLabel shows NO loading placeholder while pending
+    await user.hover(screen.getByRole("menuitem", { name: "Quick Switch" }));
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+
+    await act(async () => {
+      resolveNoLoading([{ kind: "item", id: "fast-1", title: "Fast Item 1" }]);
+    });
+    expect(screen.getAllByRole("menu")).toHaveLength(2);
+    expect(screen.getByRole("menuitem", { name: "Fast Item 1" })).toBeInTheDocument();
+
+    // 4) Dynamic submenu timeout renders localized timeout fallback
+    await user.hover(screen.getByRole("menuitem", { name: "Remote Shares" }));
+    expect(screen.getByRole("menuitem", { name: "Connecting..." })).toBeDisabled();
+    await act(async () => {
+      rejectTimeout(new Error("Plugin 'com.example.sub' timed out after 1000ms"));
+    });
+    expect(screen.getByRole("menuitem", { name: "Menu timed out" })).toBeDisabled();
+
+    // 5) Re-hovering cached "Branches" uses cached items and clicking passes submenuItemId + payload
+    await user.hover(screen.getByRole("menuitem", { name: "Branches" }));
+    expect(invokeSubmenuSpy).toHaveBeenCalledTimes(3);
+    await user.click(screen.getByRole("menuitem", { name: "dev" }));
+    expect(invokeActionSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "com.example.sub" }),
+      "dyn-loading",
+      expect.objectContaining({
+        submenuItemId: "dev",
+        payload: { ref: "dev" },
+      })
+    );
   });
 });

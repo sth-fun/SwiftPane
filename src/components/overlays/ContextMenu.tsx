@@ -13,6 +13,7 @@ import {
   FolderOpen,
   FolderPlus,
   Info,
+  Loader2,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -51,6 +52,7 @@ import {
 } from "../../plugins/registry";
 import type {
   PluginContextMenuEntry,
+  PluginDynamicSubmenuItem,
   ResolvedPluginAction,
 } from "../../plugins/types";
 import { runResolvedPluginAction } from "../../plugins/runAction";
@@ -68,6 +70,27 @@ interface ContextMenuProps {
   onRequestNewFile: () => void;
   onRequestPermanentDelete: (paths: string[]) => void;
 }
+
+type OpenPluginSubmenu =
+  | {
+      kind: "group";
+      key: string;
+      label: string;
+      x: number;
+      y: number;
+      items: ResolvedPluginAction[];
+    }
+  | {
+      kind: "dynamic";
+      key: string;
+      label: string;
+      x: number;
+      y: number;
+      item: ResolvedPluginAction;
+      loadingLabel: string | null;
+      status: "loading" | "ready" | "timeout" | "error";
+      items: PluginDynamicSubmenuItem[];
+    };
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
   onRequestNewFolder,
@@ -99,14 +122,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const showToast = useAppStore((s) => s.showToast);
 
   const [shiftHeld, setShiftHeld] = useState(false);
-  const [openPluginGroup, setOpenPluginGroup] = useState<{
-    key: string;
-    label: string;
-    x: number;
-    y: number;
-    items: ResolvedPluginAction[];
-  } | null>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<OpenPluginSubmenu | null>(null);
   const submenuCloseTimerRef = useRef<number | null>(null);
+  const dynamicSubmenuAbortRef = useRef<AbortController | null>(null);
+  const dynamicSubmenuSeqRef = useRef(0);
+  const dynamicSubmenuCacheRef = useRef<Map<string, PluginDynamicSubmenuItem[]>>(
+    new Map()
+  );
+
+  const abortDynamicSubmenuLoad = () => {
+    dynamicSubmenuSeqRef.current += 1;
+    if (dynamicSubmenuAbortRef.current) {
+      dynamicSubmenuAbortRef.current.abort();
+      dynamicSubmenuAbortRef.current = null;
+    }
+  };
 
   const cancelSubmenuClose = () => {
     if (submenuCloseTimerRef.current !== null) {
@@ -119,19 +149,24 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     cancelSubmenuClose();
     submenuCloseTimerRef.current = window.setTimeout(() => {
       submenuCloseTimerRef.current = null;
-      setOpenPluginGroup(null);
+      abortDynamicSubmenuLoad();
+      setOpenSubmenu(null);
     }, 120);
   };
 
   useEffect(() => {
     if (!contextMenu) {
       cancelSubmenuClose();
-      setOpenPluginGroup(null);
+      abortDynamicSubmenuLoad();
+      dynamicSubmenuCacheRef.current.clear();
+      setOpenSubmenu(null);
       return;
     }
     setShiftHeld(false);
     cancelSubmenuClose();
-    setOpenPluginGroup(null);
+    abortDynamicSubmenuLoad();
+    dynamicSubmenuCacheRef.current.clear();
+    setOpenSubmenu(null);
     const close = () => setContextMenu(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -148,6 +183,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     window.addEventListener("resize", close);
     return () => {
       cancelSubmenuClose();
+      abortDynamicSubmenuLoad();
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -186,11 +222,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     void fn();
   };
 
-  const runPluginAction = (item: ResolvedPluginAction) => {
+  const runPluginAction = (
+    item: ResolvedPluginAction,
+    extra?: { submenuItemId?: string; payload?: unknown }
+  ) => {
     const actionCtx = {
       cwd,
       paths: targetPaths,
       isBlankArea,
+      ...(extra ?? {}),
     };
     const pluginRecord = pluginsOverview?.plugins.find(
       (p) => p.id === item.pluginId
@@ -223,51 +263,192 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     )
   );
 
-  const openGroupSubmenu = (
-    groupEntry: Extract<PluginContextMenuEntry, { kind: "group" }>,
-    el: HTMLElement
-  ) => {
-    cancelSubmenuClose();
+  const computeSubmenuPosition = (el: HTMLElement) => {
     const rect = el.getBoundingClientRect();
     const subWidth = 224;
     const x =
       rect.right + subWidth + 8 <= window.innerWidth
         ? rect.right - 2
         : Math.max(8, rect.left - subWidth + 2);
-    setOpenPluginGroup({
+    return { x, y: rect.top - 4 };
+  };
+
+  const openGroupSubmenu = (
+    groupEntry: Extract<PluginContextMenuEntry, { kind: "group" }>,
+    el: HTMLElement
+  ) => {
+    cancelSubmenuClose();
+    abortDynamicSubmenuLoad();
+    const { x, y } = computeSubmenuPosition(el);
+    setOpenSubmenu({
+      kind: "group",
       key: groupEntry.key,
       label: groupEntry.label,
       x,
-      y: rect.top - 4,
+      y,
       items: groupEntry.items,
     });
   };
 
-  const renderPluginEntry = (entry: PluginContextMenuEntry) =>
-    entry.kind === "action" ? (
-      <PopupMenuItem
-        key={entry.key}
-        icon={<Puzzle className="w-3.5 h-3.5" />}
-        label={entry.item.action.title}
-        onClick={() => runPluginAction(entry.item)}
-      />
-    ) : (
+  const openDynamicSubmenu = (
+    entry: Extract<PluginContextMenuEntry, { kind: "dynamic-submenu" }>,
+    el: HTMLElement
+  ) => {
+    cancelSubmenuClose();
+    if (
+      openSubmenu?.kind === "dynamic" &&
+      openSubmenu.key === entry.key &&
+      (openSubmenu.status === "loading" || openSubmenu.status === "ready")
+    ) {
+      return;
+    }
+
+    const { x, y } = computeSubmenuPosition(el);
+    const cached = dynamicSubmenuCacheRef.current.get(entry.key);
+    if (cached) {
+      abortDynamicSubmenuLoad();
+      setOpenSubmenu({
+        kind: "dynamic",
+        key: entry.key,
+        label: entry.label,
+        x,
+        y,
+        item: entry.item,
+        loadingLabel: entry.loadingLabel,
+        status: "ready",
+        items: cached,
+      });
+      return;
+    }
+
+    const pluginRecord = pluginsOverview?.plugins.find(
+      (p) => p.id === entry.item.pluginId
+    );
+    if (!pluginRecord) {
+      abortDynamicSubmenuLoad();
+      setOpenSubmenu({
+        kind: "dynamic",
+        key: entry.key,
+        label: entry.label,
+        x,
+        y,
+        item: entry.item,
+        loadingLabel: entry.loadingLabel,
+        status: "error",
+        items: [],
+      });
+      return;
+    }
+
+    abortDynamicSubmenuLoad();
+    const seq = dynamicSubmenuSeqRef.current;
+    const controller = new AbortController();
+    dynamicSubmenuAbortRef.current = controller;
+
+    setOpenSubmenu({
+      kind: "dynamic",
+      key: entry.key,
+      label: entry.label,
+      x,
+      y,
+      item: entry.item,
+      loadingLabel: entry.loadingLabel,
+      status: "loading",
+      items: [],
+    });
+
+    const actionCtx = {
+      cwd,
+      paths: targetPaths,
+      isBlankArea,
+    };
+
+    void pluginWorkerHost
+      .invokeSubmenu(
+        pluginRecord,
+        entry.item.action.id,
+        actionCtx,
+        entry.timeoutMs ?? undefined,
+        controller.signal
+      )
+      .then((items) => {
+        if (seq !== dynamicSubmenuSeqRef.current || controller.signal.aborted) {
+          return;
+        }
+        dynamicSubmenuCacheRef.current.set(entry.key, items);
+        setOpenSubmenu({
+          kind: "dynamic",
+          key: entry.key,
+          label: entry.label,
+          x,
+          y,
+          item: entry.item,
+          loadingLabel: entry.loadingLabel,
+          status: "ready",
+          items,
+        });
+      })
+      .catch((err) => {
+        if (seq !== dynamicSubmenuSeqRef.current || controller.signal.aborted) {
+          return;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTimeout = /timed out/i.test(msg);
+        setOpenSubmenu({
+          kind: "dynamic",
+          key: entry.key,
+          label: entry.label,
+          x,
+          y,
+          item: entry.item,
+          loadingLabel: entry.loadingLabel,
+          status: isTimeout ? "timeout" : "error",
+          items: [],
+        });
+      });
+  };
+
+  const renderPluginEntry = (entry: PluginContextMenuEntry) => {
+    if (entry.kind === "action") {
+      return (
+        <PopupMenuItem
+          key={entry.key}
+          icon={<Puzzle className="w-3.5 h-3.5" />}
+          label={entry.item.action.title}
+          onClick={() => runPluginAction(entry.item)}
+        />
+      );
+    }
+
+    const isExpanded =
+      openSubmenu?.key === entry.key &&
+      (openSubmenu.kind === "group" ||
+        openSubmenu.status !== "loading" ||
+        Boolean(openSubmenu.loadingLabel));
+
+    const handleOpen = (el: HTMLElement) => {
+      if (entry.kind === "group") {
+        openGroupSubmenu(entry, el);
+      } else {
+        openDynamicSubmenu(entry, el);
+      }
+    };
+
+    return (
       <button
         key={entry.key}
         type="button"
         role="menuitem"
         aria-haspopup="menu"
-        aria-expanded={openPluginGroup?.key === entry.key}
-        onMouseEnter={(e) => openGroupSubmenu(entry, e.currentTarget)}
+        aria-expanded={isExpanded}
+        onMouseEnter={(e) => handleOpen(e.currentTarget)}
         onMouseLeave={scheduleSubmenuClose}
         onClick={(e) => {
           e.stopPropagation();
-          openGroupSubmenu(entry, e.currentTarget);
+          handleOpen(e.currentTarget);
         }}
         className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors text-[var(--text-primary)] ${
-          openPluginGroup?.key === entry.key
-            ? "bg-[var(--bg-hover)]"
-            : "hover:bg-[var(--bg-hover)]"
+          isExpanded ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
         }`}
       >
         <span className="flex items-center gap-2.5 min-w-0">
@@ -279,6 +460,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
       </button>
     );
+  };
 
   const renderBuiltinItem = (id: ContextMenuActionId): React.ReactNode | null => {
     switch (id) {
@@ -573,7 +755,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   };
 
   const getEntryPluginId = (entry: PluginContextMenuEntry): string =>
-    (entry.kind === "action"
+    (entry.kind === "action" || entry.kind === "dynamic-submenu"
       ? entry.item.pluginId
       : entry.items[0]?.pluginId ?? ""
     ).toLowerCase();
@@ -654,25 +836,81 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         )}
       </PopupMenuContainer>
 
-      {openPluginGroup && (
-        <PopupMenuContainer
-          x={openPluginGroup.x}
-          y={openPluginGroup.y}
-          widthClass="w-[224px]"
-          ariaLabel={openPluginGroup.label}
-          onMouseEnter={cancelSubmenuClose}
-          onMouseLeave={scheduleSubmenuClose}
-        >
-          {openPluginGroup.items.map((item) => (
-            <PopupMenuItem
-              key={item.key}
-              icon={<Puzzle className="w-3.5 h-3.5" />}
-              label={item.action.title}
-              onClick={() => runPluginAction(item)}
-            />
-          ))}
-        </PopupMenuContainer>
-      )}
+      {openSubmenu &&
+        !(
+          openSubmenu.kind === "dynamic" &&
+          openSubmenu.status === "loading" &&
+          !openSubmenu.loadingLabel
+        ) && (
+          <PopupMenuContainer
+            x={openSubmenu.x}
+            y={openSubmenu.y}
+            widthClass="w-[224px]"
+            ariaLabel={openSubmenu.label}
+            onMouseEnter={cancelSubmenuClose}
+            onMouseLeave={scheduleSubmenuClose}
+          >
+            {openSubmenu.kind === "group" ? (
+              openSubmenu.items.map((item) => (
+                <PopupMenuItem
+                  key={item.key}
+                  icon={<Puzzle className="w-3.5 h-3.5" />}
+                  label={item.action.title}
+                  onClick={() => runPluginAction(item)}
+                />
+              ))
+            ) : openSubmenu.status === "loading" ? (
+              <PopupMenuItem
+                icon={<Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                label={openSubmenu.loadingLabel ?? ""}
+                disabled
+                onClick={() => {}}
+              />
+            ) : openSubmenu.status === "timeout" ? (
+              <PopupMenuItem
+                icon={<Puzzle className="w-3.5 h-3.5" />}
+                label={t.contextMenu.submenuTimeout}
+                disabled
+                onClick={() => {}}
+              />
+            ) : openSubmenu.status === "error" ? (
+              <PopupMenuItem
+                icon={<Puzzle className="w-3.5 h-3.5" />}
+                label={t.contextMenu.submenuError}
+                disabled
+                onClick={() => {}}
+              />
+            ) : openSubmenu.items.length === 0 ? (
+              <PopupMenuItem
+                icon={<Puzzle className="w-3.5 h-3.5" />}
+                label={t.contextMenu.submenuEmpty}
+                disabled
+                onClick={() => {}}
+              />
+            ) : (
+              openSubmenu.items.map((sub, idx) =>
+                sub.kind === "divider" ? (
+                  <PopupMenuDivider key={`sub-div-${idx}`} />
+                ) : (
+                  <PopupMenuItem
+                    key={sub.id}
+                    icon={<Puzzle className="w-3.5 h-3.5" />}
+                    label={sub.title}
+                    shortcut={sub.shortcut}
+                    danger={sub.danger}
+                    disabled={sub.disabled}
+                    onClick={() =>
+                      runPluginAction(openSubmenu.item, {
+                        submenuItemId: sub.id,
+                        payload: sub.payload,
+                      })
+                    }
+                  />
+                )
+              )
+            )}
+          </PopupMenuContainer>
+        )}
     </>
   );
 };

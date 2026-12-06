@@ -3,6 +3,7 @@ import type { FileEntry, PaneId } from "../types";
 import type {
   PluginActionContext,
   PluginActionResult,
+  PluginDynamicSubmenuItem,
   PluginExecResult,
   PluginFileStat,
   PluginLogEntry,
@@ -22,6 +23,10 @@ const ACTION_TIMEOUT_MS = 10_000;
 const PREVIEW_TIMEOUT_MS = 5_000;
 const COLUMN_TIMEOUT_MS = 5_000;
 const SEARCH_TIMEOUT_MS = 5_000;
+const SUBMENU_TIMEOUT_MS = 2_500;
+const MIN_SUBMENU_TIMEOUT_MS = 200;
+const MAX_SUBMENU_TIMEOUT_MS = 10_000;
+const MAX_SUBMENU_ITEMS = 50;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
 const CIRCUIT_BREAKER_WINDOW_MS = 60_000;
 const TOAST_THROTTLE_MS = 800;
@@ -97,6 +102,7 @@ export interface PluginWorkerHostDeps {
   previewTimeoutMs?: number;
   columnTimeoutMs?: number;
   searchTimeoutMs?: number;
+  submenuTimeoutMs?: number;
   eventCoalesceMs?: number;
   now?: () => number;
 }
@@ -137,6 +143,7 @@ const __pendingHost = new Map();
 let __hostSeq = 1;
 const __handlers = {
   actions: Object.create(null),
+  submenus: Object.create(null),
   previewers: Object.create(null),
   columns: Object.create(null),
   searchProviders: Object.create(null),
@@ -212,6 +219,7 @@ self.swiftpane = Object.freeze({
   register(def) {
     if (!def || typeof def !== "object") return;
     if (def.actions && typeof def.actions === "object") Object.assign(__handlers.actions, def.actions);
+    if (def.submenus && typeof def.submenus === "object") Object.assign(__handlers.submenus, def.submenus);
     if (def.previewers && typeof def.previewers === "object") Object.assign(__handlers.previewers, def.previewers);
     if (def.columns && typeof def.columns === "object") Object.assign(__handlers.columns, def.columns);
     if (def.searchProviders && typeof def.searchProviders === "object") {
@@ -335,6 +343,39 @@ self.addEventListener("message", async (ev) => {
       if (typeof fn !== "function") throw new Error("Action handler '" + msg.actionId + "' is not registered");
       const result = await fn(msg.context);
       self.postMessage({ type: "call-res", id: msg.id, result: result ?? null });
+    } catch (err) {
+      self.postMessage({ type: "call-err", id: msg.id, error: err && err.message ? err.message : String(err) });
+    }
+    return;
+  }
+  if (msg.type === "invoke-submenu") {
+    try {
+      const fn = __handlers.submenus[msg.actionId];
+      if (typeof fn !== "function") throw new Error("Submenu handler '" + msg.actionId + "' is not registered");
+      const raw = await fn(msg.context);
+      const items = [];
+      if (Array.isArray(raw)) {
+        for (const entry of raw) {
+          if (items.length >= ${MAX_SUBMENU_ITEMS}) break;
+          if (!entry || typeof entry !== "object") continue;
+          if (entry.divider === true || entry.kind === "divider" || entry.type === "divider") {
+            items.push({ kind: "divider" });
+            continue;
+          }
+          if (typeof entry.id === "string" && entry.id.trim() && typeof entry.title === "string" && entry.title.trim()) {
+            items.push({
+              kind: "item",
+              id: entry.id.trim(),
+              title: entry.title.trim().slice(0, 160),
+              disabled: Boolean(entry.disabled),
+              danger: Boolean(entry.danger),
+              shortcut: typeof entry.shortcut === "string" ? entry.shortcut.slice(0, 40) : undefined,
+              payload: entry.payload,
+            });
+          }
+        }
+      }
+      self.postMessage({ type: "call-res", id: msg.id, result: items });
     } catch (err) {
       self.postMessage({ type: "call-err", id: msg.id, error: err && err.message ? err.message : String(err) });
     }
@@ -505,6 +546,7 @@ export class PluginWorkerHost {
       previewTimeoutMs: deps.previewTimeoutMs ?? PREVIEW_TIMEOUT_MS,
       columnTimeoutMs: deps.columnTimeoutMs ?? COLUMN_TIMEOUT_MS,
       searchTimeoutMs: deps.searchTimeoutMs ?? SEARCH_TIMEOUT_MS,
+      submenuTimeoutMs: deps.submenuTimeoutMs ?? SUBMENU_TIMEOUT_MS,
       eventCoalesceMs: deps.eventCoalesceMs ?? EVENT_COALESCE_MS,
       now: deps.now ?? (() => Date.now()),
     };
@@ -1251,6 +1293,57 @@ export class PluginWorkerHost {
       { type: "invoke-action", actionId, context },
       this.deps.actionTimeoutMs
     );
+  }
+
+  async invokeSubmenu(
+    plugin: PluginRecord,
+    actionId: string,
+    context: PluginActionContext,
+    timeoutMs?: number,
+    signal?: AbortSignal
+  ): Promise<PluginDynamicSubmenuItem[]> {
+    const rawTimeout =
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
+        ? timeoutMs
+        : this.deps.submenuTimeoutMs;
+    const effectiveTimeout = Math.min(
+      MAX_SUBMENU_TIMEOUT_MS,
+      Math.max(MIN_SUBMENU_TIMEOUT_MS, Math.round(rawTimeout))
+    );
+    const res = await this.callWorker<PluginDynamicSubmenuItem[] | null>(
+      plugin,
+      { type: "invoke-submenu", actionId, context },
+      effectiveTimeout,
+      signal
+    );
+    if (!Array.isArray(res)) return [];
+    const normalized: PluginDynamicSubmenuItem[] = [];
+    for (const item of res) {
+      if (normalized.length >= MAX_SUBMENU_ITEMS) break;
+      if (!item || typeof item !== "object") continue;
+      if (item.kind === "divider") {
+        normalized.push({ kind: "divider" });
+      } else if (
+        typeof item.id === "string" &&
+        item.id.trim() &&
+        typeof item.title === "string" &&
+        item.title.trim()
+      ) {
+        normalized.push({
+          kind: "item",
+          id: item.id.trim(),
+          title: item.title.trim().slice(0, 160),
+          disabled: Boolean(item.disabled),
+          danger: Boolean(item.danger),
+          shortcut:
+            typeof item.shortcut === "string"
+              ? item.shortcut.slice(0, 40)
+              : undefined,
+          payload: item.payload,
+        });
+      }
+    }
+    return normalized;
   }
 
   async invokePreview(

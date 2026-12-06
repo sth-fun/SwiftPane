@@ -202,6 +202,9 @@ export const ja: Translations = {
     showMoreOptions: "その他のオプションを表示（システム）",
     shiftRightClick: "Shift+右クリック",
     quickPreview: "クイック プレビュー",
+    submenuEmpty: "利用可能な操作はありません",
+    submenuTimeout: "メニューの読み込みがタイムアウトしました",
+    submenuError: "メニューの読み込みに失敗しました",
   },
   preview: {
     loading: "プレビューを読み込み中...",
