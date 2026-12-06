@@ -49,8 +49,6 @@ export const DEFAULT_CONTEXT_MENU_ITEMS: ContextMenuItem[] = [
   "rename",
   "delete",
   "separator",
-  "plugins",
-  "separator",
   "properties",
   "show-more-options",
 ];
@@ -112,10 +110,6 @@ export function sanitizeContextMenuItems(raw: unknown): ContextMenuItem[] {
     }
 
     if (trimmed === "plugins") {
-      if (!seen.has("plugins")) {
-        seen.add("plugins");
-        cleaned.push("plugins");
-      }
       continue;
     }
 
@@ -138,6 +132,92 @@ export function sanitizeContextMenuItems(raw: unknown): ContextMenuItem[] {
   }
 
   return cleaned;
+}
+
+export function sanitizeHiddenContextMenuPlugins(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const normalized = entry.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    cleaned.push(normalized);
+  }
+  return cleaned;
+}
+
+export function resolveEffectiveContextMenuItems(
+  configuredItems: readonly ContextMenuItem[],
+  hiddenPluginIds: readonly string[],
+  activeContextPluginIds: readonly string[]
+): ContextMenuItem[] {
+  const hiddenSet = new Set(
+    hiddenPluginIds.map((id) => id.trim().toLowerCase()).filter(Boolean)
+  );
+  const canonicalByLower = new Map<string, string>();
+  const activeOrdered: string[] = [];
+  for (const id of activeContextPluginIds) {
+    const trimmed = id.trim();
+    const lower = trimmed.toLowerCase();
+    if (!lower || canonicalByLower.has(lower)) continue;
+    canonicalByLower.set(lower, trimmed);
+    activeOrdered.push(trimmed);
+  }
+
+  const filtered: ContextMenuItem[] = [];
+  const placedLower = new Set<string>();
+
+  for (const item of configuredItems) {
+    if (item === "separator") {
+      filtered.push("separator");
+      continue;
+    }
+    if (isPluginContextMenuItem(item)) {
+      const lower = getPluginIdFromMenuItem(item).toLowerCase();
+      const canonical = canonicalByLower.get(lower);
+      if (canonical && !hiddenSet.has(lower) && !placedLower.has(lower)) {
+        placedLower.add(lower);
+        filtered.push(`plugin:${canonical}`);
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(CONTEXT_MENU_ACTION_MAP, item)) {
+      filtered.push(item);
+    }
+  }
+
+  const unplaced = activeOrdered.filter((id) => {
+    const lower = id.toLowerCase();
+    return !hiddenSet.has(lower) && !placedLower.has(lower);
+  });
+
+  if (unplaced.length === 0) {
+    return filtered;
+  }
+
+  const propIdx = filtered.indexOf("properties");
+  const moreIdx = filtered.indexOf("show-more-options");
+  const insertIdx =
+    propIdx >= 0 ? propIdx : moreIdx >= 0 ? moreIdx : filtered.length;
+
+  const pluginNodes: ContextMenuItem[] = unplaced.map(
+    (id): ContextMenuItem => `plugin:${id}`
+  );
+  const needLeadingSep = insertIdx > 0 && filtered[insertIdx - 1] !== "separator";
+  const needTrailingSep =
+    insertIdx < filtered.length && filtered[insertIdx] !== "separator";
+
+  const slice: ContextMenuItem[] = [
+    ...(needLeadingSep ? (["separator"] as const) : []),
+    ...pluginNodes,
+    ...(needTrailingSep ? (["separator"] as const) : []),
+  ];
+
+  const out = [...filtered];
+  out.splice(insertIdx, 0, ...slice);
+  return out;
 }
 
 export function normalizeMenuEntries<

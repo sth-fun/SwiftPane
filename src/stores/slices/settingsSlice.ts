@@ -16,6 +16,7 @@ import { api } from "../../lib/tauri";
 import {
   DEFAULT_CONTEXT_MENU_ITEMS,
   sanitizeContextMenuItems,
+  sanitizeHiddenContextMenuPlugins,
 } from "../../lib/contextMenuItems";
 import { DEFAULT_TOOLBAR_ITEMS } from "../../lib/toolbarActions";
 import type { PaneId, PaneLayout } from "../../types";
@@ -59,6 +60,7 @@ export type SettingsSlice = Pick<
   | "toolbarDisplayMode"
   | "toolbarItems"
   | "contextMenuItems"
+  | "hiddenContextMenuPlugins"
   | "setTheme"
   | "setDensity"
   | "setLocale"
@@ -80,6 +82,7 @@ export type SettingsSlice = Pick<
   | "setToolbarItems"
   | "resetToolbarItems"
   | "setContextMenuItems"
+  | "setHiddenContextMenuPlugins"
   | "resetContextMenuItems"
   | "toggleColumn"
   | "setVisibleColumns"
@@ -135,6 +138,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   toolbarDisplayMode: "icons",
   toolbarItems: DEFAULT_TOOLBAR_ITEMS,
   contextMenuItems: DEFAULT_CONTEXT_MENU_ITEMS,
+  hiddenContextMenuPlugins: [],
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
@@ -221,8 +225,13 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   resetToolbarItems: () => set({ toolbarItems: [...DEFAULT_TOOLBAR_ITEMS] }),
   setContextMenuItems: (items) =>
     set({ contextMenuItems: sanitizeContextMenuItems(items) }),
+  setHiddenContextMenuPlugins: (ids) =>
+    set({ hiddenContextMenuPlugins: sanitizeHiddenContextMenuPlugins(ids) }),
   resetContextMenuItems: () =>
-    set({ contextMenuItems: [...DEFAULT_CONTEXT_MENU_ITEMS] }),
+    set({
+      contextMenuItems: [...DEFAULT_CONTEXT_MENU_ITEMS],
+      hiddenContextMenuPlugins: [],
+    }),
   toggleColumn: (col) => {
     if (col === "name") return;
     set((s) => {

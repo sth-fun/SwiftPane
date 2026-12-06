@@ -96,6 +96,7 @@ export interface AppState {
   toolbarDisplayMode: ToolbarDisplayMode;
   toolbarItems: ToolbarItem[];
   contextMenuItems: ContextMenuItem[];
+  hiddenContextMenuPlugins: string[];
   activePane: PaneId;
   tabs: Record<PaneId, TabState[]>;
   activeTabId: Record<PaneId, string>;
@@ -148,6 +149,7 @@ export interface AppState {
   setToolbarItems: (items: ToolbarItem[]) => void;
   resetToolbarItems: () => void;
   setContextMenuItems: (items: ContextMenuItem[]) => void;
+  setHiddenContextMenuPlugins: (pluginIds: string[]) => void;
   resetContextMenuItems: () => void;
   toggleColumn: (col: ColumnKey) => void;
   setVisibleColumns: (cols: ColumnKey[]) => void;

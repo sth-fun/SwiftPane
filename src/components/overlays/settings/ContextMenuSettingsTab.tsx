@@ -31,6 +31,7 @@ import {
   CONTEXT_MENU_ACTION_MAP,
   getPluginIdFromMenuItem,
   isPluginContextMenuItem,
+  resolveEffectiveContextMenuItems,
 } from "../../../lib/contextMenuItems";
 import { resolvePluginText } from "../../../plugins/registry";
 import { useAppStore } from "../../../stores/useAppStore";
@@ -86,84 +87,109 @@ export const ContextMenuSettingsTab: React.FC = () => {
 
   const contextMenuItems = useAppStore((s) => s.contextMenuItems);
   const setContextMenuItems = useAppStore((s) => s.setContextMenuItems);
+  const hiddenContextMenuPlugins = useAppStore(
+    (s) => s.hiddenContextMenuPlugins
+  );
+  const setHiddenContextMenuPlugins = useAppStore(
+    (s) => s.setHiddenContextMenuPlugins
+  );
   const resetContextMenuItems = useAppStore((s) => s.resetContextMenuItems);
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
-  const safeItems = useMemo(
-    () => (Array.isArray(contextMenuItems) ? contextMenuItems : []),
-    [contextMenuItems]
-  );
+  const activeContextPlugins = useMemo(() => {
+    if (!pluginsOverview || pluginsOverview.safeMode) return [];
+    return pluginsOverview.plugins.filter((plugin) => {
+      if (
+        !plugin.enabled ||
+        plugin.status === "disabled" ||
+        plugin.status === "error"
+      ) {
+        return false;
+      }
+      return plugin.contributes.actions.some(
+        (a) =>
+          (a.locations.length === 0 || a.locations.includes("contextMenu")) &&
+          (plugin.kind !== "declarative" || Boolean(a.command))
+      );
+    });
+  }, [pluginsOverview]);
 
   const pluginById = useMemo(() => {
     const map = new Map<
       string,
       NonNullable<typeof pluginsOverview>["plugins"][number]
     >();
-    for (const plugin of pluginsOverview?.plugins ?? []) {
+    for (const plugin of activeContextPlugins) {
       map.set(plugin.id.toLowerCase(), plugin);
     }
     return map;
-  }, [pluginsOverview]);
+  }, [activeContextPlugins]);
 
-  const pinnedPluginIds = useMemo(
+  const effectiveItems = useMemo(
+    () =>
+      resolveEffectiveContextMenuItems(
+        Array.isArray(contextMenuItems) ? contextMenuItems : [],
+        Array.isArray(hiddenContextMenuPlugins) ? hiddenContextMenuPlugins : [],
+        activeContextPlugins.map((p) => p.id)
+      ),
+    [contextMenuItems, hiddenContextMenuPlugins, activeContextPlugins]
+  );
+
+  const hiddenSet = useMemo(
     () =>
       new Set(
-        safeItems
-          .filter(isPluginContextMenuItem)
-          .map((item) => getPluginIdFromMenuItem(item).toLowerCase())
+        (hiddenContextMenuPlugins ?? []).map((id) => id.trim().toLowerCase())
       ),
-    [safeItems]
+    [hiddenContextMenuPlugins]
   );
 
   const availableBuiltins = ALL_CONTEXT_MENU_ACTIONS.filter(
-    (act) => !safeItems.includes(act.id)
+    (act) => !effectiveItems.includes(act.id)
   );
-  const pluginsSlotMissing = !safeItems.includes("plugins");
-
-  const availablePluginPins = useMemo(
-    () =>
-      (pluginsOverview?.plugins ?? []).filter((plugin) => {
-        if (!plugin.enabled || plugin.status === "error") return false;
-        const hasContextAction = plugin.contributes.actions.some(
-          (a) =>
-            a.locations.length === 0 || a.locations.includes("contextMenu")
-        );
-        return hasContextAction && !pinnedPluginIds.has(plugin.id.toLowerCase());
-      }),
-    [pluginsOverview, pinnedPluginIds]
+  const hiddenPlugins = activeContextPlugins.filter((plugin) =>
+    hiddenSet.has(plugin.id.toLowerCase())
   );
 
   const moveItem = (index: number, delta: -1 | 1) => {
     const nextIdx = index + delta;
-    if (nextIdx < 0 || nextIdx >= safeItems.length) return;
-    const copy = [...safeItems];
+    if (nextIdx < 0 || nextIdx >= effectiveItems.length) return;
+    const copy = [...effectiveItems];
     const [moved] = copy.splice(index, 1);
     copy.splice(nextIdx, 0, moved);
     setContextMenuItems(copy);
   };
 
   const removeItem = (index: number) => {
-    const copy = [...safeItems];
+    const target = effectiveItems[index];
+    if (!target) return;
+    const copy = [...effectiveItems];
     copy.splice(index, 1);
+    if (isPluginContextMenuItem(target)) {
+      const lower = getPluginIdFromMenuItem(target).toLowerCase();
+      setHiddenContextMenuPlugins([...hiddenContextMenuPlugins, lower]);
+    }
     setContextMenuItems(copy);
   };
 
   const addItem = (item: ContextMenuItem) => {
-    setContextMenuItems([...safeItems, item]);
+    if (isPluginContextMenuItem(item)) {
+      const lower = getPluginIdFromMenuItem(item).toLowerCase();
+      setHiddenContextMenuPlugins(
+        hiddenContextMenuPlugins.filter((id) => id.toLowerCase() !== lower)
+      );
+    }
+    setContextMenuItems([...effectiveItems, item]);
   };
 
-  const hasAvailable =
-    availableBuiltins.length > 0 ||
-    pluginsSlotMissing ||
-    availablePluginPins.length > 0;
+  const hasAvailable = availableBuiltins.length > 0 || hiddenPlugins.length > 0;
 
   return (
     <div className="space-y-4">
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t.settings.contextMenuActiveItems} ({safeItems.length})
+            {t.settings.contextMenuActiveItems} ({effectiveItems.length})
           </span>
           <div className="flex items-center gap-1.5">
             <button
@@ -189,14 +215,11 @@ export const ContextMenuSettingsTab: React.FC = () => {
         </div>
 
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)] max-h-[260px] overflow-y-auto">
-          {safeItems.map((item, idx) => {
+          {effectiveItems.map((item, idx) => {
             const isSep = item === "separator";
-            const isPluginsSlot = item === "plugins";
-            const isPinnedPlugin = isPluginContextMenuItem(item);
+            const isPlugin = isPluginContextMenuItem(item);
             const builtinMeta =
-              !isSep && !isPluginsSlot && !isPinnedPlugin
-                ? CONTEXT_MENU_ACTION_MAP[item]
-                : null;
+              !isSep && !isPlugin ? CONTEXT_MENU_ACTION_MAP[item] : null;
 
             return (
               <div
@@ -218,17 +241,7 @@ export const ContextMenuSettingsTab: React.FC = () => {
                       </kbd>
                     )}
                   </div>
-                ) : isPluginsSlot ? (
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Puzzle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span className="text-[var(--text-primary)] truncate">
-                      {t.settings.contextMenuPluginsSlot}
-                    </span>
-                    <span className="text-[11px] text-[var(--text-muted)] truncate">
-                      {t.settings.contextMenuPluginsSlotHint}
-                    </span>
-                  </div>
-                ) : isPinnedPlugin ? (
+                ) : isPlugin ? (
                   (() => {
                     const pluginId = getPluginIdFromMenuItem(item);
                     const plugin = pluginById.get(pluginId.toLowerCase());
@@ -269,7 +282,7 @@ export const ContextMenuSettingsTab: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={idx === safeItems.length - 1}
+                    disabled={idx === effectiveItems.length - 1}
                     onClick={() => moveItem(idx, 1)}
                     aria-label={t.settings.moveDown}
                     title={t.settings.moveDown}
@@ -318,20 +331,9 @@ export const ContextMenuSettingsTab: React.FC = () => {
                 <span>{t.contextMenu[act.labelKey]}</span>
               </button>
             ))}
-            {pluginsSlotMissing && (
+            {hiddenPlugins.map((plugin) => (
               <button
-                type="button"
-                onClick={() => addItem("plugins")}
-                className="h-7 px-2.5 rounded-md text-[12px] flex items-center gap-1.5 bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors"
-              >
-                <Plus className="w-3 h-3 text-[var(--accent)]" />
-                <Puzzle className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>{t.settings.contextMenuPluginsSlot}</span>
-              </button>
-            )}
-            {availablePluginPins.map((plugin) => (
-              <button
-                key={`pin-${plugin.id}`}
+                key={`add-${plugin.id}`}
                 type="button"
                 onClick={() => addItem(`plugin:${plugin.id}`)}
                 className="h-7 px-2.5 rounded-md text-[12px] flex items-center gap-1.5 bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors"

@@ -77,7 +77,6 @@ export type ContextMenuActionId =
   | "show-more-options";
 export type ContextMenuItem =
   | ContextMenuActionId
-  | "plugins"
   | "separator"
   | `plugin:${string}`;
 

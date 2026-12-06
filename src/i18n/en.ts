@@ -389,8 +389,6 @@ export const en = {
     contextMenuActiveItems: "Active Menu Items",
     contextMenuAllAdded: "All available menu items and plugins are already active",
     contextMenuResetToast: "Context menu reset to default",
-    contextMenuPluginsSlot: "Plugin Menu Items",
-    contextMenuPluginsSlotHint: "(Other enabled plugins)",
     contextMenuPinnedPluginBadge: "Plugin",
     dateFormat: "Date Format",
     dateFormatStandard: "YYYY-MM-DD HH:mm",

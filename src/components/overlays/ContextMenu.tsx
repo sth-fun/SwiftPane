@@ -39,6 +39,7 @@ import {
   getPluginIdFromMenuItem,
   isPluginContextMenuItem,
   normalizeMenuEntries,
+  resolveEffectiveContextMenuItems,
 } from "../../lib/contextMenuItems";
 import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
@@ -92,6 +93,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const availableTerminals = useAppStore((s) => s.availableTerminals);
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const contextMenuItems = useAppStore((s) => s.contextMenuItems);
+  const hiddenContextMenuPlugins = useAppStore(
+    (s) => s.hiddenContextMenuPlugins
+  );
   const showToast = useAppStore((s) => s.showToast);
 
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -205,6 +209,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       extractUriScheme(single.path) === null
   );
 
+  const trippedIds = pluginWorkerHost.getTrippedIds();
   const pluginEntries = groupContextMenuActions(
     collectMatchingContextActions(
       pluginsOverview,
@@ -213,7 +218,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         entries,
         cwd,
       },
-      pluginWorkerHost.getTrippedIds(),
+      trippedIds,
       locale
     )
   );
@@ -567,44 +572,47 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     }
   };
 
-  const pinnedPluginIds = new Set(
-    contextMenuItems
-      .filter(isPluginContextMenuItem)
-      .map((item) => getPluginIdFromMenuItem(item).toLowerCase())
-  );
-
   const getEntryPluginId = (entry: PluginContextMenuEntry): string =>
     (entry.kind === "action"
       ? entry.item.pluginId
       : entry.items[0]?.pluginId ?? ""
     ).toLowerCase();
 
+  const activeContextPluginIds =
+    pluginsOverview && !pluginsOverview.safeMode
+      ? pluginsOverview.plugins
+          .filter(
+            (p) =>
+              p.enabled &&
+              p.status !== "disabled" &&
+              p.status !== "error" &&
+              p.status !== "tripped" &&
+              !trippedIds.has(p.id) &&
+              p.contributes.actions.some(
+                (a) =>
+                  (a.locations.length === 0 ||
+                    a.locations.includes("contextMenu")) &&
+                  (p.kind !== "declarative" || Boolean(a.command))
+              )
+          )
+          .map((p) => p.id)
+      : [];
+
+  const effectiveItems = resolveEffectiveContextMenuItems(
+    contextMenuItems,
+    hiddenContextMenuPlugins,
+    activeContextPluginIds
+  );
+
   type RenderableEntry =
     | { kind: "separator"; key: string }
     | { kind: "item"; key: string; node: React.ReactNode };
 
   const rawEntries: RenderableEntry[] = [];
-  for (let i = 0; i < contextMenuItems.length; i += 1) {
-    const item = contextMenuItems[i];
+  for (let i = 0; i < effectiveItems.length; i += 1) {
+    const item = effectiveItems[i];
     if (item === "separator") {
       rawEntries.push({ kind: "separator", key: `sep-${i}` });
-      continue;
-    }
-    if (item === "plugins") {
-      const remaining = pluginEntries.filter(
-        (entry) => !pinnedPluginIds.has(getEntryPluginId(entry))
-      );
-      if (remaining.length > 0) {
-        rawEntries.push({
-          kind: "item",
-          key: `plugins-${i}`,
-          node: (
-            <React.Fragment key={`plugins-${i}`}>
-              {remaining.map(renderPluginEntry)}
-            </React.Fragment>
-          ),
-        });
-      }
       continue;
     }
     if (isPluginContextMenuItem(item)) {

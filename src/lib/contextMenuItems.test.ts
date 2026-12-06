@@ -4,7 +4,9 @@ import {
   getPluginIdFromMenuItem,
   isPluginContextMenuItem,
   normalizeMenuEntries,
+  resolveEffectiveContextMenuItems,
   sanitizeContextMenuItems,
+  sanitizeHiddenContextMenuPlugins,
 } from "./contextMenuItems";
 
 describe("contextMenuItems", () => {
@@ -15,17 +17,16 @@ describe("contextMenuItems", () => {
     );
   });
 
-  it("filters unknown entries, deduplicates actions/plugins, and keeps separators", () => {
+  it("filters unknown/legacy entries, deduplicates actions/plugins, and keeps separators", () => {
     const cleaned = sanitizeContextMenuItems([
       "open",
       "unknown-action",
+      "plugins",
       "open",
       "separator",
       "plugin:com.user.vscode",
       "plugin:COM.USER.VSCODE",
       "plugin:",
-      "plugins",
-      "plugins",
       "separator",
       123,
       "properties",
@@ -35,7 +36,53 @@ describe("contextMenuItems", () => {
       "open",
       "separator",
       "plugin:com.user.vscode",
-      "plugins",
+      "separator",
+      "properties",
+    ]);
+  });
+
+  it("sanitizes hidden context menu plugin IDs", () => {
+    expect(sanitizeHiddenContextMenuPlugins(null)).toEqual([]);
+    expect(
+      sanitizeHiddenContextMenuPlugins([
+        "com.user.VSCode",
+        "COM.USER.VSCODE",
+        "",
+        42,
+        "com.user.bandizip",
+      ])
+    ).toEqual(["com.user.vscode", "com.user.bandizip"]);
+  });
+
+  it("inserts unplaced active plugins before properties without duplicate separators and excludes hidden plugins", () => {
+    const effective = resolveEffectiveContextMenuItems(
+      ["open", "delete", "separator", "properties", "show-more-options"],
+      ["com.user.hidden"],
+      ["com.user.bandizip", "com.user.hidden", "com.user.vscode"]
+    );
+
+    expect(effective).toEqual([
+      "open",
+      "delete",
+      "separator",
+      "plugin:com.user.bandizip",
+      "plugin:com.user.vscode",
+      "separator",
+      "properties",
+      "show-more-options",
+    ]);
+
+    const explicitTop = resolveEffectiveContextMenuItems(
+      ["plugin:com.user.vscode", "open", "properties"],
+      [],
+      ["com.user.bandizip", "com.user.vscode"]
+    );
+
+    expect(explicitTop).toEqual([
+      "plugin:com.user.vscode",
+      "open",
+      "separator",
+      "plugin:com.user.bandizip",
       "separator",
       "properties",
     ]);
@@ -47,7 +94,7 @@ describe("contextMenuItems", () => {
       "com.user.vscode"
     );
     expect(isPluginContextMenuItem("plugin:   ")).toBe(false);
-    expect(isPluginContextMenuItem("plugins")).toBe(false);
+    expect(isPluginContextMenuItem("open")).toBe(false);
   });
 
   it("strips leading, trailing, and duplicate consecutive separators", () => {

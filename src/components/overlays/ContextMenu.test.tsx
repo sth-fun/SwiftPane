@@ -350,7 +350,7 @@ describe("ContextMenu", () => {
     });
   });
 
-  it("respects custom contextMenuItems ordering, hidden items, and pinned plugin placement without duplicating plugins", () => {
+  it("respects custom contextMenuItems ordering, hidden items, and hiddenContextMenuPlugins", () => {
     const file = makeEntry("note.txt", "D:\\Work\\note.txt", false);
 
     useAppStore.setState({
@@ -361,9 +361,9 @@ describe("ContextMenu", () => {
         "separator",
         "properties",
         "copy",
-        "plugins",
         "separator",
       ],
+      hiddenContextMenuPlugins: ["com.example.hidden"],
       pluginsOverview: {
         safeMode: false,
         pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
@@ -391,6 +391,33 @@ describe("ContextMenu", () => {
                   locations: ["contextMenu"],
                   when: { selection: "multi" },
                   command: { program: "code", args: ["${paths}"], detached: true },
+                },
+              ],
+            },
+          },
+          {
+            id: "com.example.hidden",
+            name: "Hidden Tool",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "declarative",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action", "process:exec"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "hide-me",
+                  title: "Hidden Action",
+                  locations: ["contextMenu"],
+                  when: { selection: "multi" },
+                  command: { program: "tool.exe", args: ["${paths}"], detached: true },
                 },
               ],
             },
@@ -432,10 +459,11 @@ describe("ContextMenu", () => {
     const menuItems = screen.getAllByRole("menuitem");
     expect(menuItems.map((el) => el.textContent)).toEqual([
       "Open in VS Code",
+      "Extra Action",
       "PropertiesAlt+Enter",
       "CopyCtrl+C",
-      "Extra Action",
     ]);
+    expect(screen.queryByRole("menuitem", { name: "Hidden Action" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^OpenEnter$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Delete/i })).not.toBeInTheDocument();
   });
