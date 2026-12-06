@@ -239,3 +239,76 @@ export function normalizeMenuEntries<
   }
   return out;
 }
+
+function getAnchorKey(item: ContextMenuItem): string {
+  return isPluginContextMenuItem(item)
+    ? `plugin:${getPluginIdFromMenuItem(item).toLowerCase()}`
+    : item;
+}
+
+export function mergeInactivePluginsIntoContextMenuItems(
+  nextVisibleItems: readonly ContextMenuItem[],
+  previousConfiguredItems: readonly ContextMenuItem[],
+  hiddenPluginIds: readonly string[]
+): ContextMenuItem[] {
+  const out = [...nextVisibleItems];
+  const hiddenSet = new Set(
+    hiddenPluginIds.map((id) => id.trim().toLowerCase()).filter(Boolean)
+  );
+  const visiblePluginLowers = new Set(
+    nextVisibleItems
+      .filter(isPluginContextMenuItem)
+      .map((item) => getPluginIdFromMenuItem(item).toLowerCase())
+  );
+
+  const findOutIndex = (targetKey: string): number =>
+    out.findIndex(
+      (entry) => entry !== "separator" && getAnchorKey(entry) === targetKey
+    );
+
+  for (let i = 0; i < previousConfiguredItems.length; i += 1) {
+    const entry = previousConfiguredItems[i];
+    if (!isPluginContextMenuItem(entry)) continue;
+    const lower = getPluginIdFromMenuItem(entry).toLowerCase();
+    if (hiddenSet.has(lower) || visiblePluginLowers.has(lower)) continue;
+    visiblePluginLowers.add(lower);
+
+    let insertIdx = -1;
+    for (let prevIdx = i - 1; prevIdx >= 0; prevIdx -= 1) {
+      const candidate = previousConfiguredItems[prevIdx];
+      if (candidate === "separator") continue;
+      const found = findOutIndex(getAnchorKey(candidate));
+      if (found >= 0) {
+        insertIdx = found + 1;
+        break;
+      }
+    }
+
+    if (insertIdx < 0) {
+      for (
+        let nextIdx = i + 1;
+        nextIdx < previousConfiguredItems.length;
+        nextIdx += 1
+      ) {
+        const candidate = previousConfiguredItems[nextIdx];
+        if (candidate === "separator") continue;
+        const found = findOutIndex(getAnchorKey(candidate));
+        if (found >= 0) {
+          insertIdx = found;
+          break;
+        }
+      }
+    }
+
+    if (insertIdx < 0) {
+      const propIdx = out.indexOf("properties");
+      const moreIdx = out.indexOf("show-more-options");
+      insertIdx =
+        propIdx >= 0 ? propIdx : moreIdx >= 0 ? moreIdx : out.length;
+    }
+
+    out.splice(insertIdx, 0, entry);
+  }
+
+  return out;
+}

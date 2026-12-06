@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AppWindow,
   Archive,
@@ -48,6 +48,7 @@ import { getOpenInOtherTarget } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
 import {
   collectMatchingContextActions,
+  getActiveContextMenuPlugins,
   groupContextMenuActions,
 } from "../../plugins/registry";
 import type {
@@ -56,7 +57,11 @@ import type {
   ResolvedPluginAction,
 } from "../../plugins/types";
 import { runResolvedPluginAction } from "../../plugins/runAction";
-import { pluginWorkerHost } from "../../plugins/workerHost";
+import {
+  getTrippedPluginIdsSnapshot,
+  pluginWorkerHost,
+  subscribeWorkerHost,
+} from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ContextMenuActionId } from "../../types";
 import {
@@ -192,6 +197,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     };
   }, [contextMenu, setContextMenu]);
 
+  useEffect(() => {
+    dynamicSubmenuCacheRef.current.clear();
+    abortDynamicSubmenuLoad();
+    setOpenSubmenu((prev) => (prev?.kind === "dynamic" ? null : prev));
+  }, [locale, pluginsOverview]);
+
+  const trippedIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
+  );
+
   if (!contextMenu) return null;
 
   const { paneId, cwd, entries, isBlankArea } = contextMenu;
@@ -249,7 +265,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       extractUriScheme(single.path) === null
   );
 
-  const trippedIds = pluginWorkerHost.getTrippedIds();
   const pluginEntries = groupContextMenuActions(
     collectMatchingContextActions(
       pluginsOverview,
@@ -760,25 +775,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       : entry.items[0]?.pluginId ?? ""
     ).toLowerCase();
 
-  const activeContextPluginIds =
-    pluginsOverview && !pluginsOverview.safeMode
-      ? pluginsOverview.plugins
-          .filter(
-            (p) =>
-              p.enabled &&
-              p.status !== "disabled" &&
-              p.status !== "error" &&
-              p.status !== "tripped" &&
-              !trippedIds.has(p.id) &&
-              p.contributes.actions.some(
-                (a) =>
-                  (a.locations.length === 0 ||
-                    a.locations.includes("contextMenu")) &&
-                  (p.kind !== "declarative" || Boolean(a.command))
-              )
-          )
-          .map((p) => p.id)
-      : [];
+  const activeContextPluginIds = getActiveContextMenuPlugins(
+    pluginsOverview,
+    trippedIds
+  ).map((p) => p.id);
 
   const effectiveItems = resolveEffectiveContextMenuItems(
     contextMenuItems,
@@ -823,6 +823,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const normalizedEntries = normalizeMenuEntries(rawEntries);
   if (normalizedEntries.length === 0) return null;
+
+  const readyDynamicEntries =
+    openSubmenu?.kind === "dynamic" && openSubmenu.status === "ready"
+      ? normalizeMenuEntries(
+          openSubmenu.items.map((sub, idx) =>
+            sub.kind === "divider"
+              ? { kind: "separator" as const, key: `sub-div-${idx}` }
+              : { kind: "item" as const, key: `${sub.id}-${idx}`, sub }
+          )
+        )
+      : null;
 
   return (
     <>
@@ -880,7 +891,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 disabled
                 onClick={() => {}}
               />
-            ) : openSubmenu.items.length === 0 ? (
+            ) : !readyDynamicEntries || readyDynamicEntries.length === 0 ? (
               <PopupMenuItem
                 icon={<Puzzle className="w-3.5 h-3.5" />}
                 label={t.contextMenu.submenuEmpty}
@@ -888,21 +899,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 onClick={() => {}}
               />
             ) : (
-              openSubmenu.items.map((sub, idx) =>
-                sub.kind === "divider" ? (
-                  <PopupMenuDivider key={`sub-div-${idx}`} />
+              readyDynamicEntries.map((subEntry) =>
+                subEntry.kind === "separator" ? (
+                  <PopupMenuDivider key={subEntry.key} />
                 ) : (
                   <PopupMenuItem
-                    key={sub.id}
+                    key={subEntry.key}
                     icon={<Puzzle className="w-3.5 h-3.5" />}
-                    label={sub.title}
-                    shortcut={sub.shortcut}
-                    danger={sub.danger}
-                    disabled={sub.disabled}
+                    label={subEntry.sub.title}
+                    shortcut={subEntry.sub.shortcut}
+                    danger={subEntry.sub.danger}
+                    disabled={subEntry.sub.disabled}
                     onClick={() =>
                       runPluginAction(openSubmenu.item, {
-                        submenuItemId: sub.id,
-                        payload: sub.payload,
+                        submenuItemId: subEntry.sub.id,
+                        payload: subEntry.sub.payload,
                       })
                     }
                   />

@@ -132,6 +132,37 @@ export function matchesPluginWhen(
   return true;
 }
 
+function isPluginActiveForUi(
+  plugin: PluginRecord,
+  trippedIds?: ReadonlySet<string>
+): boolean {
+  return (
+    plugin.enabled &&
+    plugin.status !== "disabled" &&
+    plugin.status !== "error" &&
+    plugin.status !== "tripped" &&
+    !trippedIds?.has(plugin.id)
+  );
+}
+
+export function getActiveContextMenuPlugins(
+  overview: PluginsOverview | null,
+  trippedIds?: ReadonlySet<string>
+): PluginRecord[] {
+  if (!overview || overview.safeMode) return [];
+  return overview.plugins.filter(
+    (plugin) =>
+      isPluginActiveForUi(plugin, trippedIds) &&
+      plugin.contributes.actions.some(
+        (action) =>
+          (action.locations.length === 0 ||
+            action.locations.includes("contextMenu")) &&
+          (plugin.kind !== "declarative" || Boolean(action.command)) &&
+          (!action.submenu?.dynamic || plugin.kind === "script")
+      )
+  );
+}
+
 function collectMatchingActionsForLocation(
   overview: PluginsOverview | null,
   ctx: ActionMatchInput,
@@ -144,13 +175,7 @@ function collectMatchingActionsForLocation(
   const results: ResolvedPluginAction[] = [];
 
   for (const plugin of overview.plugins) {
-    if (
-      !plugin.enabled ||
-      plugin.status === "disabled" ||
-      plugin.status === "error" ||
-      plugin.status === "tripped" ||
-      trippedIds?.has(plugin.id)
-    ) {
+    if (!isPluginActiveForUi(plugin, trippedIds)) {
       continue;
     }
     const pluginName = resolvePluginText(plugin, plugin.name, locale);

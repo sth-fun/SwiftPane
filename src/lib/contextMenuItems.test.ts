@@ -3,6 +3,7 @@ import {
   DEFAULT_CONTEXT_MENU_ITEMS,
   getPluginIdFromMenuItem,
   isPluginContextMenuItem,
+  mergeInactivePluginsIntoContextMenuItems,
   normalizeMenuEntries,
   resolveEffectiveContextMenuItems,
   sanitizeContextMenuItems,
@@ -109,5 +110,43 @@ describe("contextMenuItems", () => {
     ]);
 
     expect(normalized.map((e) => e.id)).toEqual(["a", "s3", "b"]);
+  });
+
+  it("preserves custom positions of inactive plugins when saving edits without re-adding hidden ones", () => {
+    const previousConfigured = [
+      "open" as const,
+      "plugin:com.user.disabled-a" as const,
+      "plugin:com.user.disabled-b" as const,
+      "cut" as const,
+      "plugin:com.user.hidden-tool" as const,
+      "properties" as const,
+    ];
+    const nextVisible = ["cut" as const, "open" as const, "properties" as const];
+    const merged = mergeInactivePluginsIntoContextMenuItems(
+      nextVisible,
+      previousConfigured,
+      ["com.user.hidden-tool"]
+    );
+
+    expect(merged).toEqual([
+      "cut",
+      "open",
+      "plugin:com.user.disabled-a",
+      "plugin:com.user.disabled-b",
+      "properties",
+    ]);
+
+    const leadingPrevious = [
+      "plugin:com.user.disabled-top" as const,
+      "open" as const,
+      "properties" as const,
+    ];
+    expect(
+      mergeInactivePluginsIntoContextMenuItems(
+        ["properties", "open"],
+        leadingPrevious,
+        []
+      )
+    ).toEqual(["properties", "plugin:com.user.disabled-top", "open"]);
   });
 });

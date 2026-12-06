@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useSyncExternalStore } from "react";
 import {
   AppWindow,
   Archive,
@@ -31,9 +31,17 @@ import {
   CONTEXT_MENU_ACTION_MAP,
   getPluginIdFromMenuItem,
   isPluginContextMenuItem,
+  mergeInactivePluginsIntoContextMenuItems,
   resolveEffectiveContextMenuItems,
 } from "../../../lib/contextMenuItems";
-import { resolvePluginText } from "../../../plugins/registry";
+import {
+  getActiveContextMenuPlugins,
+  resolvePluginText,
+} from "../../../plugins/registry";
+import {
+  getTrippedPluginIdsSnapshot,
+  subscribeWorkerHost,
+} from "../../../plugins/workerHost";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ContextMenuActionId, ContextMenuItem } from "../../../types";
 
@@ -97,23 +105,15 @@ export const ContextMenuSettingsTab: React.FC = () => {
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
   const showToast = useAppStore((s) => s.showToast);
 
-  const activeContextPlugins = useMemo(() => {
-    if (!pluginsOverview || pluginsOverview.safeMode) return [];
-    return pluginsOverview.plugins.filter((plugin) => {
-      if (
-        !plugin.enabled ||
-        plugin.status === "disabled" ||
-        plugin.status === "error"
-      ) {
-        return false;
-      }
-      return plugin.contributes.actions.some(
-        (a) =>
-          (a.locations.length === 0 || a.locations.includes("contextMenu")) &&
-          (plugin.kind !== "declarative" || Boolean(a.command))
-      );
-    });
-  }, [pluginsOverview]);
+  const trippedIds = useSyncExternalStore(
+    subscribeWorkerHost,
+    getTrippedPluginIdsSnapshot
+  );
+
+  const activeContextPlugins = useMemo(
+    () => getActiveContextMenuPlugins(pluginsOverview, trippedIds),
+    [pluginsOverview, trippedIds]
+  );
 
   const pluginById = useMemo(() => {
     const map = new Map<
@@ -151,13 +151,26 @@ export const ContextMenuSettingsTab: React.FC = () => {
     hiddenSet.has(plugin.id.toLowerCase())
   );
 
+  const persistMenuItems = (
+    nextVisible: ContextMenuItem[],
+    nextHidden: readonly string[] = hiddenContextMenuPlugins
+  ) => {
+    setContextMenuItems(
+      mergeInactivePluginsIntoContextMenuItems(
+        nextVisible,
+        contextMenuItems,
+        nextHidden
+      )
+    );
+  };
+
   const moveItem = (index: number, delta: -1 | 1) => {
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= effectiveItems.length) return;
     const copy = [...effectiveItems];
     const [moved] = copy.splice(index, 1);
     copy.splice(nextIdx, 0, moved);
-    setContextMenuItems(copy);
+    persistMenuItems(copy);
   };
 
   const removeItem = (index: number) => {
@@ -165,21 +178,29 @@ export const ContextMenuSettingsTab: React.FC = () => {
     if (!target) return;
     const copy = [...effectiveItems];
     copy.splice(index, 1);
+    let nextHidden = hiddenContextMenuPlugins;
     if (isPluginContextMenuItem(target)) {
       const lower = getPluginIdFromMenuItem(target).toLowerCase();
-      setHiddenContextMenuPlugins([...hiddenContextMenuPlugins, lower]);
+      nextHidden = hiddenContextMenuPlugins.some(
+        (id) => id.toLowerCase() === lower
+      )
+        ? hiddenContextMenuPlugins
+        : [...hiddenContextMenuPlugins, lower];
+      setHiddenContextMenuPlugins(nextHidden);
     }
-    setContextMenuItems(copy);
+    persistMenuItems(copy, nextHidden);
   };
 
   const addItem = (item: ContextMenuItem) => {
+    let nextHidden = hiddenContextMenuPlugins;
     if (isPluginContextMenuItem(item)) {
       const lower = getPluginIdFromMenuItem(item).toLowerCase();
-      setHiddenContextMenuPlugins(
-        hiddenContextMenuPlugins.filter((id) => id.toLowerCase() !== lower)
+      nextHidden = hiddenContextMenuPlugins.filter(
+        (id) => id.toLowerCase() !== lower
       );
+      setHiddenContextMenuPlugins(nextHidden);
     }
-    setContextMenuItems([...effectiveItems, item]);
+    persistMenuItems([...effectiveItems, item], nextHidden);
   };
 
   const hasAvailable = availableBuiltins.length > 0 || hiddenPlugins.length > 0;

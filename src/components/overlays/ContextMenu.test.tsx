@@ -630,4 +630,80 @@ describe("ContextMenu", () => {
       })
     );
   });
+
+  it("normalizes dynamic submenu dividers and handles divider-only responses as empty", async () => {
+    const user = userEvent.setup();
+    const file = makeEntry("note.txt", "D:\\Work\\note.txt", false);
+
+    vi.spyOn(pluginWorkerHost, "invokeSubmenu").mockImplementation(
+      async (_plugin, actionId) => {
+        if (actionId === "div-only") {
+          return [{ kind: "divider" }, { kind: "divider" }];
+        }
+        return [
+          { kind: "divider" },
+          { kind: "item", id: "dup", title: "Alpha" },
+          { kind: "divider" },
+          { kind: "divider" },
+          { kind: "item", id: "dup", title: "Beta" },
+          { kind: "divider" },
+        ];
+      }
+    );
+
+    useAppStore.setState({
+      contextMenuItems: ["plugin:com.example.div"],
+      pluginsOverview: {
+        safeMode: false,
+        pluginsDir: "C:\\Plugins",
+        plugins: [
+          {
+            id: "com.example.div",
+            name: "Divider Demo",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "script",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "div-only",
+                  title: "Empty Divider Menu",
+                  locations: ["contextMenu"],
+                  submenu: { dynamic: true },
+                },
+                {
+                  id: "div-dup",
+                  title: "Normalized Menu",
+                  locations: ["contextMenu"],
+                  submenu: { dynamic: true },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    renderMenu([file], false, "D:\\Work");
+
+    await user.hover(screen.getByRole("menuitem", { name: "Empty Divider Menu" }));
+    expect(screen.getByRole("menuitem", { name: "No actions available" })).toBeDisabled();
+
+    await user.hover(screen.getByRole("menuitem", { name: "Normalized Menu" }));
+    const menus = screen.getAllByRole("menu");
+    const submenu = menus[1];
+    const childKinds = Array.from(submenu.children).map((el) =>
+      el.getAttribute("role") === "menuitem" ? el.textContent : "divider"
+    );
+    expect(childKinds).toEqual(["Alpha", "divider", "Beta"]);
+  });
 });

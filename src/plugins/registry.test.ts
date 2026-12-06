@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   collectMatchingContextActions,
   collectMatchingToolbarActions,
+  getActiveContextMenuPlugins,
   getActivePluginColumns,
   getActiveSearchProviders,
   getMatchingPluginPreviewer,
@@ -534,5 +535,89 @@ describe("plugin registry matching", () => {
       loadingLabel: null,
       timeoutMs: null,
     });
+  });
+
+  it("filters active context menu plugins consistently across safe mode, errors, and tripped workers", () => {
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\Plugins",
+      plugins: [
+        {
+          id: "com.example.ok",
+          name: "OK",
+          version: "1.0.0",
+          description: "",
+          maintainer: "",
+          kind: "declarative",
+          source: "user",
+          status: "active",
+          enabled: true,
+          permissions: ["ui:action", "process:exec"],
+          settings: {},
+          error: null,
+          contributes: {
+            themes: [],
+            settings: [],
+            actions: [
+              {
+                id: "run",
+                title: "Run",
+                locations: ["contextMenu"],
+                command: { program: "tool.exe", args: [] },
+              },
+            ],
+          },
+        },
+        {
+          id: "com.example.tripped",
+          name: "Tripped",
+          version: "1.0.0",
+          description: "",
+          maintainer: "",
+          kind: "script",
+          source: "user",
+          status: "active",
+          enabled: true,
+          permissions: ["ui:action"],
+          settings: {},
+          error: null,
+          contributes: {
+            themes: [],
+            settings: [],
+            actions: [
+              { id: "run", title: "Run", locations: ["contextMenu"] },
+            ],
+          },
+        },
+        {
+          id: "com.example.toolbar-only",
+          name: "Toolbar Only",
+          version: "1.0.0",
+          description: "",
+          maintainer: "",
+          kind: "script",
+          source: "user",
+          status: "active",
+          enabled: true,
+          permissions: ["ui:action"],
+          settings: {},
+          error: null,
+          contributes: {
+            themes: [],
+            settings: [],
+            actions: [{ id: "btn", title: "Btn", locations: ["toolbar"] }],
+          },
+        },
+      ],
+    };
+
+    expect(
+      getActiveContextMenuPlugins(overview, new Set(["com.example.tripped"])).map(
+        (p) => p.id
+      )
+    ).toEqual(["com.example.ok"]);
+    expect(
+      getActiveContextMenuPlugins({ ...overview, safeMode: true })
+    ).toEqual([]);
   });
 });
