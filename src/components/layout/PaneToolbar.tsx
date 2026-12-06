@@ -291,9 +291,10 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
           entries: selectedEntries,
           cwd,
         },
-        trippedIds
+        trippedIds,
+        locale
       ),
-    [pluginsOverview, selectedEntries, cwd, trippedIds]
+    [pluginsOverview, selectedEntries, cwd, trippedIds, locale]
   );
 
   const pluginReserveWidth = useMemo(() => {

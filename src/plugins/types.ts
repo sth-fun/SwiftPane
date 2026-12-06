@@ -144,6 +144,7 @@ export interface PluginRecord {
   permissions: string[];
   contributes: PluginContributes;
   settings: Record<string, PluginSettingValue>;
+  i18n?: Record<string, Record<string, string>>;
   error: string | null;
 }
 

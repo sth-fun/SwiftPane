@@ -204,6 +204,8 @@ Icon packs override file extension icons, folder names, and default file/folder 
 
 ## Community Locale Packs (`contributes.locales`)
 
+*(Contributes translations for SwiftPane's own host UI. To localize your plugin itself, see [Plugin Localization (`i18n/`)](#plugin-localization-i18n) below.)*
+
 Locale packs add community UI translations that appear automatically in **Settings → General → Language**.
 
 | Field | Type | Description |
@@ -213,6 +215,24 @@ Locale packs add community UI translations that appear automatically in **Settin
 | `file` | `string` | Relative path to a partial or complete JSON dictionary matching `src/i18n/en.ts` keys (max 256 KB). |
 
 Missing keys, non-string overrides, or translations whose `{placeholder}` tokens differ from English automatically fall back cleanly to English.
+
+---
+
+## Plugin Localization (`i18n/`)
+
+Any plugin kind (`declarative`, `script`, or `native-vfs`) can ship an optional `i18n/` folder next to `manifest.json` so its own name, description, actions, settings, columns, previewers, and themes adapt live whenever the user switches language in **Settings → General → Language**:
+
+```text
+com.example.my-plugin\
+├── manifest.json
+└── i18n\
+    ├── en.json        # Fallback dictionary
+    └── zh-CN.json     # Region-specific dictionary
+```
+
+- **Placeholders in `manifest.json`**: Use `"%key%"` in user-facing string fields (`name`, `description`, `actions[].title` / `group`, `settings[].title` / `description` / `placeholder` / `options[].label`, `columns[].label`, `previewers[].title`, `searchProviders[].label` / `placeholder`, `themes[].label`, `iconPacks[].label`).
+- **Dictionary Format & Limits**: Each `i18n/<locale>.json` (named with a valid BCP-47 tag, up to `16` files / `64 KB` per file / `512` keys) must be a flat JSON object mapping keys to strings. Invalid files, nested objects, non-string values, and forbidden keys (`__proto__`, `constructor`, `prototype`) are ignored safely.
+- **Fallback Order**: Exact locale (`zh-CN`) → primary language prefix (`zh`) → `en` → raw manifest string (`%key%`).
 
 ---
 
@@ -389,6 +409,7 @@ Available namespaces on `swiftpane.api`:
 - `events.onNavigate(cb)`, `onSelectionChange(cb)`, `onFsChange(cb)`, `onThemeChange(cb)`, `onLocaleChange(cb)` — `80 ms` coalesced host event listeners returning `{ dispose() }`; dispatched only to already-active Workers (never wakes idle plugins).
 - `log(level, message)` — appends `"debug"`, `"info"`, `"warn"`, or `"error"` entries to the per-plugin 100-line ring buffer viewable and clearable via **Logs** in **Settings → Plugins**.
 - `settings.getAll()` — snapshot of effective plugin settings (`default` merged with user overrides).
+- `i18n.getLocale()` / `i18n.t(key, params?)` — returns the active host locale and resolves a key from the plugin's `i18n/<locale>.json` dictionaries (falling back `exact` → `prefix` → `en` → `key`) with `{token}` placeholder substitution.
 
 ### Watchdog, Logs & Circuit Breaker
 

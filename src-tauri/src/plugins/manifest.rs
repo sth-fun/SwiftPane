@@ -274,6 +274,8 @@ pub struct PluginRecord {
     pub contributes: PluginContributes,
     #[serde(default)]
     pub settings: HashMap<String, Value>,
+    #[serde(default)]
+    pub i18n: HashMap<String, HashMap<String, String>>,
     pub error: Option<String>,
 }
 

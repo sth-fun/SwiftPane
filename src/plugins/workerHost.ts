@@ -125,9 +125,13 @@ interface PluginStateTracker {
 
 export function buildWorkerBootstrapScript(
   userSource: string,
-  initialSettings: Record<string, PluginSettingValue>
+  initialSettings: Record<string, PluginSettingValue>,
+  initialI18n: Record<string, Record<string, string>> = {},
+  initialLocale = "en"
 ): string {
   const serializedSettings = JSON.stringify(initialSettings ?? {});
+  const serializedI18n = JSON.stringify(initialI18n ?? {});
+  const serializedLocale = JSON.stringify(initialLocale || "en");
   return `"use strict";
 const __pendingHost = new Map();
 let __hostSeq = 1;
@@ -145,6 +149,40 @@ const __eventListeners = {
   localeChange: new Set(),
 };
 let __settings = ${serializedSettings};
+const __i18n = ${serializedI18n};
+let __locale = ${serializedLocale};
+
+function __resolveI18n(key, params) {
+  const cleanKey = String(key ?? "").trim();
+  if (!cleanKey) return "";
+  const candidates = [];
+  const norm = String(__locale || "").trim().toLowerCase();
+  if (norm) {
+    candidates.push(norm);
+    const dash = norm.indexOf("-");
+    if (dash > 0) {
+      const prefix = norm.slice(0, dash);
+      if (prefix && !candidates.includes(prefix)) candidates.push(prefix);
+    }
+  }
+  if (!candidates.includes("en")) candidates.push("en");
+  let tpl = null;
+  for (const code of candidates) {
+    if (!Object.prototype.hasOwnProperty.call(__i18n, code)) continue;
+    const dict = __i18n[code];
+    if (dict && typeof dict === "object" && Object.prototype.hasOwnProperty.call(dict, cleanKey) && typeof dict[cleanKey] === "string") {
+      tpl = dict[cleanKey];
+      break;
+    }
+  }
+  if (tpl === null) return cleanKey;
+  if (!params || typeof params !== "object") return tpl;
+  return tpl.replace(/\\{([a-zA-Z0-9_.-]+)\\}/g, (m, token) =>
+    Object.prototype.hasOwnProperty.call(params, token) && params[token] !== undefined && params[token] !== null
+      ? String(params[token])
+      : m
+  );
+}
 
 function __rpcToHost(method, params) {
   return new Promise((resolve, reject) => {
@@ -249,6 +287,10 @@ self.swiftpane = Object.freeze({
     settings: Object.freeze({
       getAll: () => JSON.parse(JSON.stringify(__settings)),
     }),
+    i18n: Object.freeze({
+      getLocale: () => __locale,
+      t: (key, params) => __resolveI18n(key, params),
+    }),
   }),
 });
 
@@ -268,6 +310,10 @@ self.addEventListener("message", async (ev) => {
     return;
   }
   if (msg.type === "event") {
+    if (msg.eventName === "localeChange" && msg.payload) {
+      const next = typeof msg.payload === "string" ? msg.payload : msg.payload.locale;
+      if (typeof next === "string" && next.trim()) __locale = next.trim();
+    }
     const listeners = __eventListeners[msg.eventName];
     if (!listeners || listeners.size === 0) return;
     for (const fn of Array.from(listeners)) {
@@ -419,6 +465,7 @@ export class PluginWorkerHost {
     PluginEventName,
     { timer: ReturnType<typeof setTimeout>; payload: unknown }
   >();
+  private currentLocale = "en";
 
   constructor(deps: PluginWorkerHostDeps = {}) {
     this.deps = {
@@ -516,6 +563,17 @@ export class PluginWorkerHost {
   }
 
   broadcastEvent(eventName: PluginEventName, payload: unknown): void {
+    if (eventName === "localeChange" && payload) {
+      const nextLocale =
+        typeof payload === "string"
+          ? payload
+          : typeof (payload as { locale?: unknown }).locale === "string"
+          ? (payload as { locale: string }).locale
+          : null;
+      if (nextLocale && nextLocale.trim()) {
+        this.currentLocale = nextLocale.trim();
+      }
+    }
     if (this.workers.size === 0) return;
     const prev = this.pendingEvents.get(eventName);
     if (prev) {
@@ -807,7 +865,12 @@ export class PluginWorkerHost {
           `Plugin '${plugin.id}' worker load cancelled`
         );
       }
-      const bootstrap = buildWorkerBootstrapScript(source, plugin.settings ?? {});
+      const bootstrap = buildWorkerBootstrapScript(
+        source,
+        plugin.settings ?? {},
+        plugin.i18n ?? {},
+        this.currentLocale
+      );
       const worker = this.deps.createWorker(bootstrap, plugin.id);
 
       const entry: WorkerEntry = {

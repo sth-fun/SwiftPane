@@ -197,8 +197,8 @@ export const Pane: React.FC<PaneProps> = ({
     getTrippedPluginIdsSnapshot
   );
   const searchProviders = useMemo(
-    () => getActiveSearchProviders(pluginsOverview, trippedPluginIds),
-    [pluginsOverview, trippedPluginIds]
+    () => getActiveSearchProviders(pluginsOverview, trippedPluginIds, locale),
+    [pluginsOverview, trippedPluginIds, locale]
   );
 
   const [selectedSearchKey, setSelectedSearchKey] = useState<string>("local");

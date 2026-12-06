@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { formatMessage, getDictionary } from "../../../i18n";
 import { api } from "../../../lib/tauri";
+import { resolvePluginText } from "../../../plugins/registry";
 import type {
   PluginKind,
   PluginRecord,
@@ -357,6 +358,8 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
               (effectiveStatus === "active" || effectiveStatus === "tripped");
             const isConfigOpen = expandedConfigId === plugin.id && schema.length > 0;
             const activeDraft = drafts[plugin.id] ?? buildInitialDraft(plugin);
+            const pluginName = resolvePluginText(plugin, plugin.name, locale);
+            const pluginDesc = resolvePluginText(plugin, plugin.description, locale);
 
             return (
               <div
@@ -367,7 +370,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                        {plugin.name}
+                        {pluginName}
                       </span>
                       <span className="text-[11px] font-mono text-[var(--text-muted)]">
                         v{plugin.version}
@@ -401,9 +404,9 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                         </>
                       )}
                     </div>
-                    {plugin.description && (
+                    {pluginDesc && (
                       <p className="text-[12px] text-[var(--text-secondary)]">
-                        {plugin.description}
+                        {pluginDesc}
                       </p>
                     )}
                   </div>
@@ -462,7 +465,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                     {plugin.source === "user" && (
                       <button
                         type="button"
-                        aria-label={`${t.plugins.uninstall} ${plugin.name}`}
+                        aria-label={`${t.plugins.uninstall} ${pluginName}`}
                         title={t.plugins.uninstall}
                         onClick={() => {
                           setUninstallingId((prev) =>
@@ -481,7 +484,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       role="switch"
                       aria-checked={plugin.enabled}
                       aria-label={formatMessage(t.plugins.toggleLabel, {
-                        name: plugin.name,
+                        name: pluginName,
                       })}
                       disabled={busy || hasError || Boolean(pluginsOverview?.safeMode)}
                       onClick={() => void handleToggle(plugin.id, !plugin.enabled)}
@@ -586,6 +589,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       {plugin.contributes.themes.map((theme) => {
                         const key = `${plugin.id}:${theme.id}`;
                         const active = activePluginThemeKey === key;
+                        const themeLabel = resolvePluginText(plugin, theme.label, locale);
                         return (
                           <button
                             key={theme.id}
@@ -601,10 +605,10 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                             <span>
                               {active
                                 ? formatMessage(t.plugins.clearTheme, {
-                                    label: theme.label,
+                                    label: themeLabel,
                                   })
                                 : formatMessage(t.plugins.applyTheme, {
-                                    label: theme.label,
+                                    label: themeLabel,
                                   })}
                             </span>
                           </button>
@@ -613,6 +617,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                       {iconPacks.map((pack) => {
                         const key = `${plugin.id}:${pack.id}`;
                         const active = activeIconPackKey === key;
+                        const packLabel = resolvePluginText(plugin, pack.label, locale);
                         return (
                           <button
                             key={pack.id}
@@ -628,10 +633,10 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                             <span>
                               {active
                                 ? formatMessage(t.plugins.clearIconPack, {
-                                    label: pack.label,
+                                    label: packLabel,
                                   })
                                 : formatMessage(t.plugins.applyIconPack, {
-                                    label: pack.label,
+                                    label: packLabel,
                                   })}
                             </span>
                           </button>
@@ -645,6 +650,11 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                     {schema.map((field) => {
                       const val = activeDraft[field.key] ?? field.default;
                       const inputId = `plugin-cfg-${plugin.id}-${field.key}`;
+                      const fieldTitle = resolvePluginText(plugin, field.title, locale);
+                      const fieldDesc = resolvePluginText(plugin, field.description, locale);
+                      const fieldPlaceholder = field.placeholder
+                        ? resolvePluginText(plugin, field.placeholder, locale)
+                        : undefined;
 
                       if (field.type === "boolean") {
                         const checked = Boolean(val);
@@ -655,11 +665,11 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                           >
                             <div className="min-w-0">
                               <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                                {field.title}
+                                {fieldTitle}
                               </div>
-                              {field.description && (
+                              {fieldDesc && (
                                 <div className="text-[11px] text-[var(--text-secondary)]">
-                                  {field.description}
+                                  {fieldDesc}
                                 </div>
                               )}
                             </div>
@@ -667,7 +677,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                               type="button"
                               role="switch"
                               aria-checked={checked}
-                              aria-label={field.title}
+                              aria-label={fieldTitle}
                               onClick={() => updateDraftField(plugin, field.key, !checked)}
                               className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none ${
                                 checked
@@ -691,11 +701,11 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                             htmlFor={inputId}
                             className="block text-[12px] font-medium text-[var(--text-primary)]"
                           >
-                            {field.title}
+                            {fieldTitle}
                           </label>
-                          {field.description && (
+                          {fieldDesc && (
                             <div className="text-[11px] text-[var(--text-secondary)]">
-                              {field.description}
+                              {fieldDesc}
                             </div>
                           )}
                           {field.type === "select" ? (
@@ -709,7 +719,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                             >
                               {field.options.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
-                                  {opt.label}
+                                  {resolvePluginText(plugin, opt.label, locale)}
                                 </option>
                               ))}
                             </select>
@@ -733,7 +743,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                               id={inputId}
                               type="text"
                               value={String(val)}
-                              placeholder={field.placeholder ?? undefined}
+                              placeholder={fieldPlaceholder}
                               onChange={(e) =>
                                 updateDraftField(plugin, field.key, e.target.value)
                               }
@@ -772,7 +782,7 @@ export const PluginsSettingsTab: React.FC<PluginsSettingsTabProps> = ({
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="font-medium text-[var(--danger)]">
                         {formatMessage(t.plugins.uninstallConfirm, {
-                          name: plugin.name,
+                          name: pluginName,
                         })}
                       </span>
                       <label className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer select-none">

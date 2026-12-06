@@ -66,8 +66,8 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ onStepEntry }) => {
   const entry: FileEntry | null = previewTarget?.entry ?? null;
   const useBuiltinFallback = fallbackPath !== null && fallbackPath === entry?.path;
   const matchedPreviewer = useMemo(
-    () => getMatchingPluginPreviewer(pluginsOverview, entry, trippedIds),
-    [pluginsOverview, entry, trippedIds]
+    () => getMatchingPluginPreviewer(pluginsOverview, entry, trippedIds, locale),
+    [pluginsOverview, entry, trippedIds, locale]
   );
 
   useEffect(() => {

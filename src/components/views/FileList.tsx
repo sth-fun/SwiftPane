@@ -132,8 +132,8 @@ export const FileList: React.FC<FileListProps> = ({
     getTrippedPluginIdsSnapshot
   );
   const allPluginColumns = useMemo(
-    () => getActivePluginColumns(pluginsOverview, trippedIds),
-    [pluginsOverview, trippedIds]
+    () => getActivePluginColumns(pluginsOverview, trippedIds, locale),
+    [pluginsOverview, trippedIds, locale]
   );
   const pluginColumns = useMemo(
     () =>

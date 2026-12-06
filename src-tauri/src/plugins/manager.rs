@@ -5,10 +5,11 @@ use crate::plugins::job_object::{run_command_in_job, spawn_detached_command};
 use crate::plugins::manifest::{
     expand_command_args, expand_config_placeholders, expand_cwd_placeholder,
     extract_safe_theme_css, resolve_effective_settings, sanitize_svg_to_data_url,
-    validate_and_merge_settings, validate_manifest, validate_relative_plugin_path, IconPackMapFile,
-    PluginActionContext, PluginCommandSpec, PluginContributes, PluginExecResult, PluginFileStat,
-    PluginKind, PluginManifest, PluginReadBytesResult, PluginReadTextResult, PluginRecord,
-    PluginRuntimeStatus, PluginSource, PluginsOverview, ResolvedIconPackData,
+    validate_and_merge_settings, validate_locale_code, validate_manifest,
+    validate_relative_plugin_path, IconPackMapFile, PluginActionContext, PluginCommandSpec,
+    PluginContributes, PluginExecResult, PluginFileStat, PluginKind, PluginManifest,
+    PluginReadBytesResult, PluginReadTextResult, PluginRecord, PluginRuntimeStatus, PluginSource,
+    PluginsOverview, ResolvedIconPackData,
 };
 use crate::plugins::vfs_rpc::JsonRpcVfsProvider;
 use crate::vfs::registry::ProviderRegistry;
@@ -33,6 +34,9 @@ const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 const MAX_SCRIPT_BYTES: u64 = 512 * 1024;
 const MAX_LOCALE_BYTES: u64 = 256 * 1024;
+const MAX_PLUGIN_I18N_FILES: usize = 16;
+const MAX_PLUGIN_I18N_FILE_BYTES: u64 = 64 * 1024;
+const MAX_PLUGIN_I18N_KEYS: usize = 512;
 const MAX_SVG_ICON_BYTES: u64 = 32 * 1024;
 const MAX_ICON_PACK_FILES: usize = 256;
 const MAX_PLUGIN_ZIP_BYTES: usize = 32 * 1024 * 1024;
@@ -173,6 +177,78 @@ fn validate_locale_value(val: &Value, depth: usize, code: &str) -> Result<(), St
         }
     }
     Ok(())
+}
+
+fn load_plugin_i18n_files(plugin_root: &Path) -> HashMap<String, HashMap<String, String>> {
+    let mut locales = HashMap::new();
+    let Ok(i18n_dir) = resolve_confined_plugin_path(plugin_root, "i18n") else {
+        return locales;
+    };
+    if !i18n_dir.is_dir() {
+        return locales;
+    }
+    let Ok(entries) = fs::read_dir(&i18n_dir) else {
+        return locales;
+    };
+
+    let mut json_paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("json"))
+                == Some(true)
+        })
+        .collect();
+    json_paths.sort();
+
+    for path in json_paths {
+        if locales.len() >= MAX_PLUGIN_I18N_FILES {
+            break;
+        }
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let clean_stem = stem.trim();
+        if validate_locale_code(clean_stem).is_err() {
+            continue;
+        }
+        let Ok(confined) =
+            resolve_confined_plugin_path(plugin_root, &format!("i18n/{}", file_name))
+        else {
+            continue;
+        };
+        if !confined.is_file() {
+            continue;
+        }
+        let Ok(raw) = read_bounded_utf8(&confined, MAX_PLUGIN_I18N_FILE_BYTES) else {
+            continue;
+        };
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+
+        let mut dict = HashMap::new();
+        for (raw_key, raw_val) in obj {
+            if dict.len() >= MAX_PLUGIN_I18N_KEYS {
+                break;
+            }
+            let key = raw_key.trim();
+            if key.is_empty() || matches!(key, "__proto__" | "constructor" | "prototype") {
+                continue;
+            }
+            if let Value::String(text) = raw_val {
+                dict.insert(key.to_string(), text);
+            }
+        }
+        locales.insert(clean_stem.to_ascii_lowercase(), dict);
+    }
+
+    locales
 }
 
 fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Result<String, String> {
@@ -364,6 +440,7 @@ impl PluginManager {
                         permissions: Vec::new(),
                         contributes: PluginContributes::default(),
                         settings: HashMap::new(),
+                        i18n: HashMap::new(),
                         error: Some(err),
                     });
                     continue;
@@ -389,6 +466,7 @@ impl PluginManager {
                         permissions: Vec::new(),
                         contributes: PluginContributes::default(),
                         settings: HashMap::new(),
+                        i18n: HashMap::new(),
                         error: Some(format!("Invalid manifest JSON: {}", err)),
                     });
                     continue;
@@ -412,6 +490,7 @@ impl PluginManager {
                     permissions: manifest.permissions.clone(),
                     contributes: PluginContributes::default(),
                     settings: HashMap::new(),
+                    i18n: HashMap::new(),
                     error: Some(err),
                 });
                 continue;
@@ -431,6 +510,7 @@ impl PluginManager {
                     permissions: manifest.permissions.clone(),
                     contributes: PluginContributes::default(),
                     settings: HashMap::new(),
+                    i18n: HashMap::new(),
                     error: Some(format!("Duplicate plugin id '{}'", manifest.id)),
                 });
                 continue;
@@ -449,6 +529,7 @@ impl PluginManager {
             let persisted_settings = Self::load_plugin_settings_file(&guard.data_dir, &id_key);
             let effective_settings =
                 resolve_effective_settings(&manifest.contributes.settings, &persisted_settings);
+            let i18n = load_plugin_i18n_files(&dir);
 
             guard.records.push(PluginRecord {
                 id: manifest.id.clone(),
@@ -463,6 +544,7 @@ impl PluginManager {
                 permissions: manifest.permissions.clone(),
                 contributes: manifest.contributes.clone(),
                 settings: effective_settings.clone(),
+                i18n,
                 error: None,
             });
             guard.folder_roots.insert(id_key.clone(), dir.clone());
@@ -2101,5 +2183,58 @@ mod tests {
             "ko"
         )
         .is_err());
+    }
+
+    #[test]
+    fn loads_plugin_i18n_files_safely_and_skips_invalid_entries() {
+        let root = make_temp_roots("plugin-i18n");
+        let plugin_dir = root.join("plugins").join("com.example.i18n");
+        let i18n_dir = plugin_dir.join("i18n");
+        fs::create_dir_all(&i18n_dir).unwrap();
+        fs::write(
+            plugin_dir.join("manifest.json"),
+            r#"{
+              "id": "com.example.i18n",
+              "name": "%name%",
+              "version": "1.0.0",
+              "apiVersion": 1,
+              "kind": "declarative",
+              "description": "%desc%"
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            i18n_dir.join("en.json"),
+            r#"{
+              "name": "Example Plugin",
+              "desc": "English desc",
+              "__proto__": "ignored",
+              "nested": { "bad": "skip" },
+              "count": 123
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            i18n_dir.join("zh-CN.json"),
+            r#"{ "name": "示例插件", "desc": "中文描述" }"#,
+        )
+        .unwrap();
+        fs::write(i18n_dir.join("bad_locale.json"), r#"{ "name": "skip" }"#).unwrap();
+        fs::write(i18n_dir.join("fr.json"), "{ invalid json").unwrap();
+
+        let mgr =
+            PluginManager::with_roots(root.join("plugins"), root.join("plugin-state.json"), false);
+        let overview = mgr.list_plugins();
+        assert_eq!(overview.plugins.len(), 1);
+        let record = &overview.plugins[0];
+        assert!(record.error.is_none());
+        assert_eq!(record.i18n.len(), 2);
+        assert_eq!(record.i18n["en"]["name"], "Example Plugin");
+        assert!(!record.i18n["en"].contains_key("__proto__"));
+        assert!(!record.i18n["en"].contains_key("nested"));
+        assert!(!record.i18n["en"].contains_key("count"));
+        assert_eq!(record.i18n["zh-cn"]["name"], "示例插件");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

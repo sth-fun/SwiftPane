@@ -38,8 +38,8 @@ export const ColumnsSettingsTab: React.FC = () => {
     return ids;
   }, [workerStats]);
   const activePluginColumns = useMemo(
-    () => getActivePluginColumns(pluginsOverview, trippedIds),
-    [pluginsOverview, trippedIds]
+    () => getActivePluginColumns(pluginsOverview, trippedIds, locale),
+    [pluginsOverview, trippedIds, locale]
   );
 
   const availableColumns = ALL_COLUMNS.filter(

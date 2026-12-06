@@ -414,7 +414,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               entries,
               cwd,
             },
-            pluginWorkerHost.getTrippedIds()
+            pluginWorkerHost.getTrippedIds(),
+            locale
           )
         );
         if (pluginEntries.length === 0) return null;

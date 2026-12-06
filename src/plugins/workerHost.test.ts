@@ -352,4 +352,75 @@ describe("PluginWorkerHost", () => {
     expect(createWorker).not.toHaveBeenCalled();
     expect(host.getStats(plugin.id).errorCount).toBe(0);
   });
+
+  it("injects initial locale/i18n into workers and updates swiftpane.api.i18n on localeChange", () => {
+    const scripts: string[] = [];
+    const sentToWorker: unknown[] = [];
+    const host = new PluginWorkerHost({
+      eventCoalesceMs: 0,
+      fetchScript: async () => "/* i18n */",
+      createWorker: (bootstrap) => {
+        scripts.push(bootstrap);
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(msg: unknown) {
+            sentToWorker.push(msg);
+          },
+        };
+        return w;
+      },
+    });
+
+    // Update locale before any worker spawns
+    host.broadcastEvent("localeChange", { locale: "zh-CN" });
+
+    const script = buildWorkerBootstrapScript(
+      "",
+      {},
+      {
+        en: { greet: "Hello {name}" },
+        "zh-cn": { greet: "你好 {name}" },
+      },
+      "zh-CN"
+    );
+    expect(script).toContain("i18n:");
+
+    const fakeSelf: Record<string, unknown> = {
+      listeners: new Map<string, (ev: { data: unknown }) => void>(),
+      addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+        (this.listeners as Map<string, (ev: { data: unknown }) => void>).set(
+          type,
+          fn
+        );
+      },
+      postMessage: vi.fn(),
+    };
+    const fn = new Function("self", script);
+    fn(fakeSelf);
+    const api = (
+      fakeSelf.swiftpane as {
+        api: {
+          i18n: {
+            getLocale: () => string;
+            t: (key: string, params?: Record<string, string | number>) => string;
+          };
+        };
+      }
+    ).api;
+
+    expect(api.i18n.getLocale()).toBe("zh-CN");
+    expect(api.i18n.t("greet", { name: "SwiftPane" })).toBe("你好 SwiftPane");
+
+    const messageHandler = (
+      fakeSelf.listeners as Map<string, (ev: { data: unknown }) => void>
+    ).get("message");
+    messageHandler?.({
+      data: { type: "event", eventName: "localeChange", payload: { locale: "fr" } },
+    });
+    expect(api.i18n.getLocale()).toBe("fr");
+    expect(api.i18n.t("greet", { name: "SwiftPane" })).toBe("Hello SwiftPane");
+    expect(api.i18n.t("missing.key")).toBe("missing.key");
+  });
 });

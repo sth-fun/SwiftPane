@@ -8,6 +8,8 @@ import {
   groupContextMenuActions,
   matchesPluginWhen,
   resolvePluginIconUrl,
+  resolvePluginMessage,
+  resolvePluginText,
 } from "./registry";
 import type { PluginsOverview } from "./types";
 import type { FileEntry } from "../types";
@@ -379,5 +381,76 @@ describe("plugin registry matching", () => {
       getActiveSearchProviders(overview, new Set(["com.example.search"]))
     ).toEqual([]);
     expect(getActiveSearchProviders({ ...overview, safeMode: true })).toEqual([]);
+  });
+
+  it("resolves %key% plugin localization across exact, prefix, and English fallbacks", () => {
+    const i18n = {
+      en: {
+        name: "VS Code",
+        "action.open": "Open in VS Code",
+        greeting: "Hello {user}",
+      },
+      zh: {
+        "action.open": "使用 VS Code 打开",
+      },
+      "zh-cn": {
+        name: "VS Code 中文",
+        "action.open": "在 VS Code 中打开",
+      },
+    };
+    const plugin = {
+      id: "com.user.vscode",
+      name: "%name%",
+      version: "1.0.0",
+      description: "%missing.key%",
+      maintainer: "",
+      kind: "declarative" as const,
+      source: "user" as const,
+      status: "active" as const,
+      enabled: true,
+      permissions: ["ui:action", "process:exec"],
+      settings: {},
+      i18n,
+      error: null,
+      contributes: {
+        actions: [
+          {
+            id: "open",
+            title: "%action.open%",
+            locations: ["contextMenu"],
+            group: "%action.open%",
+            when: { selection: "multi" },
+            command: { program: "code", args: ["${paths}"], detached: true },
+          },
+        ],
+        themes: [],
+        settings: [],
+      },
+    };
+    const overview: PluginsOverview = {
+      safeMode: false,
+      pluginsDir: "C:\\Plugins",
+      plugins: [plugin],
+    };
+
+    expect(resolvePluginText(plugin, "%name%", "zh-CN")).toBe("VS Code 中文");
+    expect(resolvePluginText(plugin, "%action.open%", "zh-TW")).toBe("使用 VS Code 打开");
+    expect(resolvePluginText(plugin, "%action.open%", "fr")).toBe("Open in VS Code");
+    expect(resolvePluginText(plugin, "%missing.key%", "zh-CN")).toBe("%missing.key%");
+    expect(resolvePluginText(plugin, "Literal Title", "zh-CN")).toBe("Literal Title");
+    expect(resolvePluginMessage(i18n, "en", "greeting", { user: "Alex" })).toBe(
+      "Hello Alex"
+    );
+
+    const actionsZh = collectMatchingContextActions(
+      overview,
+      { isBlankArea: false, entries: [makeEntry("a.ts")], cwd: "D:\\Work" },
+      undefined,
+      "zh-CN"
+    );
+    expect(actionsZh).toHaveLength(1);
+    expect(actionsZh[0].pluginName).toBe("VS Code 中文");
+    expect(actionsZh[0].action.title).toBe("在 VS Code 中打开");
+    expect(actionsZh[0].action.group).toBe("在 VS Code 中打开");
   });
 });
