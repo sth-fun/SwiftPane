@@ -12,6 +12,7 @@ import {
   getVisiblePanes,
   isMultiPaneLayout,
 } from "../lib/paneLayout";
+import { sanitizeContextMenuItems } from "../lib/contextMenuItems";
 import { TOOLBAR_ACTION_MAP } from "../lib/toolbarActions";
 import { hasCommunityLocale, isValidLocaleCode, SUPPORTED_LOCALES } from "../i18n";
 import { createOverlaySlice } from "./slices/overlaySlice";
@@ -281,6 +282,7 @@ export function mergePersistedState(
       currentState.toolbarDisplayMode
     ),
     toolbarItems,
+    contextMenuItems: sanitizeContextMenuItems(persisted.contextMenuItems),
     hiddenPluginColumns: Array.isArray(persisted.hiddenPluginColumns)
       ? persisted.hiddenPluginColumns.filter(
           (k): k is string => typeof k === "string" && k.startsWith("plugin:")
@@ -360,6 +362,7 @@ export const useAppStore = create<AppState>()(
         toolbarEnabled: state.toolbarEnabled,
         toolbarDisplayMode: state.toolbarDisplayMode,
         toolbarItems: state.toolbarItems,
+        contextMenuItems: state.contextMenuItems,
         activePane: state.activePane,
         tabs: {
           left: (state.tabs.left ?? []).map((tab) => ({ ...tab, filter: "" })),

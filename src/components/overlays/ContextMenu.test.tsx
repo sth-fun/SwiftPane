@@ -349,4 +349,94 @@ describe("ContextMenu", () => {
       );
     });
   });
+
+  it("respects custom contextMenuItems ordering, hidden items, and pinned plugin placement without duplicating plugins", () => {
+    const file = makeEntry("note.txt", "D:\\Work\\note.txt", false);
+
+    useAppStore.setState({
+      contextMenuItems: [
+        "separator",
+        "plugin:com.user.vscode",
+        "separator",
+        "separator",
+        "properties",
+        "copy",
+        "plugins",
+        "separator",
+      ],
+      pluginsOverview: {
+        safeMode: false,
+        pluginsDir: "C:\\AppData\\SwiftPane\\plugins",
+        plugins: [
+          {
+            id: "com.user.vscode",
+            name: "VS Code",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "declarative",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action", "process:exec"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "open",
+                  title: "Open in VS Code",
+                  locations: ["contextMenu"],
+                  when: { selection: "multi" },
+                  command: { program: "code", args: ["${paths}"], detached: true },
+                },
+              ],
+            },
+          },
+          {
+            id: "com.example.extra",
+            name: "Extra Tool",
+            version: "1.0.0",
+            description: "",
+            maintainer: "",
+            kind: "declarative",
+            source: "user",
+            status: "active",
+            enabled: true,
+            permissions: ["ui:action", "process:exec"],
+            settings: {},
+            error: null,
+            contributes: {
+              themes: [],
+              settings: [],
+              actions: [
+                {
+                  id: "run",
+                  title: "Extra Action",
+                  locations: ["contextMenu"],
+                  when: { selection: "multi" },
+                  command: { program: "tool.exe", args: ["${paths}"], detached: true },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    renderMenu([file], false, "D:\\Work");
+    assertCleanDividers();
+
+    const menuItems = screen.getAllByRole("menuitem");
+    expect(menuItems.map((el) => el.textContent)).toEqual([
+      "Open in VS Code",
+      "PropertiesAlt+Enter",
+      "CopyCtrl+C",
+      "Extra Action",
+    ]);
+    expect(screen.queryByRole("menuitem", { name: /^OpenEnter$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Delete/i })).not.toBeInTheDocument();
+  });
 });

@@ -34,6 +34,7 @@ export type SettingsTab =
   | "general"
   | "appearance"
   | "toolbar"
+  | "contextMenu"
   | "columns"
   | "shortcuts"
   | "plugins"
@@ -55,6 +56,30 @@ export type ToolbarActionId =
   | "toggle-hidden"
   | "properties";
 export type ToolbarItem = ToolbarActionId | "separator";
+export type ContextMenuActionId =
+  | "open"
+  | "browse-archive"
+  | "open-with"
+  | "quick-preview"
+  | "open-other-pane"
+  | "open-new-tab"
+  | "cut"
+  | "copy"
+  | "paste"
+  | "copy-path"
+  | "open-terminal"
+  | "pin-sidebar"
+  | "new-folder"
+  | "new-file"
+  | "rename"
+  | "delete"
+  | "properties"
+  | "show-more-options";
+export type ContextMenuItem =
+  | ContextMenuActionId
+  | "plugins"
+  | "separator"
+  | `plugin:${string}`;
 
 export const VIRTUAL_HOME = "swiftpane://home";
 export const VIRTUAL_RECYCLE_BIN = "swiftpane://recycle-bin";

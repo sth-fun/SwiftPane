@@ -35,6 +35,11 @@ import {
   extractUriScheme,
   getPathCapabilities,
 } from "../../lib/directoryProvider";
+import {
+  getPluginIdFromMenuItem,
+  isPluginContextMenuItem,
+  normalizeMenuEntries,
+} from "../../lib/contextMenuItems";
 import { isPathPinned } from "../../lib/folderPrefs";
 import { openNativeMenuFromClient } from "../../lib/nativeMenu";
 import { getOpenInOtherTarget } from "../../lib/paneLayout";
@@ -43,10 +48,14 @@ import {
   collectMatchingContextActions,
   groupContextMenuActions,
 } from "../../plugins/registry";
-import type { ResolvedPluginAction } from "../../plugins/types";
+import type {
+  PluginContextMenuEntry,
+  ResolvedPluginAction,
+} from "../../plugins/types";
 import { runResolvedPluginAction } from "../../plugins/runAction";
 import { pluginWorkerHost } from "../../plugins/workerHost";
 import { useAppStore } from "../../stores/useAppStore";
+import type { ContextMenuActionId } from "../../types";
 import {
   PopupMenuContainer,
   PopupMenuDivider,
@@ -82,6 +91,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const defaultTerminal = useAppStore((s) => s.defaultTerminal);
   const availableTerminals = useAppStore((s) => s.availableTerminals);
   const pluginsOverview = useAppStore((s) => s.pluginsOverview);
+  const contextMenuItems = useAppStore((s) => s.contextMenuItems);
   const showToast = useAppStore((s) => s.showToast);
 
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -186,361 +196,475 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     );
   };
 
-  return (
-    <>
-    <PopupMenuContainer x={contextMenu.x} y={contextMenu.y}>
-      {!isBlankArea && single && (
-        <>
-          {(() => {
-            const singleCaps = getPathCapabilities(single.path);
-            const canBrowseZip =
-              !single.isDir &&
-              single.extension.toLowerCase() === "zip" &&
-              extractUriScheme(single.path) === null;
-            return (
-              <>
-                <PopupMenuItem
-                  icon={<FolderOpen className="w-3.5 h-3.5" />}
-                  label={t.contextMenu.open}
-                  shortcut="Enter"
-                  onClick={() =>
-                    closeAndRun(() => {
-                      if (single.isDir) {
-                        void navigatePane(paneId, single.path, true);
-                      } else if (!singleCaps.openExternal) {
-                        setPreviewTarget({ paneId, entry: single });
-                      } else {
-                        void api.openItem(single.path).catch((e) => showToast(String(e), "error"));
-                      }
-                    })
-                  }
-                />
-                {canBrowseZip && (
-                  <PopupMenuItem
-                    icon={<Archive className="w-3.5 h-3.5" />}
-                    label={t.contextMenu.browseArchive}
-                    onClick={() =>
-                      closeAndRun(() =>
-                        void navigatePane(paneId, buildArchiveUri(single.path), true)
-                      )
-                    }
-                  />
-                )}
-                {!single.isDir && (
-                  <>
-                    {singleCaps.openExternal && (
-                      <PopupMenuItem
-                        icon={<AppWindow className="w-3.5 h-3.5" />}
-                        label={t.contextMenu.openWith}
-                        onClick={() =>
-                          closeAndRun(() => {
-                            void api
-                              .openWith(single.path)
-                              .catch((e) => showToast(String(e), "error"));
-                          })
-                        }
-                      />
-                    )}
-                    <PopupMenuItem
-                      icon={<Eye className="w-3.5 h-3.5" />}
-                      label={t.contextMenu.quickPreview}
-                      shortcut="Space"
-                      onClick={() =>
-                        closeAndRun(() => setPreviewTarget({ paneId, entry: single }))
-                      }
-                    />
-                  </>
-                )}
-              </>
-            );
-          })()}
-          {single.isDir && (
-            <>
-              <PopupMenuItem
-                icon={<Columns2 className="w-3.5 h-3.5" />}
-                label={t.contextMenu.openOtherPane}
-                onClick={() =>
-                  closeAndRun(() => {
-                    const currentLayout = useAppStore.getState().paneLayout;
-                    const { nextLayout, targetPane } = getOpenInOtherTarget(
-                      currentLayout,
-                      paneId
-                    );
-                    if (currentLayout !== nextLayout) {
-                      setPaneLayout(nextLayout);
-                    }
-                    void navigatePane(targetPane, single.path, true);
-                  })
-                }
-              />
-              <PopupMenuItem
-                icon={<SquareArrowOutUpRight className="w-3.5 h-3.5" />}
-                label={t.contextMenu.openNewTab}
-                onClick={() => closeAndRun(() => openNewTab(paneId, single.path, true))}
-              />
-            </>
-          )}
-          <PopupMenuDivider />
-        </>
-      )}
+  const singleCaps = single ? getPathCapabilities(single.path) : null;
+  const canBrowseZip = Boolean(
+    !isBlankArea &&
+      single &&
+      !single.isDir &&
+      single.extension.toLowerCase() === "zip" &&
+      extractUriScheme(single.path) === null
+  );
 
-      {!isBlankArea && entries.length > 0 && (
-        <>
-          {canRemoveTargets && (
-            <PopupMenuItem
-              icon={<Scissors className="w-3.5 h-3.5" />}
-              label={t.contextMenu.cut}
-              shortcut="Ctrl+X"
-              onClick={() => closeAndRun(() => setClipboardFiles(paths, true))}
-            />
-          )}
+  const pluginEntries = groupContextMenuActions(
+    collectMatchingContextActions(
+      pluginsOverview,
+      {
+        isBlankArea,
+        entries,
+        cwd,
+      },
+      pluginWorkerHost.getTrippedIds(),
+      locale
+    )
+  );
+
+  const openGroupSubmenu = (
+    groupEntry: Extract<PluginContextMenuEntry, { kind: "group" }>,
+    el: HTMLElement
+  ) => {
+    cancelSubmenuClose();
+    const rect = el.getBoundingClientRect();
+    const subWidth = 224;
+    const x =
+      rect.right + subWidth + 8 <= window.innerWidth
+        ? rect.right - 2
+        : Math.max(8, rect.left - subWidth + 2);
+    setOpenPluginGroup({
+      key: groupEntry.key,
+      label: groupEntry.label,
+      x,
+      y: rect.top - 4,
+      items: groupEntry.items,
+    });
+  };
+
+  const renderPluginEntry = (entry: PluginContextMenuEntry) =>
+    entry.kind === "action" ? (
+      <PopupMenuItem
+        key={entry.key}
+        icon={<Puzzle className="w-3.5 h-3.5" />}
+        label={entry.item.action.title}
+        onClick={() => runPluginAction(entry.item)}
+      />
+    ) : (
+      <button
+        key={entry.key}
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={openPluginGroup?.key === entry.key}
+        onMouseEnter={(e) => openGroupSubmenu(entry, e.currentTarget)}
+        onMouseLeave={scheduleSubmenuClose}
+        onClick={(e) => {
+          e.stopPropagation();
+          openGroupSubmenu(entry, e.currentTarget);
+        }}
+        className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors text-[var(--text-primary)] ${
+          openPluginGroup?.key === entry.key
+            ? "bg-[var(--bg-hover)]"
+            : "hover:bg-[var(--bg-hover)]"
+        }`}
+      >
+        <span className="flex items-center gap-2.5 min-w-0">
+          <span className="w-4 h-4 flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
+            <Puzzle className="w-3.5 h-3.5" />
+          </span>
+          <span className="truncate">{entry.label}</span>
+        </span>
+        <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+      </button>
+    );
+
+  const renderBuiltinItem = (id: ContextMenuActionId): React.ReactNode | null => {
+    switch (id) {
+      case "open":
+        if (isBlankArea || !single || !singleCaps) return null;
+        return (
           <PopupMenuItem
+            key="open"
+            icon={<FolderOpen className="w-3.5 h-3.5" />}
+            label={t.contextMenu.open}
+            shortcut="Enter"
+            onClick={() =>
+              closeAndRun(() => {
+                if (single.isDir) {
+                  void navigatePane(paneId, single.path, true);
+                } else if (!singleCaps.openExternal) {
+                  setPreviewTarget({ paneId, entry: single });
+                } else {
+                  void api
+                    .openItem(single.path)
+                    .catch((e) => showToast(String(e), "error"));
+                }
+              })
+            }
+          />
+        );
+      case "browse-archive":
+        if (!canBrowseZip || !single) return null;
+        return (
+          <PopupMenuItem
+            key="browse-archive"
+            icon={<Archive className="w-3.5 h-3.5" />}
+            label={t.contextMenu.browseArchive}
+            onClick={() =>
+              closeAndRun(
+                () => void navigatePane(paneId, buildArchiveUri(single.path), true)
+              )
+            }
+          />
+        );
+      case "open-with":
+        if (isBlankArea || !single || single.isDir || !singleCaps?.openExternal) {
+          return null;
+        }
+        return (
+          <PopupMenuItem
+            key="open-with"
+            icon={<AppWindow className="w-3.5 h-3.5" />}
+            label={t.contextMenu.openWith}
+            onClick={() =>
+              closeAndRun(() => {
+                void api
+                  .openWith(single.path)
+                  .catch((e) => showToast(String(e), "error"));
+              })
+            }
+          />
+        );
+      case "quick-preview":
+        if (isBlankArea || !single || single.isDir) return null;
+        return (
+          <PopupMenuItem
+            key="quick-preview"
+            icon={<Eye className="w-3.5 h-3.5" />}
+            label={t.contextMenu.quickPreview}
+            shortcut="Space"
+            onClick={() =>
+              closeAndRun(() => setPreviewTarget({ paneId, entry: single }))
+            }
+          />
+        );
+      case "open-other-pane":
+        if (isBlankArea || !single?.isDir) return null;
+        return (
+          <PopupMenuItem
+            key="open-other-pane"
+            icon={<Columns2 className="w-3.5 h-3.5" />}
+            label={t.contextMenu.openOtherPane}
+            onClick={() =>
+              closeAndRun(() => {
+                const currentLayout = useAppStore.getState().paneLayout;
+                const { nextLayout, targetPane } = getOpenInOtherTarget(
+                  currentLayout,
+                  paneId
+                );
+                if (currentLayout !== nextLayout) {
+                  setPaneLayout(nextLayout);
+                }
+                void navigatePane(targetPane, single.path, true);
+              })
+            }
+          />
+        );
+      case "open-new-tab":
+        if (isBlankArea || !single?.isDir) return null;
+        return (
+          <PopupMenuItem
+            key="open-new-tab"
+            icon={<SquareArrowOutUpRight className="w-3.5 h-3.5" />}
+            label={t.contextMenu.openNewTab}
+            onClick={() =>
+              closeAndRun(() => openNewTab(paneId, single.path, true))
+            }
+          />
+        );
+      case "cut":
+        if (isBlankArea || entries.length === 0 || !canRemoveTargets) return null;
+        return (
+          <PopupMenuItem
+            key="cut"
+            icon={<Scissors className="w-3.5 h-3.5" />}
+            label={t.contextMenu.cut}
+            shortcut="Ctrl+X"
+            onClick={() => closeAndRun(() => setClipboardFiles(paths, true))}
+          />
+        );
+      case "copy":
+        if (isBlankArea || entries.length === 0) return null;
+        return (
+          <PopupMenuItem
+            key="copy"
             icon={<Copy className="w-3.5 h-3.5" />}
             label={t.contextMenu.copy}
             shortcut="Ctrl+C"
             onClick={() => closeAndRun(() => setClipboardFiles(paths, false))}
           />
-        </>
-      )}
-
-      {isFolderTarget && folderCaps.write && (
-        <PopupMenuItem
-          icon={<ClipboardPaste className="w-3.5 h-3.5" />}
-          label={t.contextMenu.paste}
-          shortcut="Ctrl+V"
-          onClick={() => closeAndRun(() => performPaste(folderTargetPath))}
-        />
-      )}
-
-      <PopupMenuItem
-        icon={<ClipboardCopy className="w-3.5 h-3.5" />}
-        label={t.contextMenu.copyPath}
-        shortcut="Ctrl+Shift+C"
-        onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
-      />
-
-      {isFolderTarget && (folderCaps.openTerminal || Boolean(single?.isDir)) && (
-        <>
-          <PopupMenuDivider />
-
-          {folderCaps.openTerminal && (
-            <PopupMenuItem
-              icon={<Terminal className="w-3.5 h-3.5" />}
-              label={openTerminalLabel}
-              onClick={() =>
-                closeAndRun(() =>
-                  api
-                    .openInTerminal(folderTargetPath, defaultTerminal)
-                    .catch((err) => showToast(String(err), "error"))
-                )
-              }
-            />
-          )}
-
-          {single?.isDir && (
-            <PopupMenuItem
-              icon={isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-              label={isPinned ? t.contextMenu.unpinFromSidebar : t.contextMenu.pinToSidebar}
-              onClick={() =>
-                closeAndRun(() => {
-                  if (isPinned) unpinFolder(single.path);
-                  else pinFolder(single.name, single.path);
-                })
-              }
-            />
-          )}
-        </>
-      )}
-
-      {isBlankArea && cwdCaps.write && (
-        <>
-          <PopupMenuDivider />
+        );
+      case "paste":
+        if (!isFolderTarget || !folderCaps.write) return null;
+        return (
           <PopupMenuItem
+            key="paste"
+            icon={<ClipboardPaste className="w-3.5 h-3.5" />}
+            label={t.contextMenu.paste}
+            shortcut="Ctrl+V"
+            onClick={() => closeAndRun(() => performPaste(folderTargetPath))}
+          />
+        );
+      case "copy-path":
+        return (
+          <PopupMenuItem
+            key="copy-path"
+            icon={<ClipboardCopy className="w-3.5 h-3.5" />}
+            label={t.contextMenu.copyPath}
+            shortcut="Ctrl+Shift+C"
+            onClick={() => closeAndRun(() => copyPathsToClipboard(targetPaths))}
+          />
+        );
+      case "open-terminal":
+        if (!isFolderTarget || !folderCaps.openTerminal) return null;
+        return (
+          <PopupMenuItem
+            key="open-terminal"
+            icon={<Terminal className="w-3.5 h-3.5" />}
+            label={openTerminalLabel}
+            onClick={() =>
+              closeAndRun(() =>
+                api
+                  .openInTerminal(folderTargetPath, defaultTerminal)
+                  .catch((err) => showToast(String(err), "error"))
+              )
+            }
+          />
+        );
+      case "pin-sidebar":
+        if (!isFolderTarget || !single?.isDir) return null;
+        return (
+          <PopupMenuItem
+            key="pin-sidebar"
+            icon={
+              isPinned ? (
+                <PinOff className="w-3.5 h-3.5" />
+              ) : (
+                <Pin className="w-3.5 h-3.5" />
+              )
+            }
+            label={
+              isPinned
+                ? t.contextMenu.unpinFromSidebar
+                : t.contextMenu.pinToSidebar
+            }
+            onClick={() =>
+              closeAndRun(() => {
+                if (isPinned) unpinFolder(single.path);
+                else pinFolder(single.name, single.path);
+              })
+            }
+          />
+        );
+      case "new-folder":
+        if (!isBlankArea || !cwdCaps.write) return null;
+        return (
+          <PopupMenuItem
+            key="new-folder"
             icon={<FolderPlus className="w-3.5 h-3.5" />}
             label={t.contextMenu.newFolder}
             shortcut="Ctrl+Shift+N"
             onClick={() => closeAndRun(onRequestNewFolder)}
           />
+        );
+      case "new-file":
+        if (!isBlankArea || !cwdCaps.write) return null;
+        return (
           <PopupMenuItem
+            key="new-file"
             icon={<FilePlus className="w-3.5 h-3.5" />}
             label={t.contextMenu.newFile}
             onClick={() => closeAndRun(onRequestNewFile)}
           />
-        </>
-      )}
-
-      {!isBlankArea && entries.length > 0 && (targetCaps.rename || canRemoveTargets) && (
-        <>
-          <PopupMenuDivider />
-          {single && targetCaps.rename && (
-            <PopupMenuItem
-              icon={<Edit3 className="w-3.5 h-3.5" />}
-              label={t.contextMenu.rename}
-              shortcut="F2"
-              onClick={() =>
-                closeAndRun(() => setRenamingPath({ paneId, path: single.path }))
-              }
-            />
-          )}
-          {canRemoveTargets && (targetCaps.delete || !shiftHeld) && (
-            <PopupMenuItem
-              icon={<Trash2 className="w-3.5 h-3.5" />}
-              label={
-                shiftHeld && targetCaps.delete
-                  ? t.contextMenu.deletePermanent
-                  : t.contextMenu.delete
-              }
-              shortcut={shiftHeld && targetCaps.delete ? "Shift+Del" : "Del"}
-              danger={shiftHeld && targetCaps.delete}
-              onClick={(e) => {
-                const permanent = (shiftHeld || e.shiftKey) && targetCaps.delete;
-                closeAndRun(() =>
-                  permanent
-                    ? onRequestPermanentDelete(paths)
-                    : deleteSelectedPaths(paths, false)
-                );
-              }}
-            />
-          )}
-        </>
-      )}
-
-      {(() => {
-        const pluginEntries = groupContextMenuActions(
-          collectMatchingContextActions(
-            pluginsOverview,
-            {
-              isBlankArea,
-              entries,
-              cwd,
-            },
-            pluginWorkerHost.getTrippedIds(),
-            locale
-          )
         );
-        if (pluginEntries.length === 0) return null;
-
-        const openGroupSubmenu = (
-          groupEntry: Extract<(typeof pluginEntries)[number], { kind: "group" }>,
-          el: HTMLElement
-        ) => {
-          cancelSubmenuClose();
-          const rect = el.getBoundingClientRect();
-          const subWidth = 224;
-          const x =
-            rect.right + subWidth + 8 <= window.innerWidth
-              ? rect.right - 2
-              : Math.max(8, rect.left - subWidth + 2);
-          setOpenPluginGroup({
-            key: groupEntry.key,
-            label: groupEntry.label,
-            x,
-            y: rect.top - 4,
-            items: groupEntry.items,
-          });
-        };
-
+      case "rename":
+        if (isBlankArea || entries.length === 0 || !single || !targetCaps.rename) {
+          return null;
+        }
         return (
-          <>
-            <PopupMenuDivider />
-            {pluginEntries.map((entry) =>
-              entry.kind === "action" ? (
-                <PopupMenuItem
-                  key={entry.key}
-                  icon={<Puzzle className="w-3.5 h-3.5" />}
-                  label={entry.item.action.title}
-                  onClick={() => runPluginAction(entry.item)}
-                />
-              ) : (
-                <button
-                  key={entry.key}
-                  type="button"
-                  role="menuitem"
-                  aria-haspopup="menu"
-                  aria-expanded={openPluginGroup?.key === entry.key}
-                  onMouseEnter={(e) => openGroupSubmenu(entry, e.currentTarget)}
-                  onMouseLeave={scheduleSubmenuClose}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openGroupSubmenu(entry, e.currentTarget);
-                  }}
-                  className={`w-full flex items-center justify-between gap-4 px-2.5 py-1.5 rounded-[5px] text-[12.5px] transition-colors text-[var(--text-primary)] ${
-                    openPluginGroup?.key === entry.key
-                      ? "bg-[var(--bg-hover)]"
-                      : "hover:bg-[var(--bg-hover)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-4 h-4 flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
-                      <Puzzle className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="truncate">{entry.label}</span>
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                </button>
-              )
-            )}
-          </>
-        );
-      })()}
-
-      {(targetCaps.properties || targetCaps.nativeContextMenu) && (
-        <>
-          <PopupMenuDivider />
-
-          {targetCaps.properties && (
-            <PopupMenuItem
-              icon={<Info className="w-3.5 h-3.5" />}
-              label={t.contextMenu.properties}
-              shortcut="Alt+Enter"
-              onClick={() =>
-                closeAndRun(() =>
-                  api
-                    .showProperties(targetPaths)
-                    .then(refreshBothPanes)
-                    .catch((err) => showToast(String(err), "error"))
-                )
-              }
-            />
-          )}
-
-          {targetCaps.nativeContextMenu && (
-            <PopupMenuItem
-              icon={<MoreHorizontal className="w-3.5 h-3.5" />}
-              label={t.contextMenu.showMoreOptions}
-              shortcut={t.contextMenu.shiftRightClick}
-              onClick={() => {
-                const cx = contextMenu.x;
-                const cy = contextMenu.y;
-                closeAndRun(() =>
-                  openNativeMenuFromClient(targetPaths, cx, cy, refreshBothPanes)
-                );
-              }}
-            />
-          )}
-        </>
-      )}
-    </PopupMenuContainer>
-
-    {openPluginGroup && (
-      <PopupMenuContainer
-        x={openPluginGroup.x}
-        y={openPluginGroup.y}
-        widthClass="w-[224px]"
-        ariaLabel={openPluginGroup.label}
-        onMouseEnter={cancelSubmenuClose}
-        onMouseLeave={scheduleSubmenuClose}
-      >
-        {openPluginGroup.items.map((item) => (
           <PopupMenuItem
-            key={item.key}
-            icon={<Puzzle className="w-3.5 h-3.5" />}
-            label={item.action.title}
-            onClick={() => runPluginAction(item)}
+            key="rename"
+            icon={<Edit3 className="w-3.5 h-3.5" />}
+            label={t.contextMenu.rename}
+            shortcut="F2"
+            onClick={() =>
+              closeAndRun(() => setRenamingPath({ paneId, path: single.path }))
+            }
           />
-        ))}
+        );
+      case "delete":
+        if (
+          isBlankArea ||
+          entries.length === 0 ||
+          !canRemoveTargets ||
+          !(targetCaps.delete || !shiftHeld)
+        ) {
+          return null;
+        }
+        return (
+          <PopupMenuItem
+            key="delete"
+            icon={<Trash2 className="w-3.5 h-3.5" />}
+            label={
+              shiftHeld && targetCaps.delete
+                ? t.contextMenu.deletePermanent
+                : t.contextMenu.delete
+            }
+            shortcut={shiftHeld && targetCaps.delete ? "Shift+Del" : "Del"}
+            danger={shiftHeld && targetCaps.delete}
+            onClick={(e) => {
+              const permanent = (shiftHeld || e.shiftKey) && targetCaps.delete;
+              closeAndRun(() =>
+                permanent
+                  ? onRequestPermanentDelete(paths)
+                  : deleteSelectedPaths(paths, false)
+              );
+            }}
+          />
+        );
+      case "properties":
+        if (!targetCaps.properties) return null;
+        return (
+          <PopupMenuItem
+            key="properties"
+            icon={<Info className="w-3.5 h-3.5" />}
+            label={t.contextMenu.properties}
+            shortcut="Alt+Enter"
+            onClick={() =>
+              closeAndRun(() =>
+                api
+                  .showProperties(targetPaths)
+                  .then(refreshBothPanes)
+                  .catch((err) => showToast(String(err), "error"))
+              )
+            }
+          />
+        );
+      case "show-more-options":
+        if (!targetCaps.nativeContextMenu) return null;
+        return (
+          <PopupMenuItem
+            key="show-more-options"
+            icon={<MoreHorizontal className="w-3.5 h-3.5" />}
+            label={t.contextMenu.showMoreOptions}
+            shortcut={t.contextMenu.shiftRightClick}
+            onClick={() => {
+              const cx = contextMenu.x;
+              const cy = contextMenu.y;
+              closeAndRun(() =>
+                openNativeMenuFromClient(targetPaths, cx, cy, refreshBothPanes)
+              );
+            }}
+          />
+        );
+    }
+  };
+
+  const pinnedPluginIds = new Set(
+    contextMenuItems
+      .filter(isPluginContextMenuItem)
+      .map((item) => getPluginIdFromMenuItem(item).toLowerCase())
+  );
+
+  const getEntryPluginId = (entry: PluginContextMenuEntry): string =>
+    (entry.kind === "action"
+      ? entry.item.pluginId
+      : entry.items[0]?.pluginId ?? ""
+    ).toLowerCase();
+
+  type RenderableEntry =
+    | { kind: "separator"; key: string }
+    | { kind: "item"; key: string; node: React.ReactNode };
+
+  const rawEntries: RenderableEntry[] = [];
+  for (let i = 0; i < contextMenuItems.length; i += 1) {
+    const item = contextMenuItems[i];
+    if (item === "separator") {
+      rawEntries.push({ kind: "separator", key: `sep-${i}` });
+      continue;
+    }
+    if (item === "plugins") {
+      const remaining = pluginEntries.filter(
+        (entry) => !pinnedPluginIds.has(getEntryPluginId(entry))
+      );
+      if (remaining.length > 0) {
+        rawEntries.push({
+          kind: "item",
+          key: `plugins-${i}`,
+          node: (
+            <React.Fragment key={`plugins-${i}`}>
+              {remaining.map(renderPluginEntry)}
+            </React.Fragment>
+          ),
+        });
+      }
+      continue;
+    }
+    if (isPluginContextMenuItem(item)) {
+      const targetPluginId = getPluginIdFromMenuItem(item).toLowerCase();
+      const matched = pluginEntries.filter(
+        (entry) => getEntryPluginId(entry) === targetPluginId
+      );
+      if (matched.length > 0) {
+        rawEntries.push({
+          kind: "item",
+          key: `plugin-${targetPluginId}-${i}`,
+          node: (
+            <React.Fragment key={`plugin-${targetPluginId}-${i}`}>
+              {matched.map(renderPluginEntry)}
+            </React.Fragment>
+          ),
+        });
+      }
+      continue;
+    }
+    const node = renderBuiltinItem(item);
+    if (node) {
+      rawEntries.push({ kind: "item", key: `${item}-${i}`, node });
+    }
+  }
+
+  const normalizedEntries = normalizeMenuEntries(rawEntries);
+  if (normalizedEntries.length === 0) return null;
+
+  return (
+    <>
+      <PopupMenuContainer x={contextMenu.x} y={contextMenu.y}>
+        {normalizedEntries.map((entry) =>
+          entry.kind === "separator" ? (
+            <PopupMenuDivider key={entry.key} />
+          ) : (
+            entry.node
+          )
+        )}
       </PopupMenuContainer>
-    )}
+
+      {openPluginGroup && (
+        <PopupMenuContainer
+          x={openPluginGroup.x}
+          y={openPluginGroup.y}
+          widthClass="w-[224px]"
+          ariaLabel={openPluginGroup.label}
+          onMouseEnter={cancelSubmenuClose}
+          onMouseLeave={scheduleSubmenuClose}
+        >
+          {openPluginGroup.items.map((item) => (
+            <PopupMenuItem
+              key={item.key}
+              icon={<Puzzle className="w-3.5 h-3.5" />}
+              label={item.action.title}
+              onClick={() => runPluginAction(item)}
+            />
+          ))}
+        </PopupMenuContainer>
+      )}
     </>
   );
 };

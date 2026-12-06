@@ -8,6 +8,7 @@ import type { StateCreator } from "zustand";
 import type {
   ClosedTabRecord,
   ColumnKey,
+  ContextMenuItem,
   ContextMenuTarget,
   DateFormatMode,
   DensityMode,
@@ -94,6 +95,7 @@ export interface AppState {
   toolbarEnabled: boolean;
   toolbarDisplayMode: ToolbarDisplayMode;
   toolbarItems: ToolbarItem[];
+  contextMenuItems: ContextMenuItem[];
   activePane: PaneId;
   tabs: Record<PaneId, TabState[]>;
   activeTabId: Record<PaneId, string>;
@@ -145,6 +147,8 @@ export interface AppState {
   setToolbarDisplayMode: (mode: ToolbarDisplayMode) => void;
   setToolbarItems: (items: ToolbarItem[]) => void;
   resetToolbarItems: () => void;
+  setContextMenuItems: (items: ContextMenuItem[]) => void;
+  resetContextMenuItems: () => void;
   toggleColumn: (col: ColumnKey) => void;
   setVisibleColumns: (cols: ColumnKey[]) => void;
   reorderColumn: (fromIdx: number, toIdx: number) => void;

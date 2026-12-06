@@ -3,6 +3,7 @@ import {
   Columns3,
   Info,
   Keyboard,
+  Menu,
   Palette,
   PanelTop,
   Power,
@@ -17,6 +18,7 @@ import type { SettingsTab } from "../../types";
 import { AboutSettingsTab } from "./settings/AboutSettingsTab";
 import { AppearanceSettingsTab } from "./settings/AppearanceSettingsTab";
 import { ColumnsSettingsTab } from "./settings/ColumnsSettingsTab";
+import { ContextMenuSettingsTab } from "./settings/ContextMenuSettingsTab";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
 import { PluginsSettingsTab } from "./settings/PluginsSettingsTab";
 import { ShortcutsSettingsTab } from "./settings/ShortcutsSettingsTab";
@@ -85,6 +87,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       icon: <PanelTop className="w-4 h-4" />,
       title: t.settings.toolbarTitle,
       desc: t.settings.toolbarDesc,
+    },
+    {
+      id: "contextMenu",
+      label: t.settings.navContextMenu,
+      icon: <Menu className="w-4 h-4" />,
+      title: t.settings.contextMenuTitle,
+      desc: t.settings.contextMenuDesc,
     },
     {
       id: "columns",
@@ -207,6 +216,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === "general" && <GeneralSettingsTab />}
             {activeTab === "appearance" && <AppearanceSettingsTab />}
             {activeTab === "toolbar" && <ToolbarSettingsTab />}
+            {activeTab === "contextMenu" && <ContextMenuSettingsTab />}
             {activeTab === "columns" && <ColumnsSettingsTab />}
             {activeTab === "shortcuts" && <ShortcutsSettingsTab />}
             {activeTab === "plugins" && (

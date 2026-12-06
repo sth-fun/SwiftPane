@@ -13,6 +13,10 @@ import {
 } from "../../lib/folderPrefs";
 import { getVisiblePanes, isMultiPaneLayout } from "../../lib/paneLayout";
 import { api } from "../../lib/tauri";
+import {
+  DEFAULT_CONTEXT_MENU_ITEMS,
+  sanitizeContextMenuItems,
+} from "../../lib/contextMenuItems";
 import { DEFAULT_TOOLBAR_ITEMS } from "../../lib/toolbarActions";
 import type { PaneId, PaneLayout } from "../../types";
 import { FALLBACK_TERMINALS, syncAllPaneTabsSort } from "../storeHelpers";
@@ -54,6 +58,7 @@ export type SettingsSlice = Pick<
   | "toolbarEnabled"
   | "toolbarDisplayMode"
   | "toolbarItems"
+  | "contextMenuItems"
   | "setTheme"
   | "setDensity"
   | "setLocale"
@@ -74,6 +79,8 @@ export type SettingsSlice = Pick<
   | "setToolbarDisplayMode"
   | "setToolbarItems"
   | "resetToolbarItems"
+  | "setContextMenuItems"
+  | "resetContextMenuItems"
   | "toggleColumn"
   | "setVisibleColumns"
   | "reorderColumn"
@@ -127,6 +134,7 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   toolbarEnabled: true,
   toolbarDisplayMode: "icons",
   toolbarItems: DEFAULT_TOOLBAR_ITEMS,
+  contextMenuItems: DEFAULT_CONTEXT_MENU_ITEMS,
 
   setTheme: (theme) => set({ theme }),
   setDensity: (density) => set({ density }),
@@ -211,6 +219,10 @@ export const createSettingsSlice: AppSlice<SettingsSlice> = (set, get) => ({
   setToolbarDisplayMode: (toolbarDisplayMode) => set({ toolbarDisplayMode }),
   setToolbarItems: (toolbarItems) => set({ toolbarItems }),
   resetToolbarItems: () => set({ toolbarItems: [...DEFAULT_TOOLBAR_ITEMS] }),
+  setContextMenuItems: (items) =>
+    set({ contextMenuItems: sanitizeContextMenuItems(items) }),
+  resetContextMenuItems: () =>
+    set({ contextMenuItems: [...DEFAULT_CONTEXT_MENU_ITEMS] }),
   toggleColumn: (col) => {
     if (col === "name") return;
     set((s) => {
